@@ -6,7 +6,6 @@
 
 pub mod cache;
 pub mod enumerate;
-pub mod icon;
 pub mod identity;
 pub mod platform;
 pub mod resolver;

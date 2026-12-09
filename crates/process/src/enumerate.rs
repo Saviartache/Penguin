@@ -47,7 +47,7 @@ pub trait ProcessEnumerator: Send + Sync + 'static {
 pub fn system_enumerator() -> Box<dyn ProcessEnumerator> {
     #[cfg(windows)]
     {
-        Box::new(crate::platform::windows::icon::WindowsEnumerator)
+        Box::new(crate::platform::windows::WindowsEnumerator)
     }
     #[cfg(target_os = "linux")]
     {

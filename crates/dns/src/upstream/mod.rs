@@ -1,7 +1,5 @@
-//! Апстрим-резолверы: [`udp`] (в режиме `resolve` идёт внутри тоннеля),
-//! [`dot`] и [`doh`] (шифруют загрузочное разрешение мимо тоннеля), [`system`].
+//! Апстримы DNS через [`udp`], [`dot`] и системный резолвер [`system`].
 
-pub mod doh;
 pub mod dot;
 pub mod system;
 pub mod udp;
@@ -55,7 +53,9 @@ pub fn build(config: &UpstreamConfig, sockets: &Sockets) -> DnsResult<Arc<dyn Up
                 None => Arc::new(upstream),
             })
         }
-        UpstreamConfig::Https { url } => Ok(Arc::new(doh::DohUpstream::new(url)?)),
+        UpstreamConfig::Https { .. } => Err(DnsError::Config(
+            "DNS-over-HTTPS не поддерживается. Используйте DNS-over-TLS (kind = \"tls\").".into(),
+        )),
     }
 }
 
@@ -86,6 +86,23 @@ pub fn build_all(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn https_is_rejected_without_exposing_the_url() {
+        let config = UpstreamConfig::Https {
+            url: "https://private.example/dns-query?token=secret".into(),
+        };
+        let Err(err @ DnsError::Config(_)) = build(&config, &None) else {
+            panic!("ожидался явный отказ DNS-over-HTTPS");
+        };
+        let message = err.to_string();
+        assert!(message.contains("не поддерживается"));
+        assert!(message.contains("tls"));
+        for sensitive in ["private.example", "secret"] {
+            assert!(!message.contains(sensitive));
+            assert!(!format!("{err:?}").contains(sensitive));
+        }
+    }
 
     #[test]
     fn builds_udp_and_tls() {

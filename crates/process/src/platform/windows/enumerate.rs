@@ -1,4 +1,4 @@
-//! Перечисление процессов и иконка (за фичей `icon`).
+//! Перечисление процессов Windows по снимку Tool Help.
 
 #![allow(unsafe_code, reason = "системные вызовы Windows")]
 
@@ -44,12 +44,6 @@ impl ProcessEnumerator for WindowsEnumerator {
         let _ = unsafe { CloseHandle(snapshot) };
         identities
     }
-}
-
-/// Иконка в виде PNG. Заглушка: извлечения из PE пока нет.
-#[cfg(feature = "icon")]
-pub fn icon_of(_path: &str) -> Option<Vec<u8>> {
-    None
 }
 
 #[cfg(test)]

@@ -1,11 +1,13 @@
 //! Windows: таблицы соединений IP Helper и путь по pid. Снимок таблицы живёт
 //! 500 мс: дольше врёт, короче дорого.
 
-pub mod icon;
+mod enumerate;
 pub mod path;
 pub mod table;
 pub mod tcp_table;
 pub mod udp_table;
+
+pub use enumerate::WindowsEnumerator;
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
