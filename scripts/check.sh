@@ -2,8 +2,8 @@
 #
 # Проверки перед коммитом. Правила — AGENTS.md §6.
 #
-#   ./scripts/check.sh          # всё
-#   ./scripts/check.sh --fast   # без сборки без фич и без doc
+#   bash scripts/check.sh          # всё
+#   bash scripts/check.sh --fast   # только проверки основной сборки
 #
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -23,9 +23,9 @@ run() {
 }
 
 run "fmt"    cargo fmt --all -- --check
-run "clippy" cargo clippy --workspace --all-targets -- -D warnings
-run "build"  cargo build --workspace
-run "test"   cargo test --workspace
+run "clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+run "build"  cargo build --locked --workspace
+run "test"   cargo test --locked --workspace
 
 if [[ $FAST -eq 0 ]]; then
     # Фичи не должны быть обязательными: движок обязан собираться без единого
@@ -37,12 +37,12 @@ if [[ $FAST -eq 0 ]]; then
     # Ловится это только тестом `every_registered_protocol_comes_from_an_enabled_feature`
     # — он сверяет реестр со списком включённых фич и в такой сборке обязан
     # увидеть оба пустыми.
-    run "test --no-default-features" cargo test -p penguin-engine --no-default-features
+    run "test --no-default-features" cargo test --locked -p penguin-engine --no-default-features
 
     # И демон — ровно затем его список фич и заведён. Собирается он отдельно:
     # у движка фичи включает ещё и `cli`, и объединение фич Cargo вернуло бы
     # протоколы обратно, а проверка бы этого не заметила.
-    run "daemon --no-default-features" cargo build -p penguin-daemon --no-default-features
+    run "daemon --no-default-features" cargo build --locked -p penguin-daemon --no-default-features
 
     # Платформенный слой написан трижды, и код для чужой системы не проверяется
     # ничем, кроме такой сборки: иначе ошибка находится у того, кто первым
@@ -50,11 +50,11 @@ if [[ $FAST -eq 0 ]]; then
     # весь workspace: `ring` собирает свою часть на C и требует компилятора для
     # чужой цели, которого на машине разработчика нет.
     for TARGET in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-apple-darwin; do
-        run "check $TARGET" cargo check --target "$TARGET" --all-targets \
+        run "check $TARGET" cargo check --locked --target "$TARGET" --all-targets \
             -p penguin-platform -p penguin-tun -p penguin-process -p penguin-ipc
     done
 
-    run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+    run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 fi
 
 echo

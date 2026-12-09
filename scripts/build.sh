@@ -5,4 +5,4 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-exec cargo build --workspace "$@"
+exec cargo build --locked --workspace "$@"

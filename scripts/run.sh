@@ -4,4 +4,4 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-exec cargo run -p penguin-app -- "$@"
+exec cargo run --locked -p penguin-app -- "$@"

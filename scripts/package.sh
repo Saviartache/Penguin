@@ -233,9 +233,7 @@ bundle_app() {
 
     icns "$app/Contents/Resources/penguin.icns" || return 1
 
-    # `CFBundleIdentifier` — та же строка, что и каталог настроек в macOS
-    # (`~/Library/Application Support/Saviartache.Penguin`): одно имя программы
-    # в системе, а не два похожих.
+    # Идентификатор приложения сохраняется при смене каталога данных.
     cat > "$app/Contents/Info.plist" << PLIST || return 1
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -278,17 +276,7 @@ package() {
     triple="$(triple "$system")"
     dist="dist/penguin-$system"
 
-    # Драйвер нужен только Windows: там TUN-адаптер создаёт `wintun.dll`,
-    # которой в поставке системы нет. У Linux он в ядре (`/dev/net/tun`), у
-    # macOS — utun, и класть в поставку нечего.
-    if [[ "$system" == windows ]]; then
-        if ! ./scripts/fetch-wintun.sh; then
-            bad "$system: драйвер не скачался"
-            return 1
-        fi
-    fi
-
-    if ! "${build[@]}" --workspace --release --target "$triple"; then
+    if ! "${build[@]}" --locked --workspace --release --target "$triple"; then
         bad "$system: сборка не прошла"
         return 1
     fi
@@ -324,9 +312,12 @@ package() {
         desktop_entry "$dist" || return 1
     fi
 
-    # Драйвер кладётся рядом с исполняемым файлом: `wintun::load()` ищет его по
-    # обычному пути поиска библиотек, то есть в каталоге программы.
+    # Установщик и загрузчик проверяют именно DLL рядом с исполняемым файлом.
     if [[ "$system" == windows ]]; then
+        if ! ./scripts/fetch-wintun.sh; then
+            bad "$system: не удалось подготовить проверенную библиотеку Wintun"
+            return 1
+        fi
         cp assets/wintun/wintun.dll "$dist/" || return 1
     fi
 
