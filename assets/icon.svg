@@ -23,12 +23,12 @@
   <g clip-path="url(#corners)">
     <g id="artwork">
       <rect width="1024" height="1024" fill="url(#graphite)"/>
-      <g transform="translate(200 122)">
+      <g transform="translate(181 122)">
         <path fill="url(#mint)" fill-rule="evenodd" d="
-          M195 0 H429 V39 H507 V78 H546 V117 H585 V195 H624
+          M234 0 H429 V39 H507 V78 H546 V117 H585 V195 H624
           V390 H585 V468 H546 V507 H507 V546 H429 V585 H273 V546
-          H195 V663 H156 V702 H117 V741 H78 V780 H39 V819 H0
-          V195 H39 V117 H78 V78 H117 V39 H195 Z
+          H195 V702 H156 V741 H117 V780 H78 V819 H39
+          V195 H78 V117 H117 V78 H156 V39 H234 Z
           M273 117 H390 V156 H429 V195 H468 V390 H429 V429
           H234 V390 H195 V195 H234 V156 H273 Z"/>
       </g>

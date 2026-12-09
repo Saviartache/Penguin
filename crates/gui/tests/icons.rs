@@ -3,6 +3,26 @@
 use iced::window::icon;
 
 #[test]
+fn desktop_stem_and_bowl_are_both_four_cells_wide() {
+    let mac = include_bytes!("../../../assets/icon-macos.png").as_slice();
+    let linux = include_bytes!("../../../assets/icon.png").as_slice();
+    for png in [mac, linux] {
+        let (rgba, size) = icon::from_file_data(png, None).expect("PNG").into_raw();
+        let width = size.width as usize;
+        // Считаем переходы от фона к мятным клеткам на уровне просвета буквы.
+        let start = (size.height as usize * 2 / 5) * width;
+        let row = &rgba.as_chunks::<4>().0[start..start + width];
+        let (left, right) = row.split_at(width / 2);
+        let cells = |half: &[[u8; 4]]| {
+            half.windows(2)
+                .filter(|pair| pair[0][1] < 128 && pair[1][1] >= 128)
+                .count()
+        };
+        assert_eq!((cells(left), cells(right)), (4, 4));
+    }
+}
+
+#[test]
 fn windows_has_small_dpi_steps_and_a_large_window_icon() {
     let ico = include_bytes!("../../../assets/icon.ico");
     let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
