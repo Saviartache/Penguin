@@ -186,7 +186,7 @@ fi
 write_profile() {
     local protocol="$1" params="$2"
     cat > "$CONFIG_DIR/config.toml" <<TOML
-version = 2
+version = 3
 active_profile = "interop"
 
 [[profiles]]

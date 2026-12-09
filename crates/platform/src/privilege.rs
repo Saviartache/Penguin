@@ -1,41 +1,5 @@
 //! Проверка прав: сказать «нужен администратор» до попытки, а не после ошибки драйвера.
 
-/// Что клиент может делать с текущими правами.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Privilege {
-    /// Права есть: тоннель доступен.
-    Elevated,
-    /// Прав нет: работает только режим прокси.
-    Limited,
-}
-
-impl Privilege {
-    /// Текущие права.
-    pub fn current() -> Self {
-        if is_elevated() {
-            Self::Elevated
-        } else {
-            Self::Limited
-        }
-    }
-
-    /// Тоннель доступен.
-    pub fn allows_tunnel(self) -> bool {
-        self == Self::Elevated
-    }
-
-    /// Что сказать пользователю.
-    pub fn explain(self) -> &'static str {
-        match self {
-            Self::Elevated => "права повышены — доступен режим тоннеля",
-            Self::Limited => {
-                "обычные права: доступен режим прокси; для тоннеля установите \
-                 службу с правами администратора"
-            }
-        }
-    }
-}
-
 /// Запущены ли мы с повышенными правами.
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "чтение токена процесса")]
@@ -83,34 +47,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn check_does_not_panic() {
-        let _ = Privilege::current();
-    }
-
-    #[test]
-    fn limited_explains_what_to_do() {
-        let message = Privilege::Limited.explain();
-        assert!(
-            message.contains("администратора"),
-            "не сказано, что делать: {message}"
-        );
-        assert!(
-            message.contains("прокси"),
-            "не сказано, что всё же работает: {message}"
-        );
-    }
-
-    #[test]
-    fn only_elevated_allows_the_tunnel() {
-        assert!(Privilege::Elevated.allows_tunnel());
-        assert!(!Privilege::Limited.allows_tunnel());
-    }
-
-    #[test]
     fn repeated_checks_agree() {
-        let first = Privilege::current();
+        let first = is_elevated();
         for _ in 0..100 {
-            assert_eq!(Privilege::current(), first);
+            assert_eq!(is_elevated(), first);
         }
     }
 }

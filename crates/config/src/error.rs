@@ -38,11 +38,9 @@ pub enum ConfigError {
         message: String,
     },
 
-    /// Схема новее поддерживаемой: файл не переписывать, обновить клиент.
-    #[error(
-        "файл настроек создан более новой версией клиента (схема {found}, поддерживается {supported})"
-    )]
-    FutureVersion {
+    /// Версия файла не совпадает с текущей схемой.
+    #[error("неподдерживаемая схема настроек {found}, требуется {supported}")]
+    UnsupportedVersion {
         /// Версия в файле.
         found: u32,
         /// Версия, которую понимает эта сборка.
@@ -59,6 +57,18 @@ pub enum ConfigError {
 }
 
 impl ConfigError {
+    /// Этап для журнала без путей и пользовательских значений.
+    pub fn stage(&self) -> &'static str {
+        match self {
+            Self::Parse { .. } => "config.parse",
+            Self::Invalid { .. } => "config.validate",
+            Self::UnsupportedVersion { .. } => "config.version",
+            Self::Locked => "config.lock",
+            Self::NoConfigDir => "config.directory",
+            Self::Io { .. } => "config.io",
+        }
+    }
+
     /// Ошибка ввода-вывода с путём.
     pub fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
         Self::Io {

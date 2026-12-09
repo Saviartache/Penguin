@@ -3,7 +3,7 @@
 //! Привилегированные действия (TUN, маршруты, брандмауэр) делает она; окно
 //! просит через канал управления. Библиотека: исполняемый файл — `crates/app`.
 
-pub mod handlers;
+mod handlers;
 pub mod instance;
 pub mod logging;
 mod preparation;
@@ -20,9 +20,7 @@ pub use readiness::{current_service_ready, wait_until_ready};
 /// Регистрирует службу после [`prepare_service`].
 pub fn install() -> Result<()> {
     let executable = std::env::current_exe().context("не удалось узнать свой путь")?;
-    // Служба хранит путь как есть; ссылка из поставки ломалась бы при пересборке
     let executable = executable.canonicalize().unwrap_or(executable);
-
     penguin_platform::service::install(&executable).context("не удалось поставить службу")?;
 
     println!("Служба установлена. Запустить: penguin service start");
@@ -41,17 +39,17 @@ pub fn status() -> Result<()> {
     let status = penguin_platform::service::status().context("не удалось узнать состояние")?;
     println!("Служба: {}", status.as_str());
 
-    let diagnostics = handlers::diagnostics::collect();
     println!(
         "Права: {}",
-        if diagnostics.elevated {
+        if penguin_platform::is_elevated() {
             "повышенные"
         } else {
             "обычные"
         }
     );
-    if let Some(address) = diagnostics.default_address {
-        println!("Выход наружу: {address}");
+    match penguin_platform::default_route() {
+        Ok(route) => println!("Выход наружу: {}", route.address),
+        Err(_) => tracing::warn!("маршрут по умолчанию недоступен"),
     }
     Ok(())
 }

@@ -112,6 +112,33 @@ pub(super) fn publish(
     })
 }
 
+/// Чужой формат регистрации требует повторной установки.
+#[cfg(unix)]
+pub(super) fn registered(description: &Path, expected: &str, executable: &Path) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let Ok(file) = std::fs::File::options()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(description)
+    else {
+        return false;
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() == expected.len() as u64)
+    {
+        return false;
+    }
+    let mut bytes = Vec::with_capacity(expected.len() + 1);
+    file.take(expected.len() as u64 + 1)
+        .read_to_end(&mut bytes)
+        .is_ok()
+        && bytes == expected.as_bytes()
+        && runs_current_build(executable)
+}
+
 /// Сверяет отпечаток уже защищённой копии.
 pub(super) fn runs_current_build(target: &Path) -> bool {
     let (Ok(staged), Ok(current)) = (
@@ -135,6 +162,52 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_current_description_and_binary_match() {
+        use crate::service::{launchd, systemd};
+
+        let directory = tempfile::tempdir().unwrap();
+        let description = directory.path().join("registration");
+        let executable = std::env::current_exe().unwrap();
+        for (text, helper) in [
+            (launchd::PLIST, launchd::HELPER_PATH),
+            (systemd::UNIT_TEXT, systemd::HELPER_PATH),
+        ] {
+            std::fs::write(&description, text).unwrap();
+            assert!(registered(&description, text, &executable));
+            assert!(!registered(
+                &description,
+                text,
+                &directory.path().join("absent")
+            ));
+            for other in [
+                text.replace(helper, "/opt/penguin"),
+                text.replace("--service", "--invalid"),
+                text.replace("--service", "--service extra"),
+                text.repeat(2),
+            ] {
+                std::fs::write(&description, other).unwrap();
+                assert!(!registered(&description, text, &executable));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn registration_cannot_be_a_symlink() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("unit");
+        let link = directory.path().join("link");
+        std::fs::write(&path, "text").unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(!registered(
+            &link,
+            "text",
+            &std::env::current_exe().unwrap()
+        ));
+    }
 
     #[test]
     fn a_failed_write_preserves_the_installed_file_and_removes_the_partial_copy() {

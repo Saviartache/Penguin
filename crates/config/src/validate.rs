@@ -10,9 +10,20 @@ use crate::schema::rule::RuleAction;
 
 /// Проверяет настройки целиком.
 pub fn validate(config: &RootConfig) -> ConfigResult<()> {
+    version(config.version)?;
     validate_profiles(config)?;
     validate_rules(config)?;
     validate_network(config)?;
+    Ok(())
+}
+
+pub(crate) fn version(found: u32) -> ConfigResult<()> {
+    if found != crate::SCHEMA_VERSION {
+        return Err(ConfigError::UnsupportedVersion {
+            found,
+            supported: crate::SCHEMA_VERSION,
+        });
+    }
     Ok(())
 }
 

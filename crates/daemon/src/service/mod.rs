@@ -3,11 +3,10 @@
 //! Главный поток вызывает диспетчер; остальное общее с обычным запуском
 //! ([`crate::runtime`]).
 
-mod paths;
 #[cfg(unix)]
-pub mod unix;
+mod unix;
 #[cfg(windows)]
-pub mod windows;
+mod windows;
 
 #[cfg(unix)]
 pub use unix::run as run_as_service;

@@ -10,12 +10,12 @@ use penguin_ipc::schema::{ProbeResult, Response};
 use penguin_proto::probe;
 
 /// Отдаёт настройки.
-pub fn get_config(engine: &Arc<Engine>) -> Response {
+pub(super) fn get_config(engine: &Arc<Engine>) -> Response {
     Response::Config(Box::new((*engine.config()).clone()))
 }
 
 /// Сначала сборка правил, затем запись и публикация.
-pub fn set_config(
+pub(super) fn set_config(
     engine: &Arc<Engine>,
     store: &penguin_config::ConfigStore,
     config: penguin_config::RootConfig,
@@ -54,7 +54,7 @@ const NOT_CONNECTED_I2P: &str = "задержка I2P меряется посл�
 /// Проверяет задержку до профилей.
 ///
 /// Через сам протокол, а не `ping`: ICMP может ходить, пока QUIC режется.
-pub async fn probe_profiles(engine: &Arc<Engine>, profile: Option<ProfileId>) -> Response {
+pub(super) async fn probe_profiles(engine: &Arc<Engine>, profile: Option<ProfileId>) -> Response {
     let config = engine.config();
     let profiles: Vec<_> = match &profile {
         Some(id) => config.profile(id).into_iter().collect(),

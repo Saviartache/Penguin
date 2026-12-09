@@ -1,6 +1,6 @@
 //! macOS: регистрация, загрузка и исполнение — отдельные состояния launchd.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use super::{ServiceStatus, launchd, stage};
@@ -78,19 +78,9 @@ pub fn status() -> PlatformResult<ServiceStatus> {
     }
 }
 
-/// Зарегистрированный файл, если задание имеет роль службы.
-pub fn registered_executable() -> PlatformResult<Option<PathBuf>> {
-    match std::fs::read_to_string(PLIST_PATH) {
-        Ok(text) => Ok(launchd::executable_from(&text)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err.into()),
-    }
-}
-
-/// Та ли сборка зарегистрирована, что задаёт вопрос; прежнее описание тоже повод переставить.
+/// Сверяет описание launchd и защищённую копию программы.
 pub fn runs_current_build() -> bool {
-    std::fs::read_to_string(PLIST_PATH).is_ok_and(|text| text == PLIST)
-        && stage::runs_current_build(Path::new(HELPER_PATH))
+    stage::registered(Path::new(PLIST_PATH), PLIST, Path::new(HELPER_PATH))
 }
 
 /// Загружено ли задание в launchd; спрашивать можно без прав.

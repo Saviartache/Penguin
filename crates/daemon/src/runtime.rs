@@ -8,17 +8,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use penguin_config::{ConfigError, ConfigStore, Paths, RootConfig};
+use penguin_config::{ConfigStore, Paths, RootConfig};
 use penguin_engine::Engine;
 use penguin_ipc::server::Server;
 use tokio_util::sync::CancellationToken;
 
 use crate::handlers::DaemonHandler;
-
-/// Собирает и запускает демона, пока не отменят.
-pub async fn run(config_dir: Option<PathBuf>, cancel: CancellationToken) -> Result<()> {
-    run_with_paths(config_dir.map(Paths::rooted), cancel, |_| Ok(())).await
-}
 
 pub(crate) enum Phase {
     Ready,
@@ -87,7 +82,7 @@ fn initialize(paths: Option<Paths>) -> Result<(Arc<Engine>, ConfigStore)> {
     crate::logging::set_level(config.app.log_level);
 
     if store
-        .init_if_missing()
+        .init_if_missing(&config)
         .context("создание настроек службы")?
     {
         tracing::info!("создан файл настроек");
@@ -110,21 +105,12 @@ fn initialize(paths: Option<Paths>) -> Result<(Arc<Engine>, ConfigStore)> {
 }
 
 fn startup_config(store: &ConfigStore) -> Result<RootConfig> {
-    match store.load() {
-        Ok(config) => Ok(config),
-        // Окно позволяет исправить повреждённый файл. Прежняя версия уйдёт в .bak.
-        Err(ConfigError::Parse { .. } | ConfigError::Invalid { .. }) => {
-            tracing::error!(stage = "config", "ошибка настроек, работаем на умолчаниях");
-            Ok(fallback_config())
-        }
-        Err(err) => {
-            tracing::error!(
-                stage = "config",
-                "настройки недоступны или требуют обновления"
-            );
-            Err(err.into())
-        }
-    }
+    store
+        .load()
+        .inspect_err(|err| {
+            tracing::error!(stage = err.stage(), "не удалось прочитать настройки службы");
+        })
+        .context("проверьте файл настроек службы")
 }
 
 /// Запускает демона до Ctrl+C. Журнал настраивает вызывающий.
@@ -186,11 +172,6 @@ fn open_store(paths: Option<Paths>) -> Result<ConfigStore> {
     }
 }
 
-/// Умолчания на случай нечитаемого файла: демон обязан подняться.
-pub fn fallback_config() -> RootConfig {
-    RootConfig::default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,17 +183,32 @@ mod tests {
     }
 
     #[test]
-    fn fallback_is_valid() {
-        penguin_config::validate::validate(&fallback_config()).expect("умолчания корректны");
+    fn missing_file_allows_first_start() {
+        let temp = tempfile::tempdir().expect("directory");
+        let store = ConfigStore::new(Paths::rooted(temp.path()));
+        assert_eq!(
+            startup_config(&store).expect("first start"),
+            RootConfig::default()
+        );
     }
 
     #[test]
-    fn newer_configuration_is_never_replaced_with_defaults() {
+    fn unsupported_or_invalid_configuration_is_never_replaced_with_defaults() {
         let temp = tempfile::tempdir().expect("directory");
         let store = ConfigStore::new(Paths::rooted(temp.path()));
-        for raw in ["version = 9999", "version = 9999\nfuture_setting = true"] {
-            std::fs::write(store.paths().config_file(), raw).expect("future schema");
+        for raw in [
+            "version = 9999",
+            "version = 9999\nfuture_setting = true",
+            "version = 2",
+            "version = 3\n[routing]\nmode = 'off'",
+            "version = 3\nactive_profile = 'missing'",
+            "[app]",
+            "invalid [",
+        ] {
+            let path = store.paths().config_file();
+            std::fs::write(&path, raw).expect("fixture");
             assert!(startup_config(&store).is_err());
+            assert_eq!(std::fs::read_to_string(path).expect("original"), raw);
         }
     }
 
@@ -223,13 +219,13 @@ mod tests {
 
         let temp = tempfile::tempdir().expect("temporary directory");
         let directory = temp.path().join("must-not-be-created");
-        run(Some(directory.clone()), cancel)
+        run_with_paths(Some(Paths::rooted(&directory)), cancel, |_| Ok(()))
             .await
             .expect("cancelled startup is a no-op");
         assert!(!directory.exists());
         let cancel = CancellationToken::new();
         cancel.cancel();
-        run(None, cancel)
+        run_with_paths(None, cancel, |_| Ok(()))
             .await
             .expect("no discovery or IPC on cancellation");
     }

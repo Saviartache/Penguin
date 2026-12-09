@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{ConfigError, ConfigResult};
 use crate::paths::Paths;
 use crate::schema::RootConfig;
-use crate::validate;
-use crate::{migrate, private};
+use crate::{private, validate};
 
 /// Файл настроек на диске.
 #[derive(Debug, Clone)]
@@ -45,16 +44,17 @@ impl ConfigStore {
         file.read_to_string(&mut raw)
             .map_err(|e| ConfigError::io(&path, e))?;
         let config = Self::parse(&raw, &path)?;
-        let config = migrate::migrate(config)?;
-        validate::validate(&config)?;
         tracing::debug!(profiles = config.profiles.len(), "настройки прочитаны");
         Ok(config)
     }
 
-    /// Разбирает содержимое файла.
+    /// Разбирает и проверяет настройки текущей схемы.
     pub fn parse(raw: &str, path: &Path) -> ConfigResult<RootConfig> {
         let err = match toml::from_str(raw) {
-            Ok(config) => return Ok(config),
+            Ok(config) => {
+                validate::validate(&config)?;
+                return Ok(config);
+            }
             Err(err) => err,
         };
         // Новые поля могут скрыть номер схемы при строгом разборе.
@@ -62,13 +62,8 @@ impl ConfigStore {
         struct Header {
             version: u32,
         }
-        if let Ok(header) = toml::from_str::<Header>(raw)
-            && header.version > crate::SCHEMA_VERSION
-        {
-            return Err(ConfigError::FutureVersion {
-                found: header.version,
-                supported: crate::SCHEMA_VERSION,
-            });
+        if let Ok(header) = toml::from_str::<Header>(raw) {
+            validate::version(header.version)?;
         }
         Err(ConfigError::Parse {
             path: path.to_path_buf(),
@@ -89,7 +84,7 @@ impl ConfigStore {
         let _lock = self.lock()?;
         if path.try_exists().map_err(|e| ConfigError::io(&path, e))? {
             let backup = backup_path(&path);
-            private::copy_private(&path, &backup, true).map_err(|e| ConfigError::io(backup, e))?;
+            private::backup(&path, &backup).map_err(|e| ConfigError::io(backup, e))?;
         }
         private::write_private(&path, body.as_bytes()).map_err(|e| ConfigError::io(path, e))?;
         tracing::info!(profiles = config.profiles.len(), "настройки сохранены");
@@ -100,14 +95,15 @@ impl ConfigStore {
         private::lock_private(&self.paths.config_dir().join("config.lock"))
     }
 
-    /// Записывает умолчания, если файла нет; `true` — файл создан.
-    pub fn init_if_missing(&self) -> ConfigResult<bool> {
+    /// Создаёт проверенный файл без замены существующего.
+    pub fn init_if_missing(&self, config: &RootConfig) -> ConfigResult<bool> {
         let path = self.paths.config_file();
         if path.try_exists().map_err(|e| ConfigError::io(&path, e))? {
             return Ok(false);
         }
+        validate::validate(config)?;
         self.paths.ensure_dirs()?;
-        let body = serialize(&path, &RootConfig::default())?;
+        let body = serialize(&path, config)?;
         private::create_private(&path, body.as_bytes()).map_err(|e| ConfigError::io(path, e))
     }
 }
@@ -204,8 +200,38 @@ mod tests {
         store.save(&sample()).expect("original");
         let _lock = store.lock().expect("lock");
         assert!(matches!(store.save(&sample()), Err(ConfigError::Locked)));
-        assert!(!store.init_if_missing().expect("existing"));
+        assert!(
+            !store
+                .init_if_missing(&RootConfig::default())
+                .expect("existing")
+        );
         assert_eq!(store.load().expect("load"), sample());
+    }
+
+    #[test]
+    fn requires_current_schema_before_reading_or_writing() {
+        let dir = tempfile::tempdir().expect("directory");
+        let store = ConfigStore::new(Paths::rooted(dir.path()));
+        let path = store.paths().config_file();
+        for raw in [
+            "",
+            "[app]",
+            "version = 1\nobsolete = true",
+            "version = 4\nnew = true",
+        ] {
+            assert!(ConfigStore::parse(raw, &path).is_err());
+        }
+        store.save(&sample()).expect("current schema");
+        for version in [0, 1, 2, crate::SCHEMA_VERSION + 1] {
+            assert!(ConfigStore::parse(&format!("version = {version}"), &path).is_err());
+            let config = RootConfig {
+                version,
+                ..Default::default()
+            };
+            assert!(store.save(&config).is_err());
+            assert_eq!(store.load().expect("unchanged"), sample());
+        }
+        assert!(!backup_path(&path).exists());
     }
 
     #[test]

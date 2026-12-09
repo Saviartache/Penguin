@@ -20,11 +20,6 @@ pub enum ServiceStatus {
 }
 
 impl ServiceStatus {
-    /// Диспетчер подтвердил запуск. Готовность IPC проверяется отдельно.
-    pub fn is_running(self) -> bool {
-        self == Self::Running
-    }
-
     /// Название состояния для интерфейса.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -39,18 +34,6 @@ impl ServiceStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_running_accepts_commands() {
-        assert!(ServiceStatus::Running.is_running());
-        for status in [
-            ServiceStatus::NotInstalled,
-            ServiceStatus::Stopped,
-            ServiceStatus::Transitioning,
-        ] {
-            assert!(!status.is_running());
-        }
-    }
 
     #[test]
     fn every_status_has_a_human_name() {

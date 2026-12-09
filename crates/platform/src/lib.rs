@@ -7,7 +7,7 @@
 pub mod appearance;
 pub mod autostart;
 pub mod bind;
-pub mod build;
+mod build;
 #[cfg(windows)]
 mod com;
 // Внутренний модуль: системные программы там, где нативного интерфейса нет.
@@ -37,8 +37,6 @@ pub use build::stamp as build_stamp;
 pub use dns_settings::DnsOverride as DnsOverrideHandle;
 pub use elevate::run_elevated;
 pub use error::{PlatformError, PlatformResult};
-pub use firewall::{FirewallRules, KillSwitch};
-pub use interface::{DefaultRoute, default_route};
-pub use privilege::{Privilege, is_elevated};
-pub use route::{Route, RouteGuard};
+pub use interface::default_route;
+pub use privilege::is_elevated;
 pub use service::ServiceStatus;

@@ -10,7 +10,13 @@ use penguin_engine::Engine;
 use penguin_ipc::schema::Response;
 
 /// Принимает кусок; на последнем загружает базу.
-pub fn put(engine: &Engine, target: &Path, offset: u64, total: u64, data: &[u8]) -> Response {
+pub(super) fn put(
+    engine: &Engine,
+    target: &Path,
+    offset: u64,
+    total: u64,
+    data: &[u8],
+) -> Response {
     match write_chunk(target, offset, total, data) {
         Ok(false) => Response::Ok,
         Ok(true) => install(engine, target),

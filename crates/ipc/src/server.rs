@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{IpcError, IpcResult};
 use crate::schema::{Event, Request, Response};
-use crate::transport::{self, Listener};
+use crate::transport::Listener;
 
 mod connection;
 
@@ -42,15 +42,9 @@ impl Server {
         Self { handler }
     }
 
-    /// Слушает канал, пока не отменят.
-    pub async fn serve(&self, cancel: CancellationToken) -> IpcResult<()> {
-        let listener = transport::listen()?;
-        self.serve_with_listener(listener, cancel).await
-    }
-
     /// Обслуживает уже занятый канал до отмены.
     ///
-    /// Занимать его ([`transport::listen`]) надо до восстановления сети: второй
+    /// Занимать его ([`crate::transport::listen`]) надо до восстановления сети: второй
     /// демон не должен успеть тронуть её, не узнав о первом.
     pub async fn serve_with_listener(
         &self,
@@ -135,7 +129,7 @@ async fn drain(clients: &mut JoinSet<()>) {
 mod tests {
     use super::connection::stream_events;
     use super::*;
-    use crate::codec;
+    use crate::{codec, transport};
 
     struct Echo {
         events: broadcast::Sender<Event>,

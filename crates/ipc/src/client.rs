@@ -42,11 +42,6 @@ impl Client {
         codec::read(&mut self.stream).await
     }
 
-    /// Проверяет, что демон жив, и возвращает его версию.
-    pub async fn ping(&mut self) -> IpcResult<String> {
-        Ok(self.hello().await?.0)
-    }
-
     /// Версия демона и отпечаток его сборки: по нему видно, что служба работает прежним файлом.
     pub async fn hello(&mut self) -> IpcResult<(String, String)> {
         match self.request(Request::Ping).await? {
@@ -85,23 +80,6 @@ impl Client {
 /// Сколько ждать ответа службы: окно ждёт столько при каждом открытии, до запроса прав.
 pub const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 
-/// Отпечаток сборки работающего демона; `None` — не отвечает.
-///
-/// Допускает запасной канал, как [`Client::connect`]; для GUI и готовности службы —
-/// [`greet_service`]. Одного соединения мало: зависший демон его принимает и молчит.
-pub async fn greet() -> Option<String> {
-    greet_with(Client::connect()).await.map(|(_, build)| build)
-}
-
-/// Отпечаток сборки системной службы; `None` — не отвечает за [`ANSWER_TIMEOUT`].
-///
-/// Только [`Client::connect_service`], без запасного канала.
-pub async fn greet_service() -> Option<String> {
-    greet_with(Client::connect_service())
-        .await
-        .map(|(_, build)| build)
-}
-
 /// Версия и непустой отпечаток должны совпасть одновременно.
 pub fn matches_current(version: &str, build: &str, expected_build: &str) -> bool {
     version == env!("CARGO_PKG_VERSION") && !build.is_empty() && build == expected_build
@@ -109,31 +87,12 @@ pub fn matches_current(version: &str, build: &str, expected_build: &str) -> bool
 
 /// Проверяет версию и сборку службы через системный канал.
 pub async fn current_service_answers(expected_build: &str) -> bool {
-    greet_with(Client::connect_service())
-        .await
-        .is_some_and(|(version, build)| matches_current(&version, &build, expected_build))
-}
-
-async fn greet_with(
-    connect: impl std::future::Future<Output = IpcResult<Client>>,
-) -> Option<(String, String)> {
-    let greeting = tokio::time::timeout(ANSWER_TIMEOUT, async {
-        let mut client = connect.await.ok()?;
-        client.hello().await.ok()
+    let reply = tokio::time::timeout(ANSWER_TIMEOUT, async {
+        let mut client = Client::connect_service().await?;
+        client.hello().await
     })
     .await;
-
-    greeting.ok().flatten()
-}
-
-/// Отвечает ли демон, с запасным каналом [`greet`].
-pub async fn answers() -> bool {
-    greet().await.is_some()
-}
-
-/// Отвечает ли системная служба; для проверки готовности.
-pub async fn answers_service() -> bool {
-    greet_service().await.is_some()
+    matches!(reply, Ok(Ok((version, build))) if matches_current(&version, &build, expected_build))
 }
 
 /// Поток событий от демона.

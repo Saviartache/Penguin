@@ -3,8 +3,6 @@
 //! Running сообщается после создания движка и открытия IPC.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -19,17 +17,10 @@ use windows_service::{define_windows_service, service_dispatcher};
 
 use crate::runtime::{self, Phase};
 
-/// Каталог настроек; глобальный, т.к. точку входа вызывает диспетчер.
-static CONFIG_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
-
 define_windows_service!(ffi_service_main, service_main);
 
 /// Запускает демона как службу.
-pub fn run(config_dir: Option<PathBuf>) -> Result<()> {
-    CONFIG_DIR
-        .set(config_dir)
-        .map_err(|_| anyhow::anyhow!("диспетчер служб уже запускался"))?;
-
+pub fn run() -> Result<()> {
     service_dispatcher::start(penguin_platform::service::SERVICE_NAME, ffi_service_main)
         .context("не удалось подключиться к диспетчеру служб")
 }
@@ -73,7 +64,7 @@ fn serve() -> Result<()> {
 
 fn execute(handle: ServiceStatusHandle, cancel: CancellationToken) -> Result<()> {
     report(handle, ServiceState::StartPending, false)?;
-    let paths = super::paths::service_paths(CONFIG_DIR.get().cloned().flatten())?;
+    let paths = crate::preparation::machine_paths()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -142,12 +133,6 @@ mod tests {
             status(ServiceState::Stopped, true).exit_code,
             ServiceExitCode::NO_ERROR
         );
-    }
-
-    #[test]
-    fn config_dir_is_settable_once() {
-        let _ = CONFIG_DIR.set(Some(PathBuf::from("C:/penguin")));
-        assert!(CONFIG_DIR.get().is_some());
     }
 
     #[test]

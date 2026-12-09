@@ -16,19 +16,24 @@ pub const SCHEMA_VERSION: u32 = 3;
 
 /// Всё содержимое файла настроек.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct RootConfig {
     /// Версия схемы.
     pub version: u32,
     /// Настройки приложения.
+    #[serde(default)]
     pub app: AppConfig,
     /// Сеть: TUN, локальные прокси, защита от утечек.
+    #[serde(default)]
     pub network: NetworkConfig,
     /// Разрешение имён.
+    #[serde(default)]
     pub dns: DnsConfig,
     /// Режим и правила маршрутизации.
+    #[serde(default)]
     pub routing: RoutingConfig,
     /// Профили подключения.
+    #[serde(default)]
     pub profiles: Vec<Profile>,
     /// Какой профиль поднимать.
     pub active_profile: Option<ProfileId>,

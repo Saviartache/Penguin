@@ -17,8 +17,7 @@ pub enum Response {
         /// Версия демона.
         version: String,
 
-        /// Отпечаток файла, с которым запущена служба; пусто — старая служба без отпечатка.
-        #[serde(default)]
+        /// Отпечаток файла, с которым запущена служба.
         build: String,
     },
 
@@ -142,6 +141,12 @@ pub struct ProbeResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_greeting_requires_the_build_stamp() {
+        let incomplete = r#"{"response":"pong","version":"0.1.0"}"#;
+        assert!(serde_json::from_str::<Response>(incomplete).is_err());
+    }
 
     #[test]
     fn round_trips_through_json() {

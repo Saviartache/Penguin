@@ -10,7 +10,7 @@ use penguin_engine::Engine;
 use penguin_ipc::schema::Response;
 
 /// Принимает кусок; на последнем ставит i2pd.
-pub fn put(engine: &Engine, home: &Path, offset: u64, total: u64, data: &[u8]) -> Response {
+pub(super) fn put(engine: &Engine, home: &Path, offset: u64, total: u64, data: &[u8]) -> Response {
     let part = part_of(home);
     if let Err(err) = std::fs::create_dir_all(home) {
         tracing::error!(error_kind = ?err.kind(), "каталог i2pd недоступен");

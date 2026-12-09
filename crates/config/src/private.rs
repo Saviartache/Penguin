@@ -80,17 +80,17 @@ pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
     publish(temp, path, true).map(drop)
 }
 
-pub(crate) fn copy_private(source: &Path, target: &Path, replace: bool) -> io::Result<bool> {
+pub(crate) fn backup(source: &Path, target: &Path) -> io::Result<()> {
     let mut input = open_regular(source)?;
     let mut temp = temporary(target)?;
     let modified = input.metadata()?.modified()?;
     io::copy(&mut input, &mut temp)?;
     temp.as_file().set_modified(modified)?;
-    publish(temp, target, replace)
+    publish(temp, target, true).map(drop)
 }
 
 /// Создаёт приватный файл атомарно. Возвращает `false`, если цель уже существует.
-pub fn create_private(path: &Path, contents: &[u8]) -> io::Result<bool> {
+pub(crate) fn create_private(path: &Path, contents: &[u8]) -> io::Result<bool> {
     let mut temp = temporary(path)?;
     temp.write_all(contents)?;
     publish(temp, path, false)
@@ -109,4 +109,20 @@ fn publish(temp: NamedTempFile, path: &Path, replace: bool) -> io::Result<bool> 
     #[cfg(unix)]
     File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publication_never_clobbers_an_existing_file() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let target = temp.path().join("config.toml");
+        assert!(create_private(&target, b"original")?);
+        assert!(!create_private(&target, b"replacement")?);
+        assert_eq!(std::fs::read_to_string(&target)?, "original");
+        assert_eq!(std::fs::read_dir(temp.path())?.count(), 1);
+        Ok(())
+    }
 }

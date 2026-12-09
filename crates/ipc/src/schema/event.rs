@@ -47,7 +47,7 @@ pub enum Event {
         /// Какое приложение.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         process: Option<String>,
-        /// Полный путь к приложению; старая служба его не присылает.
+        /// Полный путь к приложению, если он известен.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         process_path: Option<String>,
         /// Что решено.

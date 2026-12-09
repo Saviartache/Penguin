@@ -58,12 +58,12 @@ mod tests {
         let line = command_line(&[
             "service",
             "ensure",
-            "--config-dir",
-            "C:/Program Files/Penguin",
+            "--import-config",
+            "C:/My Settings/config.toml",
         ]);
         assert_eq!(
             line.expect("путь"),
-            r#"service ensure --config-dir "C:/Program Files/Penguin""#
+            r#"service ensure --import-config "C:/My Settings/config.toml""#
         );
     }
 

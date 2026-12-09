@@ -43,7 +43,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         process: Option<String>,
         /// Считать соединение UDP.
-        #[serde(default)]
         udp: bool,
     },
 
@@ -142,6 +141,12 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_explanation_requires_the_transport() {
+        let incomplete = r#"{"request":"explain","destination":"example.com:443"}"#;
+        assert!(serde_json::from_str::<Request>(incomplete).is_err());
+    }
 
     #[test]
     fn round_trips_through_json() {

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "Конфигурация Penguin: схема, чтение, миграции"
+description = "Схема, проверка и хранение настроек Penguin"
 
 [lints]
 workspace = true

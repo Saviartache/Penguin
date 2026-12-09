@@ -9,13 +9,13 @@ use crate::transport::Stream;
 
 /// Проверяет, вправе ли собеседник говорить с демоном.
 #[cfg(windows)]
-pub fn check_peer(_stream: &Stream) -> IpcResult<()> {
+pub(crate) fn check_peer(_stream: &Stream) -> IpcResult<()> {
     Ok(())
 }
 
 /// Проверяет, вправе ли собеседник говорить с демоном.
 #[cfg(unix)]
-pub fn check_peer(stream: &Stream) -> IpcResult<()> {
+pub(crate) fn check_peer(stream: &Stream) -> IpcResult<()> {
     use crate::error::IpcError;
 
     // Неизвестный собеседник у канала с kill switch не допускается.

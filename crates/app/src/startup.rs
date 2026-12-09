@@ -31,12 +31,6 @@ pub(crate) fn run(mut cli: Cli) -> Result<()> {
 }
 
 fn launch(cli: &mut Cli, elevated: bool) -> Result<()> {
-    if !elevated && uses_profile(cli) {
-        let copied = penguin_config::Paths::user()?.migrate_user_data()?;
-        if copied > 0 {
-            tracing::info!(copied, "перенесены данные пользователя");
-        }
-    }
     prepare_arguments(cli, elevated)?;
     if cli.needs_elevation() && !elevated {
         if matches!(cli.command, Some(Command::Service(ServiceCommand::Ensure)))
@@ -53,7 +47,7 @@ fn launch(cli: &mut Cli, elevated: bool) -> Result<()> {
         Some(Command::Client(command)) => {
             penguin_cli::run(command, cli.config_dir.as_deref(), cli.json)
         }
-        None if cli.service => penguin_daemon::service::run_as_service(cli.config_dir.take()),
+        None if cli.service => penguin_daemon::service::run_as_service(),
         None if cli.foreground => penguin_daemon::runtime::run_foreground(cli.config_dir.take()),
         None => {
             // Второе окно тихо уступает первому.
@@ -66,16 +60,6 @@ fn launch(cli: &mut Cli, elevated: bool) -> Result<()> {
     }
 }
 
-fn uses_profile(cli: &Cli) -> bool {
-    use penguin_cli::args::Command as Client;
-
-    match &cli.command {
-        Some(Command::Service(command)) => service::prepares_service(command),
-        Some(Command::Client(Client::Update(_) | Client::Deploy(_))) => false,
-        _ => cli.config_dir.is_none() && !cli.service,
-    }
-}
-
 /// Сохраняет пользователя до смены окружения.
 fn prepare_arguments(cli: &mut Cli, elevated: bool) -> Result<()> {
     let no_import =
@@ -84,10 +68,6 @@ fn prepare_arguments(cli: &mut Cli, elevated: bool) -> Result<()> {
         anyhow::ensure!(no_import, "параметры контроллера требуют команды службы");
         return Ok(());
     };
-    anyhow::ensure!(
-        cli.config_dir.is_none(),
-        "команды управления службой используют системный каталог"
-    );
     if !service::prepares_service(command) {
         anyhow::ensure!(no_import, "эта команда не меняет контроллер");
         return Ok(());
@@ -156,10 +136,6 @@ fn elevated_arguments(cli: &Cli) -> Vec<String> {
         "--elevated-helper".to_owned(),
     ];
 
-    if let Some(dir) = &cli.config_dir {
-        // Кавычки пути ставит платформа, передающая аргументы одной строкой.
-        arguments.extend(["--config-dir".to_owned(), dir.display().to_string()]);
-    }
     if cli.verbose {
         arguments.push("--verbose".to_owned());
     }
@@ -211,36 +187,18 @@ mod tests {
     }
 
     #[test]
-    fn elevated_arguments_keep_the_config_directory() {
-        let arguments = elevated_arguments(&cli(&[
-            "penguin",
-            "service",
-            "ensure",
-            "--config-dir",
-            "C:/penguin",
-        ]));
-
-        assert!(arguments.iter().any(|argument| argument == "--config-dir"));
-        assert!(
-            arguments
-                .iter()
-                .any(|argument| argument.contains("penguin"))
-        );
-    }
-
-    #[test]
     fn a_path_with_spaces_stays_one_argument() {
         // Кавычки поставит платформа; здесь они стали бы частью имени.
         let arguments = elevated_arguments(&cli(&[
             "penguin",
             "service",
             "ensure",
-            "--config-dir",
-            "C:/Program Files/Penguin",
+            "--import-config",
+            "C:/My Settings/config.toml",
         ]));
 
         let path = arguments.last().expect("путь есть");
-        assert_eq!(path, "C:/Program Files/Penguin");
+        assert_eq!(path, "C:/My Settings/config.toml");
     }
 
     #[test]
@@ -282,28 +240,8 @@ mod tests {
     }
 
     #[test]
-    fn service_commands_do_not_silently_ignore_custom_config() {
-        let mut cli = cli(&["penguin", "service", "ensure", "--config-dir", "custom"]);
-        assert!(prepare_arguments(&mut cli, false).is_err());
-    }
-
-    #[test]
     fn read_only_commands_cannot_grant_control() {
         let mut cli = cli(&["penguin", "service", "status", "--controller-uid", "501"]);
         assert!(prepare_arguments(&mut cli, false).is_err());
-    }
-
-    #[test]
-    fn maintenance_and_explicit_profiles_do_not_migrate_user_files() {
-        for args in [
-            &["penguin", "service", "status"][..],
-            &["penguin", "service", "stop"],
-            &["penguin", "update", "check"],
-            &["penguin", "profiles", "list", "--config-dir", "test"],
-        ] {
-            assert!(!uses_profile(&cli(args)));
-        }
-        assert!(uses_profile(&cli(&["penguin", "service", "ensure"])));
-        assert!(uses_profile(&cli(&["penguin"])));
     }
 }

@@ -5,4 +5,4 @@ mod manager;
 mod registration;
 
 pub use lifecycle::{start, status, stop};
-pub use registration::{install, registered_executable, runs_current_build, uninstall};
+pub use registration::{install, runs_current_build, uninstall};

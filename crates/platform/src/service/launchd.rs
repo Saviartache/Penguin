@@ -1,7 +1,5 @@
 //! Описание и разбор состояния задания launchd; без обращений к ОС.
 
-use std::path::PathBuf;
-
 use super::ServiceStatus;
 use crate::error::{PlatformError, PlatformResult};
 
@@ -41,37 +39,6 @@ pub(super) const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 "#;
 
-/// Путь программы из описания; `None` — формат не наш или роль не `--service`.
-pub(super) fn executable_from(plist: &str) -> Option<PathBuf> {
-    let arguments = plist
-        .split_once("<key>ProgramArguments</key>")?
-        .1
-        .trim_start();
-    let mut arguments = arguments.strip_prefix("<array>")?.split_once("</array>")?.0;
-    let path = string(&mut arguments)?;
-    if !path.starts_with('/')
-        || string(&mut arguments)? != "--service"
-        || !arguments.trim().is_empty()
-    {
-        return None;
-    }
-    Some(PathBuf::from(path))
-}
-
-fn string(input: &mut &str) -> Option<String> {
-    let (value, rest) = input
-        .trim_start()
-        .strip_prefix("<string>")?
-        .split_once("</string>")?;
-    *input = rest;
-    Some(
-        value
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&"),
-    )
-}
-
 /// Состояние службы из отчёта `launchctl print`.
 pub(super) fn state_from(report: &str) -> PlatformResult<ServiceStatus> {
     let state = report
@@ -97,16 +64,14 @@ pub(super) fn absent(code: Option<i32>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
 
     #[test]
     fn the_job_runs_the_staged_copy_and_keeps_its_restart_policy() {
-        assert_eq!(
-            executable_from(PLIST).as_deref(),
-            Some(Path::new(HELPER_PATH))
-        );
+        assert!(PLIST.contains(&format!(
+            "<array><string>{HELPER_PATH}</string><string>--service</string></array>"
+        )));
+        assert_eq!(PLIST.matches("<key>ProgramArguments</key>").count(), 1);
         assert!(HELPER_PATH.starts_with(HELPER_DIR));
         assert!(PLIST.contains("<key>RunAtLoad</key><true/>"));
         assert!(PLIST.contains("<key>SuccessfulExit</key><false/>"));
@@ -124,29 +89,6 @@ mod tests {
     fn the_managed_target_names_the_job_label() {
         let label = TARGET.strip_prefix("system/").expect("system domain");
         assert!(PLIST.contains(&format!("<string>{label}</string>")));
-    }
-
-    #[test]
-    fn old_plist_and_stale_role_are_distinguished() {
-        let old = "<key>ProgramArguments</key>\n <array>\n <string>/opt/penguin</string>\n <string>--service</string>\n </array>";
-        assert_eq!(executable_from(old), Some(PathBuf::from("/opt/penguin")));
-        assert!(executable_from(&old.replace("<string>--service</string>", "")).is_none());
-        assert!(executable_from(&old.replace("--service", "--service-old")).is_none());
-        assert!(executable_from("<key>ProgramArguments</key><array><string>/opt/penguin</string></array><string>--service</string>").is_none());
-        assert!(
-            executable_from(&old.replace("</array>", "<string>extra</string></array>")).is_none()
-        );
-        assert!(executable_from(&old.replace("/opt/penguin", "relative/penguin")).is_none());
-        assert!(executable_from("<plist><dict></dict></plist>").is_none());
-    }
-
-    #[test]
-    fn an_escaped_legacy_path_is_read_back_whole() {
-        let legacy = "<key>ProgramArguments</key><array><string>/opt/&amp;&lt;&gt;/penguin</string><string>--service</string></array>";
-        assert_eq!(
-            executable_from(legacy),
-            Some(PathBuf::from("/opt/&<>/penguin"))
-        );
     }
 
     #[test]

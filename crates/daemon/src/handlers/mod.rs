@@ -1,14 +1,13 @@
 //! Обработчики запросов канала управления.
 
-pub mod diagnostics;
 mod dispatch;
 mod events;
-pub mod geoip;
-pub mod i2pd;
-pub mod processes;
-pub mod profiles;
-pub mod rules;
-pub mod tunnel;
+mod geoip;
+mod i2pd;
+mod processes;
+mod profiles;
+mod rules;
+mod tunnel;
 mod upload;
 
-pub use dispatch::{DaemonHandler, VERSION};
+pub(crate) use dispatch::DaemonHandler;

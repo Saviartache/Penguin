@@ -20,14 +20,6 @@ fn fingerprint(modified: SystemTime, size: u64) -> String {
     }
 }
 
-/// Разошлись ли отпечатки настолько, что службу пора перезапустить; пустой отпечаток — не улика.
-pub fn is_stale(running: &str, current: &str) -> bool {
-    if running.is_empty() || current.is_empty() {
-        return false;
-    }
-    running != current
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,22 +47,5 @@ mod tests {
         let before = fingerprint(UNIX_EPOCH - offset, 42);
         assert!(!before.is_empty());
         assert_ne!(before, fingerprint(UNIX_EPOCH + offset, 42));
-    }
-
-    #[test]
-    fn different_stamps_mean_a_stale_service() {
-        assert!(is_stale("1700000000", "1700000900"));
-    }
-
-    #[test]
-    fn the_same_stamp_is_left_alone() {
-        assert!(!is_stale("1700000000", "1700000000"));
-    }
-
-    #[test]
-    fn silence_is_not_evidence() {
-        assert!(!is_stale("", "1700000000"));
-        assert!(!is_stale("1700000000", ""));
-        assert!(!is_stale("", ""));
     }
 }

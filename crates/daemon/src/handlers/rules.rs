@@ -13,7 +13,7 @@ use penguin_router::context::FlowContext;
 /// Объясняет, что случится с таким соединением.
 ///
 /// Соединение не открывается: правила применяются тем же кодом к выдуманному.
-pub fn explain(
+pub(super) fn explain(
     engine: &Arc<Engine>,
     destination: &str,
     process: Option<&str>,

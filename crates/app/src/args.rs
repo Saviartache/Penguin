@@ -28,7 +28,7 @@ pub struct Cli {
     pub controller_sid: Option<String>,
     /// Повышение уже запрошено родителем.
     pub elevated_helper: bool,
-    /// Прежние настройки; импортируются только при первой установке.
+    /// Настройки текущей схемы для первой установки.
     pub import_config: Option<PathBuf>,
     /// Подробный журнал.
     pub verbose: bool,
@@ -97,9 +97,13 @@ impl Cli {
         if self.elevated_helper && !self.needs_elevation() {
             return Err(ArgsError::ConflictingOptions("--elevated-helper"));
         }
-        if self.command.is_none() && !self.service && !self.foreground && self.config_dir.is_some()
+        if self.config_dir.is_some()
+            && !self.foreground
+            && !matches!(self.command, Some(Command::Client(_)))
         {
-            return Err(ArgsError::ConflictingOptions("--config-dir и окно"));
+            return Err(ArgsError::ConflictingOptions(
+                "--config-dir доступен только для команд клиента и --foreground",
+            ));
         }
         Ok(())
     }
@@ -326,6 +330,8 @@ mod tests {
             &["--foreground", "--service"],
             &["--tray", "service", "stop"],
             &["--config-dir", "ignored"],
+            &["--service", "--config-dir", "custom"],
+            &["service", "ensure", "--config-dir", "custom"],
             &["--elevated-helper", "doctor"],
             &["--elevated-helper", "service", "status"],
         ] {

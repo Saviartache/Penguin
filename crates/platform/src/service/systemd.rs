@@ -1,7 +1,5 @@
 //! Описание юнита systemd и разбор его состояния; без обращений к ОС.
 
-use std::path::PathBuf;
-
 use super::ServiceStatus;
 use crate::error::{PlatformError, PlatformResult};
 
@@ -27,70 +25,6 @@ pub(super) const UNIT_TEXT: &str = "[Unit]\n\
      [Install]\n\
      WantedBy=multi-user.target\n";
 
-/// Путь программы из юнита; `None` — не наша подпись запуска (допускаются и старые юниты без кавычек).
-pub(super) fn executable_from(unit: &str) -> Option<PathBuf> {
-    let mut commands = unit
-        .lines()
-        .map(str::trim)
-        .filter_map(|line| line.strip_prefix("ExecStart="));
-    let command = commands.next()?;
-    if commands.next().is_some() {
-        return None;
-    }
-    let literal = command.starts_with(':');
-    let mut command = command.strip_prefix(':').unwrap_or(command);
-    let first = word(&mut command)?;
-    let path = if literal && first == "/bin/sh" {
-        if word(&mut command)? != "-c" || word(&mut command)? != "exec \"$0\" \"$@\"" {
-            return None;
-        }
-        word(&mut command)?
-    } else {
-        first
-    };
-    if !path.starts_with('/') || word(&mut command)? != "--service" || !command.trim().is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(path))
-}
-
-fn word(input: &mut &str) -> Option<String> {
-    let text = input.trim_start();
-    let mut chars = text.char_indices();
-    let mut quote = None;
-    let mut value = String::new();
-    while let Some((index, ch)) = chars.next() {
-        if ch.is_ascii_whitespace() && quote.is_none() {
-            *input = &text[index..];
-            return (!value.is_empty()).then_some(value);
-        }
-        if ch == '\\' {
-            value.push(unescape(chars.next()?.1)?);
-        } else if ch == '%' {
-            if chars.next()?.1 != '%' {
-                return None;
-            }
-            value.push('%');
-        } else if Some(ch) == quote {
-            quote = None;
-        } else if quote.is_none() && matches!(ch, '\'' | '"') {
-            quote = Some(ch);
-        } else {
-            value.push(ch);
-        }
-    }
-    *input = "";
-    (quote.is_none() && !value.is_empty()).then_some(value)
-}
-
-fn unescape(ch: char) -> Option<char> {
-    match ch {
-        '\\' | '"' | '\'' => Some(ch),
-        's' => Some(' '),
-        _ => None,
-    }
-}
-
 /// Юнита нет и процесс не работает (удаление файла юнита работающий процесс не останавливает).
 pub(super) fn absent(report: &str) -> bool {
     report.lines().any(|line| line == "LoadState=not-found")
@@ -114,54 +48,15 @@ pub(super) fn state_from(report: &str) -> PlatformResult<ServiceStatus> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
 
     #[test]
     fn the_unit_runs_the_staged_copy_and_keeps_its_restart_policy() {
-        assert_eq!(
-            executable_from(UNIT_TEXT).as_deref(),
-            Some(Path::new(HELPER_PATH))
-        );
+        assert!(UNIT_TEXT.contains(&format!("\nExecStart={HELPER_PATH} --service\n")));
+        assert_eq!(UNIT_TEXT.matches("ExecStart=").count(), 1);
         assert!(HELPER_PATH.starts_with(HELPER_DIR));
         assert!(UNIT_TEXT.contains("Restart=on-failure\nRestartSec=5"));
         assert!(UNIT_TEXT.contains("WantedBy=multi-user.target"));
-    }
-
-    #[test]
-    fn old_simple_units_still_match() {
-        assert_eq!(
-            executable_from("[Service]\nExecStart=/usr/bin/penguin --service\n"),
-            Some(PathBuf::from("/usr/bin/penguin"))
-        );
-        assert_eq!(
-            executable_from("ExecStart=\"/opt/My Apps/penguin\" --service"),
-            Some(PathBuf::from("/opt/My Apps/penguin"))
-        );
-    }
-
-    #[test]
-    fn stale_and_malformed_commands_do_not_match() {
-        for command in [
-            "",
-            "/usr/bin/penguin",
-            "/opt/--service/penguin",
-            "/usr/bin/penguin --service-old",
-            "\"/usr/bin/penguin --service",
-            "/usr/bin/penguin --service extra",
-            "/opt/%n/penguin --service",
-            ":/usr/bin/env /usr/bin/penguin --service",
-            ":/usr/bin/env -- /opt/name=value/penguin --service",
-            ":/bin/sh -c 'something else' /usr/bin/penguin --service",
-            "/bin/sh -c 'exec \"$0\" \"$@\"' /usr/bin/penguin --service",
-            "/usr/bin/penguin --service\nExecStart=/bin/false",
-        ] {
-            assert!(
-                executable_from(&format!("ExecStart={command}")).is_none(),
-                "{command}"
-            );
-        }
     }
 
     #[test]

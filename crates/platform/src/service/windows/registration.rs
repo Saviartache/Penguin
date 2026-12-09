@@ -39,11 +39,6 @@ fn image_of(config: &ServiceConfig) -> Option<&Path> {
     executable_of(config.executable_path.to_str()?).map(Path::new)
 }
 
-/// Путь из регистрации SCM, если команда запускает именно службу.
-pub fn registered_executable() -> PlatformResult<Option<PathBuf>> {
-    Ok(config()?.as_ref().and_then(image_of).map(Path::to_owned))
-}
-
 /// Проверяет роль, параметры SCM и актуальность защищённой копии.
 pub fn runs_current_build() -> bool {
     let (Ok(Some(config)), Ok(dir)) = (config(), directory()) else {
@@ -66,11 +61,12 @@ pub fn install(executable: &Path) -> PlatformResult<()> {
         return Err(PlatformError::PermissionDenied("установка службы".into()));
     }
     let existing = open(ServiceAccess::CHANGE_CONFIG)?;
-    let registered = registered_executable()?;
+    let registration = config()?;
+    let registered = registration.as_ref().and_then(image_of);
     let dir = directory()?;
     protect(&dir, Access::Executable)?;
     install_driver(executable, &dir)?;
-    let target = next_image(&dir, registered.as_deref());
+    let target = next_image(&dir, registered);
     stage::stage_into(executable, &target)?;
     let info = ServiceInfo {
         name: SERVICE_NAME.into(),

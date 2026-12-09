@@ -42,6 +42,20 @@ fn json_and_log_are_separate_even_with_an_apostrophe_in_the_path() {
 }
 
 #[test]
+fn rejected_schema_is_logged_and_preserved() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("config.toml");
+    let original = "version = 2\n[routing]\nmode = 'off'";
+    std::fs::write(&path, original)?;
+    let result = client(dir.path()).args(["profiles", "list"]).output()?;
+    assert!(!result.status.success());
+    assert!(log(dir.path())?.contains("config.version"));
+    assert_eq!(std::fs::read_to_string(path)?, original);
+    assert!(!dir.path().join("config.toml.bak").exists());
+    Ok(())
+}
+
+#[test]
 fn malformed_config_does_not_leak_into_stderr_or_log() {
     let dir = tempfile::tempdir().expect("directory");
     std::fs::write(

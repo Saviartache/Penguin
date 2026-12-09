@@ -9,12 +9,10 @@
 //!
 //! # Готовность службы
 //!
-//! GUI подключается через [`Client::connect_service`], готовность проверяется
-//! [`client::greet_service`] / [`client::answers_service`]: отладочный демон
-//! пользователя на Unix не должен сойти за службу. [`Client::connect`],
-//! [`client::greet`] и [`client::answers`] сохраняют запасной канал для CLI.
+//! GUI и CLI используют [`Client::connect_service`]. Готовность подтверждает
+//! [`client::current_service_answers`]. [`Client::connect`] допускает отладочный запуск.
 
-pub mod auth;
+mod auth;
 pub mod client;
 pub mod codec;
 #[cfg(unix)]
@@ -22,7 +20,7 @@ mod controller;
 #[cfg(windows)]
 #[path = "controller_windows.rs"]
 mod controller;
-pub mod error;
+mod error;
 mod identity;
 mod policy;
 pub mod schema;
@@ -36,5 +34,3 @@ pub use error::{IpcError, IpcResult};
 pub use identity::{
     approved_controller_sid, authorize_controller, current_controller_sid, current_user_id,
 };
-pub use schema::{Event, Request, Response, StatusReport};
-pub use server::{Handler, Server};

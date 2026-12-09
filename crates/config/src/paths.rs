@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{ConfigError, ConfigResult};
 
-mod legacy;
-
 const PROJECTS: &str = "Saviartache's Projects";
 const PROJECT_ID: &str = "k7m3v9qx";
 
@@ -110,11 +108,6 @@ impl Paths {
         self.data_dir.join("logs")
     }
 
-    /// Базовое имя журнала демона, к которому добавляется дата.
-    pub fn log_file(&self) -> PathBuf {
-        self.logs_dir().join("penguin.log")
-    }
-
     /// Приватные ключи и идентификаторы устройств подписки.
     pub fn subscriptions_file(&self) -> PathBuf {
         self.data_dir.join("subscriptions.json")
@@ -166,6 +159,15 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn service_uses_system_paths_and_separate_i2pd_directory() {
+        let paths = Paths::machine().expect("machine paths");
+        assert_eq!(paths.config_dir(), Path::new("/etc/penguin"));
+        assert_eq!(paths.data_dir(), Path::new("/var/lib/penguin"));
+        assert!(!paths.i2pd_dir().starts_with(paths.data_dir()));
+    }
+
+    #[test]
     fn the_two_sets_are_different_places() {
         let user = Paths::user().expect("профиль пользователя известен");
         let machine = Paths::machine().expect("общий каталог известен");
@@ -205,7 +207,7 @@ mod tests {
         let paths = Paths::rooted("C:/penguin-portable");
 
         assert!(paths.config_file().starts_with("C:/penguin-portable"));
-        assert!(paths.log_file().starts_with("C:/penguin-portable"));
+        assert!(paths.logs_dir().starts_with("C:/penguin-portable"));
         assert!(paths.geoip_file().starts_with("C:/penguin-portable"));
     }
 

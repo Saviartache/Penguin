@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use penguin_config::{ConfigStore, Paths, migrate, validate};
+use penguin_config::{ConfigStore, Paths};
 
 #[cfg(unix)]
 #[path = "preparation_unix.rs"]
@@ -47,7 +47,7 @@ pub fn prepare_service(
     Ok(changed)
 }
 
-fn machine_paths() -> Result<Paths> {
+pub(crate) fn machine_paths() -> Result<Paths> {
     ensure!(
         penguin_platform::privilege::is_elevated(),
         "service preparation requires elevated privileges"
@@ -103,19 +103,14 @@ fn prepare_config(
         return Ok(());
     };
     let raw = read_import(source, controller_uid, controller_sid)?;
-    // Ошибки могут содержать пароли: источник отбрасываем
-    let config = ConfigStore::parse(&raw, source)
-        .and_then(migrate::migrate)
-        .and_then(|config| {
-            validate::validate(&config)?;
-            Ok(config)
-        })
-        .map_err(|_| anyhow::anyhow!("imported configuration is invalid or unsupported"))?;
+    let reject = |stage: &'static str| {
+        tracing::error!(stage, "импорт настроек службы отклонён");
+        anyhow::anyhow!("imported configuration is invalid or unsupported")
+    };
+    let config = ConfigStore::parse(&raw, source).map_err(|err| reject(err.stage()))?;
     penguin_router::ruleset::RuleSet::compile(&config.routing, &Default::default())
-        .map_err(|_| anyhow::anyhow!("imported configuration is invalid or unsupported"))?;
-    let body = toml::to_string_pretty(&config)
-        .map_err(|_| anyhow::anyhow!("could not serialize imported configuration"))?;
-    let changed = penguin_config::create_private(&target, body.as_bytes())?;
+        .map_err(|_| reject("config.rules"))?;
+    let changed = ConfigStore::new(paths.clone()).init_if_missing(&config)?;
     tracing::info!(changed, "импорт настроек службы завершён");
     Ok(())
 }

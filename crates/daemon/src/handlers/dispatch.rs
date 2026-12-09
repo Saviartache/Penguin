@@ -15,10 +15,10 @@ use super::{events, geoip, i2pd, processes, profiles, rules, tunnel};
 /// Версия демона.
 ///
 /// Уходит в ответе на `Ping`; интерфейс сверяет со своей.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Обработчик запросов демона.
-pub struct DaemonHandler {
+pub(crate) struct DaemonHandler {
     engine: Arc<Engine>,
     /// Куда писать настройки; про файлы движок не знает.
     store: Arc<ConfigStore>,
@@ -41,7 +41,7 @@ impl std::fmt::Debug for DaemonHandler {
 
 impl DaemonHandler {
     /// Создаёт обработчик и запускает перевод событий.
-    pub fn new(
+    pub(crate) fn new(
         engine: Arc<Engine>,
         store: Arc<ConfigStore>,
         cancel: CancellationToken,

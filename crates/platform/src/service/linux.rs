@@ -1,6 +1,6 @@
 //! Linux: установка и жизненный цикл службы systemd.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{ServiceStatus, stage, systemd};
 use crate::command;
@@ -51,8 +51,11 @@ fn restore_context(path: &str, recursive: bool) {
 
 /// Та ли сборка зарегистрирована, что задаёт вопрос.
 pub fn runs_current_build() -> bool {
-    std::fs::read_to_string(UNIT_PATH).is_ok_and(|text| text == systemd::UNIT_TEXT)
-        && stage::runs_current_build(Path::new(HELPER_PATH))
+    stage::registered(
+        Path::new(UNIT_PATH),
+        systemd::UNIT_TEXT,
+        Path::new(HELPER_PATH),
+    )
 }
 
 /// Останавливает службу и снимает регистрацию; настоящие ошибки остановки не скрываются.
@@ -98,15 +101,6 @@ pub fn status() -> PlatformResult<ServiceStatus> {
     let answer = command::run(SYSTEMCTL, &["show", "--property=ActiveState", UNIT])
         .map_err(|err| err.into_error(PlatformError::Service, "querying service"))?;
     systemd::state_from(&answer)
-}
-
-/// Зарегистрированный файл; `None` — юнита нет или он чужой.
-pub fn registered_executable() -> PlatformResult<Option<PathBuf>> {
-    match std::fs::read_to_string(UNIT_PATH) {
-        Ok(text) => Ok(systemd::executable_from(&text)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err.into()),
-    }
 }
 
 fn run(arguments: &[&str]) -> PlatformResult<()> {

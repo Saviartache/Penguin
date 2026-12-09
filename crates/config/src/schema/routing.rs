@@ -31,17 +31,14 @@ impl Default for RoutingConfig {
 
 /// Что делать с соединением, не подошедшим ни под одно правило («всё остальное»).
 ///
-/// Правила действуют всегда и сильнее режима. Прежние имена схемы 2 читаются:
-/// `full` и `blocklist` вели в тоннель, `allowlist` и `off` — напрямую.
+/// Правила действуют всегда и сильнее режима.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TunnelMode {
     /// В тоннель через текущий сервер.
     #[default]
-    #[serde(alias = "full", alias = "blocklist")]
     Tunnel,
     /// Мимо тоннеля.
-    #[serde(alias = "allowlist", alias = "off")]
     Direct,
     /// Оборвать.
     Block,
@@ -70,11 +67,10 @@ mod tests {
     }
 
     #[test]
-    fn schema_2_names_keep_their_meaning() {
-        assert_eq!(read("full"), TunnelMode::Tunnel);
-        assert_eq!(read("blocklist"), TunnelMode::Tunnel);
-        assert_eq!(read("allowlist"), TunnelMode::Direct);
-        assert_eq!(read("off"), TunnelMode::Direct);
+    fn rejects_obsolete_mode_names() {
+        for name in ["full", "blocklist", "allowlist", "off"] {
+            assert!(serde_json::from_value::<TunnelMode>(serde_json::json!(name)).is_err());
+        }
     }
 
     #[test]

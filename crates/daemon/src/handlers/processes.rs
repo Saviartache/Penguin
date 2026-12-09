@@ -5,7 +5,7 @@ use penguin_ipc::schema::{AppInfo, Response};
 /// Отдаёт список запущенных приложений.
 ///
 /// Свёрнутый по пути: правило пишется на путь, а не на процесс.
-pub fn list() -> Response {
+pub(super) fn list() -> Response {
     let apps = penguin_process::system_enumerator()
         .list_apps()
         .into_iter()

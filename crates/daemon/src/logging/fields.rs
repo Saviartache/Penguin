@@ -9,12 +9,12 @@ pub(super) fn safe(out: &mut Writer<'_>, field: &Field, value: &dyn fmt::Debug) 
     match field.name() {
         "message" => write!(out, "{value:?}"),
         name @ ("role" | "stage" | "operation" | "status" | "ready" | "elapsed_ms" | "attempts"
-        | "elevated" | "os_code" | "error_kind" | "version" | "pid" | "copied"
-        | "changed" | "controller" | "registered" | "profiles" | "rules" | "bytes"
-        | "count" | "success" | "exit_code" | "timeout_ms" | "requested" | "running"
-        | "stale" | "workers" | "code" | "kind" | "checkpoint" | "updated" | "state"
-        | "hresult" | "existing" | "private" | "skipped" | "panic" | "win32"
-        | "missing" | "attempt") => {
+        | "elevated" | "os_code" | "error_kind" | "version" | "pid" | "changed"
+        | "controller" | "registered" | "profiles" | "rules" | "bytes" | "count"
+        | "success" | "exit_code" | "timeout_ms" | "requested" | "running" | "stale"
+        | "workers" | "code" | "kind" | "checkpoint" | "updated" | "state" | "hresult"
+        | "existing" | "private" | "skipped" | "panic" | "win32" | "missing"
+        | "attempt") => {
             write!(out, " {name}={value:?}")
         }
         _ => Ok(()),

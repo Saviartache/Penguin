@@ -61,14 +61,7 @@ pub(crate) fn finished(result: &anyhow::Result<()>, elapsed: Duration) {
 
 fn failure_stage(error: &anyhow::Error) -> &'static str {
     if let Some(error) = error.downcast_ref::<ConfigError>() {
-        return match error {
-            ConfigError::Parse { .. } => "config.parse",
-            ConfigError::Invalid { .. } => "config.validate",
-            ConfigError::FutureVersion { .. } => "config.version",
-            ConfigError::Locked => "config.lock",
-            ConfigError::NoConfigDir => "config.directory",
-            ConfigError::Io { .. } => "config.io",
-        };
+        return error.stage();
     }
     match error.downcast_ref::<PlatformError>() {
         Some(PlatformError::PermissionDenied(_)) => "permissions",

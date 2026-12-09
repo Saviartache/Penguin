@@ -8,7 +8,7 @@ use penguin_ipc::schema::{Response, StatusReport};
 use tokio_util::sync::CancellationToken;
 
 /// Собирает полное состояние клиента.
-pub fn status(engine: &Arc<Engine>) -> Response {
+pub(super) fn status(engine: &Arc<Engine>) -> Response {
     let metrics = engine.metrics();
     let traffic = metrics.total();
 
@@ -25,7 +25,7 @@ pub fn status(engine: &Arc<Engine>) -> Response {
 }
 
 /// Поднимает тоннель.
-pub async fn connect(engine: &Arc<Engine>, profile: Option<ProfileId>) -> Response {
+pub(super) async fn connect(engine: &Arc<Engine>, profile: Option<ProfileId>) -> Response {
     match engine.connect(profile).await {
         Ok(()) => Response::Ok,
         Err(err) => {
@@ -36,7 +36,7 @@ pub async fn connect(engine: &Arc<Engine>, profile: Option<ProfileId>) -> Respon
 }
 
 /// Опускает тоннель.
-pub async fn disconnect(engine: &Arc<Engine>) -> Response {
+pub(super) async fn disconnect(engine: &Arc<Engine>) -> Response {
     match engine.disconnect().await {
         Ok(()) => Response::Ok,
         // Неудачный откат оставляет маршруты и правила: пользователь должен узнать
@@ -47,7 +47,7 @@ pub async fn disconnect(engine: &Arc<Engine>) -> Response {
 /// Опускает тоннель и останавливает службу.
 ///
 /// Сначала тоннель, потом отмена: ответ окну уходит после снятия TUN и маршрутов.
-pub async fn shutdown(engine: &Arc<Engine>, cancel: &CancellationToken) -> Response {
+pub(super) async fn shutdown(engine: &Arc<Engine>, cancel: &CancellationToken) -> Response {
     let response = disconnect(engine).await;
     // Иначе launchd сразу поднимет службу снова; запрос — забота службы, а не отладочного запуска.
     if penguin_platform::is_elevated()

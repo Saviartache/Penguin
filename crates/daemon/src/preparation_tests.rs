@@ -37,15 +37,17 @@ fn no_source_prepares_directories_without_guessing_user_settings() {
 }
 
 #[test]
-fn imports_migrates_and_does_not_replace_existing_settings() {
+fn imports_current_schema_without_replacing_existing_settings() {
     let (temp, paths, owner) = fixture();
     let source = temp.path().join("user.toml");
-    std::fs::write(&source, "version = 0\n[app]\nautostart = true\n").expect("source");
+    let body = "version = 3\n[app]\nautostart = true\n[network.tun]\nmtu = 1280\n";
+    std::fs::write(&source, body).expect("source");
     prepare_config(&paths, Some(owner), Some(&source), owner).expect("import");
     let store = ConfigStore::new(paths.clone());
-    let config = store.load().expect("validated migrated config");
+    let config = store.load().expect("validated config");
     assert_eq!(config.version, penguin_config::schema::SCHEMA_VERSION);
     assert!(config.app.autostart);
+    assert_eq!(config.network.tun.mtu, 1280);
     let before = std::fs::read(paths.config_file()).expect("imported bytes");
     std::fs::remove_file(&source).expect("remove source");
     prepare_config(&paths, None, Some(&source), owner).expect("existing config skips import");
@@ -67,9 +69,13 @@ fn invalid_imports_do_not_leak_input_or_publish_a_file() {
     let source = temp.path().join("user.toml");
     for body in [
         "password = secret-do-not-print",
-        "active_profile = 'secret-do-not-print'",
+        "[app]",
+        "version = 0",
+        "version = 1",
+        "version = 2",
+        "version = 3\nactive_profile = 'secret-do-not-print'",
         "version = 999999",
-        "[[routing.rules]]\nid='bad'\nwhen={dest_ip=['secret-do-not-print']}\naction='block'",
+        "version = 3\n[[routing.rules]]\nid='bad'\nwhen={dest_ip=['secret-do-not-print']}\naction='block'",
     ] {
         std::fs::write(&source, body).expect("source");
         let err =
@@ -104,16 +110,6 @@ fn data_directory_errors_are_fatal() {
     assert!(prepare_config(&paths, None, None, owner).is_err());
 }
 
-#[test]
-fn publication_never_clobbers_an_existing_file() {
-    let temp = tempfile::tempdir().expect("temporary directory");
-    let target = temp.path().join("config.toml");
-    std::fs::write(&target, "original").expect("existing config");
-    assert!(!penguin_config::create_private(&target, b"replacement").expect("publication"));
-    assert_eq!(std::fs::read_to_string(&target).expect("read"), "original");
-    assert_eq!(std::fs::read_dir(temp.path()).expect("entries").count(), 1);
-}
-
 #[cfg(unix)]
 mod unix_tests {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -124,7 +120,7 @@ mod unix_tests {
     fn directories_and_imported_config_are_private() {
         let (temp, paths, owner) = fixture();
         let source = temp.path().join("user.toml");
-        std::fs::write(&source, "version = 0").expect("source");
+        std::fs::write(&source, "version = 3").expect("source");
         std::fs::create_dir(paths.config_dir()).expect("directory");
         std::fs::set_permissions(paths.config_dir(), std::fs::Permissions::from_mode(0o755))
             .expect("old mode");
@@ -164,7 +160,7 @@ mod unix_tests {
     fn source_symlink_and_directory_are_rejected() {
         let (temp, _paths, owner) = fixture();
         let source = temp.path().join("source");
-        std::fs::write(&source, "version = 0").expect("source");
+        std::fs::write(&source, "version = 3").expect("source");
         let link = temp.path().join("link");
         symlink(&source, &link).expect("symlink");
         assert!(read_import(&link, Some(owner), None).is_err());
