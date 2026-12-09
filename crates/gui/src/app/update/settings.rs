@@ -10,10 +10,12 @@ use iced::Task;
 use penguin_config::schema::app::{Language, LogLevel};
 use penguin_config::schema::dns::DnsMode;
 use penguin_config::schema::network::InboundConfig;
+use penguin_core::dpi::{DpiStrategy, HttpCase};
 
 use crate::app::App;
 use crate::app::message::{Message, SettingsMessage};
 use crate::app::update::save;
+use crate::forms::dpi::next_split;
 
 /// Разбирает экран настроек.
 pub fn handle(app: &mut App, message: SettingsMessage) -> Task<Message> {
@@ -41,11 +43,21 @@ pub fn handle(app: &mut App, message: SettingsMessage) -> Task<Message> {
         }
         SettingsMessage::DpiEnabled(enabled) => config.network.dpi.enabled = enabled,
         SettingsMessage::DpiDirectOnly(enabled) => config.network.dpi.direct_only = enabled,
-        SettingsMessage::DpiStrategy(strategy) => config.network.dpi.strategy = strategy,
-        SettingsMessage::DpiSplit(preset) => config.network.dpi.split_pos = preset.positions(),
-        SettingsMessage::DpiDelay(ms) => config.network.dpi.delay_ms = ms,
-        SettingsMessage::DpiTtl(ttl) => config.network.dpi.ttl = ttl,
-        SettingsMessage::DpiHttpCase(case) => config.network.dpi.http_case = case,
+        SettingsMessage::NextDpiStrategy => {
+            config.network.dpi.strategy = next_strategy(config.network.dpi.strategy);
+        }
+        SettingsMessage::NextDpiSplit => {
+            config.network.dpi.split_pos = next_split(&config.network.dpi.split_pos);
+        }
+        SettingsMessage::NextDpiDelay => {
+            config.network.dpi.delay_ms = (config.network.dpi.delay_ms + 1) % 101;
+        }
+        SettingsMessage::NextDpiTtl => {
+            config.network.dpi.ttl = config.network.dpi.ttl.checked_add(1).unwrap_or(1);
+        }
+        SettingsMessage::NextDpiHttpCase => {
+            config.network.dpi.http_case = next_http_case(config.network.dpi.http_case);
+        }
         SettingsMessage::DnsHijack(enabled) => config.dns.hijack = enabled,
         SettingsMessage::VerboseLog(enabled) => config.app.log_level = log_level(enabled),
         SettingsMessage::CheckUpdates(enabled) => config.app.check_updates = enabled,
@@ -81,6 +93,23 @@ const fn local(port: u16) -> SocketAddr {
 /// Прокси на loopback без пароля; выключение забывает и адрес, заданный в файле.
 fn inbound(enabled: bool, listen: SocketAddr) -> Option<InboundConfig> {
     enabled.then_some(InboundConfig { listen, auth: None })
+}
+
+fn next_strategy(strategy: DpiStrategy) -> DpiStrategy {
+    match strategy {
+        DpiStrategy::Multisplit => DpiStrategy::Disorder,
+        DpiStrategy::Disorder => DpiStrategy::TlsRecord,
+        DpiStrategy::TlsRecord => DpiStrategy::Multisplit,
+    }
+}
+
+fn next_http_case(case: HttpCase) -> HttpCase {
+    match case {
+        HttpCase::Preserve => HttpCase::Header,
+        HttpCase::Header => HttpCase::Domain,
+        HttpCase::Domain => HttpCase::Both,
+        HttpCase::Both => HttpCase::Preserve,
+    }
 }
 
 fn next_language(language: Language) -> Language {
@@ -157,15 +186,50 @@ mod tests {
     }
 
     #[test]
+    fn repeated_dpi_clicks_cycle_through_every_value_and_save_the_last_click() {
+        use penguin_core::dpi::DpiStrategy::{Disorder, Multisplit, TlsRecord};
+
+        let mut app = App::online_for_test();
+        let _ = handle(&mut app, SettingsMessage::DpiEnabled(true));
+        for expected in [Disorder, TlsRecord, Multisplit] {
+            let _ = handle(&mut app, SettingsMessage::NextDpiStrategy);
+            assert_eq!(app.state().saved.network.dpi.strategy, expected);
+        }
+        let _ = handle(&mut app, SettingsMessage::NextDpiStrategy);
+        for expected in (1..=100).chain([0]) {
+            let _ = handle(&mut app, SettingsMessage::NextDpiDelay);
+            assert_eq!(app.state().saved.network.dpi.delay_ms, expected);
+        }
+        for expected in (4..=u8::MAX).chain(1..=3) {
+            let _ = handle(&mut app, SettingsMessage::NextDpiTtl);
+            assert_eq!(app.state().saved.network.dpi.ttl, expected);
+        }
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..12 {
+            let _ = handle(&mut app, SettingsMessage::NextDpiSplit);
+            let dpi = &app.state().saved.network.dpi;
+            assert!(seen.insert(dpi.split_pos.clone()));
+            dpi.validate().expect("допустимые параметры");
+        }
+        assert!(app.state().saved.network.dpi.split_pos.is_empty());
+        assert_eq!(
+            app.state().saved.network.dpi,
+            app.state().config.network.dpi
+        );
+    }
+
+    #[test]
     fn dpi_choices_save_immediately_without_changing_custom_positions_or_profiles() {
         let mut app = App::online_for_test();
         app.state_mut().config.network.dpi.split_pos = vec!["sni+2".to_owned()];
+        app.state_mut().config.network.dpi.delay_ms = 4;
+        app.state_mut().config.network.dpi.ttl = 6;
         for message in [
             SettingsMessage::DpiEnabled(true),
             SettingsMessage::DpiDirectOnly(true),
-            SettingsMessage::DpiStrategy(penguin_core::dpi::DpiStrategy::Disorder),
-            SettingsMessage::DpiDelay(5),
-            SettingsMessage::DpiTtl(7),
+            SettingsMessage::NextDpiStrategy,
+            SettingsMessage::NextDpiDelay,
+            SettingsMessage::NextDpiTtl,
             SettingsMessage::DpiEnabled(false),
         ] {
             let _ = handle(&mut app, message);
@@ -182,8 +246,7 @@ mod tests {
         assert_eq!(saved.delay_ms, 5);
         assert_eq!(saved.ttl, 7);
         assert!(app.state().saved.profiles.is_empty());
-        let preset = crate::forms::dpi::SplitPreset::ALL[0];
-        let _ = handle(&mut app, SettingsMessage::DpiSplit(preset));
+        let _ = handle(&mut app, SettingsMessage::NextDpiSplit);
         assert!(app.state().saved.network.dpi.split_pos.is_empty());
     }
 
@@ -196,7 +259,7 @@ mod tests {
         let mut expected = app.state().saved.network.dpi.clone();
         assert_eq!(expected.http_case, Preserve);
         for case in [Header, Domain, Both, Preserve] {
-            let _ = handle(&mut app, SettingsMessage::DpiHttpCase(case));
+            let _ = handle(&mut app, SettingsMessage::NextDpiHttpCase);
             expected.http_case = case;
             assert_eq!(app.state().saved.network.dpi, expected);
             assert_eq!(app.state().config.network.dpi, expected);

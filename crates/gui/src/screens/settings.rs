@@ -1,5 +1,5 @@
 //! Настройки — панель терминала во всю вкладку: разделы и переключатели без
-//! шапки и поиска ([`crate::screens::table::sheet`]).
+//! шапки и поиска.
 //!
 //! Значение и есть флажок: `[ ВКЛ  ]` / `[ ВЫКЛ ]`, переключает щелчок по строке.
 //! Кнопки «Сохранить» нет: каждый флаг уезжает демону сразу, правила остаются
@@ -186,11 +186,7 @@ fn panel(state: &State) -> Element<'_, Message> {
         .gap(gap::MD)
         .build();
 
-    table::sheet(
-        &state.palette,
-        table::scroll(body),
-        crate::i18n::s().settings_hint,
-    )
+    table::frame(table::scroll(body))
 }
 
 /// Журнал подробен: любой уровень от `debug` — «включено».
@@ -416,6 +412,13 @@ mod tests {
             crate::i18n::s().language,
             crate::i18n::s().ipv6,
             crate::i18n::s().dns_mode,
+            crate::i18n::s().dpi_enabled,
+            crate::i18n::s().dpi_direct_only,
+            crate::i18n::s().dpi_strategy,
+            crate::i18n::s().dpi_split,
+            crate::i18n::s().dpi_delay,
+            crate::i18n::s().dpi_ttl,
+            crate::i18n::s().dpi_http_case,
             crate::i18n::s().socks_proxy,
             crate::i18n::s().http_proxy,
             #[cfg(target_os = "macos")]

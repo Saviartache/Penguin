@@ -412,15 +412,15 @@ pub enum SettingsMessage {
     /// Ограничить обход DPI прямыми профилями.
     DpiDirectOnly(bool),
     /// Изменить способ разделения первой посылки.
-    DpiStrategy(penguin_core::dpi::DpiStrategy),
+    NextDpiStrategy,
     /// Выбрать набор точек.
-    DpiSplit(crate::forms::dpi::SplitPreset),
+    NextDpiSplit,
     /// Выбрать задержку в миллисекундах.
-    DpiDelay(u16),
+    NextDpiDelay,
     /// Выбрать TTL первой части.
-    DpiTtl(u8),
+    NextDpiTtl,
     /// Регистр заголовка Host в открытом HTTP профиля Direct.
-    DpiHttpCase(penguin_core::dpi::HttpCase),
+    NextDpiHttpCase,
     /// Перехват запросов имён.
     DnsHijack(bool),
     /// Подробность журнала службы.

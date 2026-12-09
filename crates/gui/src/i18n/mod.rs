@@ -569,8 +569,6 @@ pub struct Strings {
     pub level_warning: &'static str,
 
     // --- настройки ---
-    /// Как пользоваться настройками — подсказкой у нижнего края.
-    pub settings_hint: &'static str,
     /// Переключатель включён — значением у правого края строки.
     pub on: &'static str,
     /// Переключатель выключен.
@@ -603,14 +601,6 @@ pub struct Strings {
     pub dpi_http_case: &'static str,
     /// Способы изменения регистра поля и имени узла.
     pub dpi_http_cases: [&'static str; 4],
-    /// Ограничение открытым HTTP и риск для подписанных запросов.
-    pub dpi_http_warning: &'static str,
-    /// Область применения и ограничения.
-    pub dpi_hint: &'static str,
-    /// Как подключиться без удалённого сервера.
-    pub dpi_no_profile: &'static str,
-    /// Выбранный профиль несовместим с настройкой.
-    pub dpi_paused: &'static str,
     /// Раздел журнала.
     pub log: &'static str,
     /// Запускать при входе в систему.
@@ -981,7 +971,6 @@ mod tests {
                 table.added_to_group,
                 table.level_error,
                 table.level_warning,
-                table.settings_hint,
                 table.on,
                 table.off,
                 table.startup,
@@ -995,10 +984,6 @@ mod tests {
                 table.dpi_delay,
                 table.dpi_ttl,
                 table.dpi_http_case,
-                table.dpi_http_warning,
-                table.dpi_hint,
-                table.dpi_no_profile,
-                table.dpi_paused,
                 table.log,
                 table.autostart,
                 table.autoconnect,

@@ -1,53 +1,49 @@
-//! Наборы точек разреза для первой посылки.
+//! Наборы точек разреза в порядке переключения.
 
-use std::fmt;
+// Пустой набор использует midsld. Сложные наборы показываем в той же записи,
+// что и в настройках, без сборки строк при каждой перерисовке.
+const PRESETS: [&str; 12] = [
+    "",
+    "1",
+    "host+1",
+    "1,midsld",
+    "2",
+    "1,sld,sld+3,endhost-1",
+    "1,sld+1,midsld+1",
+    "2,sld+2,midsld+2,endhost-3",
+    "1,sld+2,midsld+2,endhost-3",
+    "sld,sld+3,endhost-1",
+    "1,midsld-1,endhost-1",
+    "1,sld+2,midsld-1",
+];
 
-/// Проверенные наборы из меню. Пустой список использует `midsld`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SplitPreset(&'static [&'static str]);
-
-impl SplitPreset {
-    /// Простые настройки и комбинации из профилей Flowseal.
-    pub const ALL: [Self; 12] = [
-        Self(&[]),
-        Self(&["1"]),
-        Self(&["host+1"]),
-        Self(&["1", "midsld"]),
-        Self(&["2"]),
-        Self(&["1", "sld", "sld+3", "endhost-1"]),
-        Self(&["1", "sld+1", "midsld+1"]),
-        Self(&["2", "sld+2", "midsld+2", "endhost-3"]),
-        Self(&["1", "sld+2", "midsld+2", "endhost-3"]),
-        Self(&["sld", "sld+3", "endhost-1"]),
-        Self(&["1", "midsld-1", "endhost-1"]),
-        Self(&["1", "sld+2", "midsld-1"]),
-    ];
-
-    /// Ручной набор из файла не подменяем умолчанием при показе.
-    pub fn selected(positions: &[String]) -> Option<Self> {
-        if positions == ["midsld"] {
-            return Some(Self::ALL[0]);
-        }
-        Self::ALL.into_iter().find(|preset| positions == preset.0)
-    }
-
-    /// Точки в формате настроек.
-    pub fn positions(self) -> Vec<String> {
-        self.0.iter().map(|s| (*s).to_owned()).collect()
-    }
+/// Первые четыре варианта имеют короткие названия на языке окна.
+pub(crate) fn split_labels() -> [&'static str; PRESETS.len()] {
+    let mut labels = PRESETS;
+    let names = crate::i18n::s().dpi_positions;
+    labels[..names.len()].copy_from_slice(&names);
+    labels
 }
 
-impl fmt::Display for SplitPreset {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let labels = crate::i18n::s().dpi_positions;
-        match self.0 {
-            [] => f.write_str(labels[0]),
-            ["1"] => f.write_str(labels[1]),
-            ["host+1"] => f.write_str(labels[2]),
-            ["1", "midsld"] => f.write_str(labels[3]),
-            positions => f.write_str(&positions.join(", ")),
-        }
+/// Ручной набор из файла не подменяем умолчанием при показе.
+pub(crate) fn split_index(positions: &[String]) -> Option<usize> {
+    if positions == ["midsld"] {
+        return Some(0);
     }
+    PRESETS.iter().position(|preset| {
+        preset
+            .split_terminator(',')
+            .eq(positions.iter().map(String::as_str))
+    })
+}
+
+/// После ручного и последнего наборов выбирается первый.
+pub(crate) fn next_split(positions: &[String]) -> Vec<String> {
+    let index = split_index(positions).map_or(0, |i| (i + 1) % PRESETS.len());
+    PRESETS[index]
+        .split_terminator(',')
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]
@@ -55,24 +51,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_preset_round_trips_and_fits_the_menu() {
+    fn every_preset_round_trips_and_fits_the_row() {
         let mut names = std::collections::HashSet::new();
-        for preset in SplitPreset::ALL {
-            let settings = penguin_core::dpi::DpiSettings {
-                enabled: true,
-                split_pos: preset.positions(),
-                ..Default::default()
-            };
+        let mut settings = penguin_core::dpi::DpiSettings::default();
+        for (index, label) in split_labels().into_iter().enumerate() {
             settings.validate().expect("корректный набор");
-            assert_eq!(SplitPreset::selected(&settings.split_pos), Some(preset));
-            let label = preset.to_string();
-            assert!(label.chars().count() <= 38);
+            assert_eq!(split_index(&settings.split_pos), Some(index));
+            assert!(label.chars().count() <= 26);
             assert!(names.insert(label));
+            settings.split_pos = next_split(&settings.split_pos);
         }
-        assert_eq!(
-            SplitPreset::selected(&["midsld".into()]),
-            Some(SplitPreset::ALL[0])
-        );
-        assert_eq!(SplitPreset::selected(&["endhost-2".into()]), None);
+        assert!(settings.split_pos.is_empty());
+        assert_eq!(split_index(&["midsld".into()]), Some(0));
+        assert_eq!(split_index(&["endhost-2".into()]), None);
+        assert_eq!(next_split(&["midsld".into()]), ["1"]);
     }
 }

@@ -109,21 +109,8 @@ pub fn hint<'a, M: 'a>(palette: &Palette, value: &'a str) -> Element<'a, M> {
         .into()
 }
 
-/// Тот же прямоугольник без шапки и поиска — для настроек.
-pub fn sheet<'a, M: 'a>(palette: &Palette, body: Element<'a, M>, hint: &str) -> Element<'a, M> {
-    frame(
-        Flex::col()
-            .w(Size::FILL)
-            .h(Size::FILL)
-            .push(body)
-            .push_auto(glyphs(hint.to_owned(), ink::level(palette, ink::TERTIARY)))
-            .gap(gap::XS)
-            .build(),
-    )
-}
-
 /// Прямоугольник консоли во всю вкладку; обрезает заполнитель кромки.
-fn frame<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+pub(super) fn frame<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
     container(content)
         .width(Length::Fill)
         .height(Length::Fill)
