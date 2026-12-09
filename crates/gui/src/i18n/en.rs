@@ -79,6 +79,7 @@ pub static STRINGS: Strings = Strings {
     subscription_settings: "Subscription settings",
     subscription_confirm: "Remove this subscription, its key and all servers in this group?",
     subscription_busy: "Processing subscription…",
+    subscription_required: "Enter an HTTPS link or an Amnezia key",
     subscription_invalid: "Invalid subscription settings",
     subscription_in_use: "Disconnect and unlink rules from the affected servers first",
     subscription_removed: "Subscription removed",

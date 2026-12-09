@@ -86,6 +86,23 @@ fn an_in_use_group_stays_intact() {
 }
 
 #[test]
+fn blank_new_subscription_cannot_start_the_service_or_import() {
+    for online in [false, true] {
+        let mut app = app();
+        app.state_mut().connection.online = online;
+        let _ = open(&mut app, None);
+        let _ = app.update(Message::Servers(ServersMessage::SubscriptionKeyChanged(
+            "   ".into(),
+        )));
+        assert_eq!(submit(&mut app).units(), 0);
+        assert!(app.state().servers.subscription_error.is_some());
+        assert!(!app.state().connection.starting);
+        assert!(!app.state().servers.subscription_busy);
+        assert!(app.state().servers.sync.running.is_none());
+    }
+}
+
+#[test]
 fn cancelled_import_cannot_overwrite_the_next_request() {
     let mut app = app();
     let _ = open(&mut app, None);

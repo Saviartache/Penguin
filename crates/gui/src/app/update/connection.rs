@@ -34,6 +34,7 @@ pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
             app.state_mut().connection.starting = false;
             let status = handle_response(app, Response::Status(status));
             let config = handle_response(app, Response::Config(config));
+            let submission = super::subscriptions::service_result(app);
             let startup = super::subscriptions::startup(app);
             let autoconnect = if take_autoconnect(app.state_mut()) {
                 tracing::info!("автоподключение при запуске");
@@ -44,6 +45,7 @@ pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
             Task::batch([
                 status,
                 config,
+                submission,
                 startup,
                 autoconnect,
                 super::release::startup_check(app),
@@ -63,7 +65,7 @@ pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
                 }
                 connection.mark_offline(reason);
             }
-            Task::none()
+            super::subscriptions::service_result(app)
         }
     }
 }
@@ -257,9 +259,7 @@ fn toggle_connection(app: &mut App) -> Task<Message> {
         }
         // Службы нет — кнопка означает «Запустить службу».
         if !connection.online {
-            connection.starting = true;
-            connection.push_log(LogLevel::Info, crate::i18n::s().service_starting.to_owned());
-            return super::bootstrap();
+            return super::service::retry(app);
         }
         if let Some(pending) = &mut state.writing {
             if pending.connect.take().is_some() && !connection.tunnel.is_active() {
@@ -627,6 +627,87 @@ mod tests {
                 rtt: None,
             }),
             config: Box::new(config),
+        }
+    }
+
+    fn offline_subscription() -> App {
+        let mut app = app();
+        app.state_mut().connection.starting = false;
+        let _ = app.update(Message::Servers(ServersMessage::SubscriptionOpen(None)));
+        let _ = app.update(Message::Servers(ServersMessage::SubscriptionKeyChanged(
+            "https://example.org/sub".into(),
+        )));
+        let submit = Message::Servers(ServersMessage::SubscriptionSubmit);
+        assert_eq!(app.update(submit.clone()).units(), 1);
+        assert_eq!(app.update(submit).units(), 0);
+        assert!(app.state().connection.starting);
+        assert!(app.state().servers.sync.running.is_none());
+        assert!(app.state().writing.is_none());
+        app
+    }
+
+    #[test]
+    fn subscription_waits_for_the_service_snapshot_and_starts_once() {
+        let mut app = offline_subscription();
+        let _ = handle(&mut app, IpcMessage::Disconnected("retry".into()));
+        let _ = handle_home(&mut app, HomeMessage::ServiceChecked(ServiceOutcome::Ready));
+        assert!(app.state().servers.sync.running.is_none());
+        let _ = handle(&mut app, snapshot(TunnelState::Disconnected));
+        assert!(app.state().servers.sync.running.is_some());
+        let _ = handle(&mut app, snapshot(TunnelState::Disconnected));
+        assert_eq!(app.state().servers.sync.serial, 1);
+    }
+
+    #[test]
+    fn subscription_reuses_startup_and_trusts_the_snapshot_over_a_late_failure() {
+        let mut app = app();
+        let _ = app.update(Message::Servers(ServersMessage::SubscriptionOpen(None)));
+        let _ = app.update(Message::Servers(ServersMessage::SubscriptionKeyChanged(
+            "vpn://example".into(),
+        )));
+        let submit = Message::Servers(ServersMessage::SubscriptionSubmit);
+        assert_eq!(app.update(submit).units(), 0);
+        let _ = handle(&mut app, snapshot(TunnelState::Disconnected));
+        let _ = handle_home(
+            &mut app,
+            HomeMessage::ServiceChecked(ServiceOutcome::Refused),
+        );
+        assert!(app.state().connection.online);
+        assert!(app.state().servers.sync.running.is_some());
+    }
+
+    #[test]
+    fn cancelled_or_edited_subscription_does_not_run_on_reconnect() {
+        for action in [
+            ServersMessage::SubscriptionClose,
+            ServersMessage::SubscriptionKeyChanged("vpn://other".into()),
+            ServersMessage::SubscriptionSourceChanged(crate::forms::subscription::Source::Amnezia),
+            ServersMessage::SubscriptionChanged(Box::default()),
+        ] {
+            let mut app = offline_subscription();
+            let _ = app.update(Message::Servers(action));
+            let _ = handle(&mut app, snapshot(TunnelState::Disconnected));
+            assert!(app.state().servers.sync.running.is_none());
+        }
+    }
+
+    #[test]
+    fn service_failure_keeps_the_subscription_editable_and_requires_a_retry() {
+        for outcome in [
+            ServiceOutcome::Refused,
+            ServiceOutcome::Failed("offline".into()),
+            ServiceOutcome::Ready,
+        ] {
+            let mut app = offline_subscription();
+            let ready = outcome == ServiceOutcome::Ready;
+            let _ = handle_home(&mut app, HomeMessage::ServiceChecked(outcome));
+            if ready {
+                let _ = handle(&mut app, IpcMessage::Disconnected("offline".into()));
+            }
+            let _ = handle(&mut app, snapshot(TunnelState::Disconnected));
+            assert!(app.state().servers.sync.running.is_none());
+            let _ = app.update(Message::Servers(ServersMessage::SubscriptionSubmit));
+            assert!(app.state().servers.sync.running.is_some());
         }
     }
 

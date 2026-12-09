@@ -17,6 +17,8 @@ pub struct Draft {
     pub id: Option<String>,
     /// Параметры группы без ключа.
     pub settings: SubscriptionSettings,
+    /// Пользователь подтвердил эту версию формы до получения снимка службы.
+    pub submit_on_connect: bool,
     source: Source,
     key: String,
 }
@@ -32,6 +34,7 @@ impl Draft {
         Self {
             id,
             settings,
+            submit_on_connect: false,
             source,
             key: String::new(),
         }

@@ -35,17 +35,29 @@ pub(in crate::app::update) fn close(app: &mut App) -> Task<Message> {
 }
 
 pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
-    if app.state().servers.subscription_busy || !commands::can_save(app) {
+    let state = app.state_mut();
+    if state.servers.subscription_busy || state.connection.stopping {
         return Task::none();
     }
-    let state = app.state_mut();
-    let Some(draft) = &state.servers.subscription_editor else {
+    let Some(draft) = &mut state.servers.subscription_editor else {
         return Task::none();
     };
+    if draft.submit_on_connect {
+        return Task::none();
+    }
+    if draft.id.is_none() && draft.key().trim().is_empty() {
+        state.servers.subscription_error = Some(crate::i18n::s().subscription_required.into());
+        return Task::none();
+    }
     let mut settings = draft.settings.clone();
     settings.title = settings.title.trim().to_owned();
     if !settings.valid() {
         return failed(app, crate::i18n::s().subscription_invalid.into());
+    }
+    if !state.connection.online {
+        draft.submit_on_connect = true;
+        state.servers.subscription_error = None;
+        return super::super::service::retry(app);
     }
     let Some(id) = draft.id.clone() else {
         let key = draft.key().trim().to_owned();
@@ -60,6 +72,22 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
     state.config.set_subscription(id, settings);
     let _ = close(app);
     commands::save(app)
+}
+
+/// Ждём снимок IPC. Ошибки подключения во время запуска службы промежуточные.
+pub(in crate::app::update) fn service_result(app: &mut App) -> Task<Message> {
+    let state = app.state_mut();
+    let Some(draft) = &mut state.servers.subscription_editor else {
+        return Task::none();
+    };
+    if state.connection.starting || !draft.submit_on_connect {
+        return Task::none();
+    }
+    draft.submit_on_connect = false;
+    if state.connection.online {
+        return submit(app);
+    }
+    Task::none()
 }
 
 pub(in crate::app::update) fn remove(app: &mut App, id: String) -> Task<Message> {

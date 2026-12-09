@@ -18,7 +18,7 @@ use crate::app::schedule::Change;
 use crate::app::{App, State};
 
 pub(super) use actions::startup;
-pub(super) use editor::{close, open, remove, submit};
+pub(super) use editor::{close, open, remove, service_result, submit};
 pub(super) use persist::{forgotten, saved};
 
 fn now() -> u64 {

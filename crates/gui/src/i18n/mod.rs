@@ -139,6 +139,8 @@ pub struct Strings {
     pub subscription_confirm: &'static str,
     /// Фоновая работа с источником.
     pub subscription_busy: &'static str,
+    /// В форме новой группы нет ссылки или ключа.
+    pub subscription_required: &'static str,
     /// Проверка параметров подписки.
     pub subscription_invalid: &'static str,
     /// Сервер используется тоннелем или правилом.
@@ -784,6 +786,7 @@ mod tests {
                 table.subscription_settings,
                 table.subscription_confirm,
                 table.subscription_busy,
+                table.subscription_required,
                 table.subscription_invalid,
                 table.subscription_in_use,
                 table.subscription_removed,

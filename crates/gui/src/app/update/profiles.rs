@@ -109,26 +109,13 @@ pub fn handle(app: &mut App, message: ServersMessage) -> Task<Message> {
         ServersMessage::SubscriptionOpen(id) => super::subscriptions::open(app, id),
         ServersMessage::SubscriptionClose => super::subscriptions::close(app),
         ServersMessage::SubscriptionSourceChanged(source) => {
-            let servers = &mut app.state_mut().servers;
-            if let Some(editor) = &mut servers.subscription_editor {
-                editor.select(source);
-                servers.subscription_error = None;
-            }
-            Task::none()
+            edit_subscription(app, |draft| draft.select(source))
         }
         ServersMessage::SubscriptionKeyChanged(value) => {
-            let servers = &mut app.state_mut().servers;
-            if let Some(editor) = &mut servers.subscription_editor {
-                editor.input(value);
-                servers.subscription_error = None;
-            }
-            Task::none()
+            edit_subscription(app, |draft| draft.input(value))
         }
         ServersMessage::SubscriptionChanged(settings) => {
-            if let Some(editor) = &mut app.state_mut().servers.subscription_editor {
-                editor.settings = *settings;
-            }
-            Task::none()
+            edit_subscription(app, |draft| draft.settings = *settings)
         }
         ServersMessage::SubscriptionSubmit => super::subscriptions::submit(app),
         ServersMessage::SubscriptionUpdate(id) => super::subscriptions::update(app, id),
@@ -179,6 +166,19 @@ pub fn handle(app: &mut App, message: ServersMessage) -> Task<Message> {
         }
         ServersMessage::Deploy(message) => super::deploy::handle(app, message),
     }
+}
+
+fn edit_subscription(
+    app: &mut App,
+    edit: impl FnOnce(&mut crate::forms::subscription::Draft),
+) -> Task<Message> {
+    let servers = &mut app.state_mut().servers;
+    if let Some(draft) = &mut servers.subscription_editor {
+        draft.submit_on_connect = false;
+        servers.subscription_error = None;
+        edit(draft);
+    }
+    Task::none()
 }
 
 /// Передаёт службе i2pd, если есть профиль I2P; раз за запуск.

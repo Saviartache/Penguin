@@ -20,6 +20,16 @@ pub fn bootstrap() -> Task<Message> {
     })
 }
 
+pub(super) fn retry(app: &mut App) -> Task<Message> {
+    let connection = &mut app.state_mut().connection;
+    if connection.online || connection.is_busy_with_service() {
+        return Task::none();
+    }
+    connection.starting = true;
+    connection.push_log(LogLevel::Info, crate::i18n::s().service_starting.to_owned());
+    bootstrap()
+}
+
 async fn ensure() -> ServiceOutcome {
     let started = Instant::now();
     tracing::info!("проверка службы через service ensure");
@@ -61,6 +71,9 @@ pub(super) fn checked(app: &mut App, outcome: ServiceOutcome) -> Task<Message> {
         connection.online = outcome == ServiceOutcome::Ready;
         return finish_close(app);
     }
+    if connection.online {
+        return Task::none();
+    }
     let message = match outcome {
         ServiceOutcome::Ready => return Task::none(),
         ServiceOutcome::Refused => crate::i18n::s().service_needs_rights.to_owned(),
@@ -68,7 +81,7 @@ pub(super) fn checked(app: &mut App, outcome: ServiceOutcome) -> Task<Message> {
     };
     connection.mark_offline(message.clone());
     connection.push_log(LogLevel::Error, message);
-    Task::none()
+    super::subscriptions::service_result(app)
 }
 
 pub(super) fn close(app: &mut App) -> Task<Message> {

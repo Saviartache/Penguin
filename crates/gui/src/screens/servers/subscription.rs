@@ -112,21 +112,26 @@ pub(super) fn editor<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Mess
             .height(Length::Shrink);
         content = content.push_auto(container(scroll).max_height(350));
     }
-    if !state.connection.online {
+    if draft.submit_on_connect {
+        content = content.push_auto(ui::muted(
+            &state.palette,
+            strings.service_starting,
+            type_scale::BODY,
+        ));
+    } else if let Some(message) = status(state) {
+        content = content.push_auto(message);
+    } else if !state.connection.online {
         content = content.push_auto(ui::muted(
             &state.palette,
             strings.daemon_offline,
             type_scale::BODY,
         ));
-    } else if let Some(message) = status(state) {
-        content = content.push_auto(message);
     }
     let mut modal = Modal::new(content.build()).title(title).max_width(740.0);
     if !state.servers.subscription_busy {
-        if state.connection.online && (!new || !draft.key().trim().is_empty()) {
-            modal = modal.on_enter(Message::Servers(Action::SubscriptionSubmit));
-        }
-        modal = modal.on_backdrop(close.clone());
+        modal = modal
+            .on_enter(Message::Servers(Action::SubscriptionSubmit))
+            .on_backdrop(close.clone());
     }
     modal.on_close(close).into()
 }

@@ -79,6 +79,7 @@ pub static STRINGS: Strings = Strings {
     subscription_settings: "Настройки подписки",
     subscription_confirm: "Удалить подписку, её ключ и все серверы этой группы?",
     subscription_busy: "Обработка подписки…",
+    subscription_required: "Введите ссылку HTTPS или ключ Amnezia",
     subscription_invalid: "Некорректные настройки подписки",
     subscription_in_use: "Сначала отключитесь и отвяжите правила от удаляемых серверов",
     subscription_removed: "Подписка удалена",
