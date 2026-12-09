@@ -31,7 +31,7 @@ penguin-update = { workspace = true, features = ["net"] }
 penguin-subscription.workspace = true
 # Какой i2pd качать и его сумма (§1.11).
 penguin-i2pd.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "signal", "time"] }
 tokio-util.workspace = true
 thiserror.workspace = true
 serde.workspace = true

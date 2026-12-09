@@ -37,7 +37,7 @@ iced = { workspace = true, features = [
 # `process` и `io-util` — развёртывание сервера: поток строк из `penguin deploy`.
 tokio = { workspace = true, features = [
     "rt-multi-thread",
-    "sync",
+    "macros",
     "time",
     "process",
     "io-util",

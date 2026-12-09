@@ -19,7 +19,7 @@ penguin-transport = { workspace = true, features = ["h2", "quic"] }
 # ClientHello для Reality (§1.1.1).
 penguin-utls.workspace = true
 
-tokio = { workspace = true, features = ["rt", "io-util", "sync", "time", "macros"] }
+tokio = { workspace = true, features = ["rt", "net", "io-util", "sync"] }
 async-trait.workspace = true
 bytes.workspace = true
 serde.workspace = true
@@ -30,4 +30,4 @@ tracing.workspace = true
 ring.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util"] }
+tokio = { workspace = true, features = ["macros"] }

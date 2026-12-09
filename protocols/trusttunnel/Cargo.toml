@@ -20,7 +20,7 @@ penguin-transport = { workspace = true, features = ["quic", "h2"] }
 h2.workspace = true
 http.workspace = true
 
-tokio = { workspace = true, features = ["rt", "io-util", "sync", "time", "macros"] }
+tokio = { workspace = true, features = ["rt", "io-util", "sync", "time"] }
 async-trait.workspace = true
 bytes.workspace = true
 parking_lot.workspace = true
@@ -31,4 +31,4 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["macros", "net"] }

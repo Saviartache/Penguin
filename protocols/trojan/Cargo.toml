@@ -17,7 +17,7 @@ penguin-proto.workspace = true
 # `h2` — gRPC, `quic` — XHTTP.
 penguin-transport = { workspace = true, features = ["h2", "quic"] }
 
-tokio = { workspace = true, features = ["rt", "io-util", "sync", "time", "macros"] }
+tokio = { workspace = true, features = ["io-util", "sync"] }
 async-trait.workspace = true
 bytes.workspace = true
 # SHA-224 (нет в ring)
@@ -27,4 +27,4 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util"] }
+tokio = { workspace = true, features = ["rt", "macros", "time"] }

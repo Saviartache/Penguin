@@ -33,7 +33,7 @@ windows = { workspace = true, features = [
 ] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { workspace = true, features = ["ioctl", "net", "socket", "fs"] }
+nix = { workspace = true, features = ["net", "socket", "fs"] }
 libc.workspace = true
 # `net` — AsyncFd; `macros` — select! в recv.
 tokio = { workspace = true, features = ["net", "macros"] }

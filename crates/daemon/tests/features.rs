@@ -3,24 +3,19 @@
 //! Список фич ведётся руками; тест сверяет разделы `[features]` двух манифестов,
 //! иначе протокол движка нельзя включить по одному.
 
-// Тест, не горячий путь
-#![allow(clippy::expect_used)]
-
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-/// Имена фич из раздела `[features]` манифеста.
-///
-/// Без `default`.
-fn features(manifest: &str) -> BTreeSet<String> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(manifest);
+fn manifest(path: &str) -> toml::Value {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path);
     let raw = std::fs::read_to_string(&path)
         .unwrap_or_else(|err| panic!("манифест не читается ({}): {err}", path.display()));
-    let parsed: toml::Value = raw
-        .parse()
-        .unwrap_or_else(|err| panic!("{} не разбирается: {err}", path.display()));
+    raw.parse()
+        .unwrap_or_else(|err| panic!("{} не разбирается: {err}", path.display()))
+}
 
-    parsed
+fn features(path: &str) -> BTreeSet<String> {
+    manifest(path)
         .get("features")
         .and_then(toml::Value::as_table)
         .map(|table| {
@@ -34,12 +29,8 @@ fn features(manifest: &str) -> BTreeSet<String> {
 }
 
 /// Что перечислено в `default`.
-fn default_of(manifest: &str) -> BTreeSet<String> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(manifest);
-    let raw = std::fs::read_to_string(&path).expect("манифест читается");
-    let parsed: toml::Value = raw.parse().expect("манифест разбирается");
-
-    parsed
+fn default_of(path: &str) -> BTreeSet<String> {
+    manifest(path)
         .get("features")
         .and_then(|features| features.get("default"))
         .and_then(toml::Value::as_array)

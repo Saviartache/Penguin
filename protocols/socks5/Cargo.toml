@@ -17,10 +17,13 @@ penguin-proto.workspace = true
 # Запись адреса, срок рукопожатия (AGENTS §1.1.1).
 penguin-transport.workspace = true
 
-tokio = { workspace = true, features = ["rt", "net", "io-util", "time", "macros"] }
+tokio = { workspace = true, features = ["net", "io-util"] }
 async-trait.workspace = true
 bytes.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }

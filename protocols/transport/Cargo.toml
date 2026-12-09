@@ -22,27 +22,27 @@ tokio-rustls.workspace = true
 # Отпечатки сертификатов и шифры.
 ring.workspace = true
 # MD5 нужен для `EVP_BytesToKey` (`kdf`); в `ring` его нет.
-md-5.workspace = true
+md5.workspace = true
 
 # HTTP/3 и QUIC — фича `quic`.
-quinn = { workspace = true, features = ["rustls", "runtime-tokio"], optional = true }
+quinn = { workspace = true, features = ["rustls-ring", "runtime-tokio"], optional = true }
 # HTTP/2 для gRPC и `CONNECT` — фича `h2`.
 h2 = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 
 # `net`: `desync` меняет TTL открытого `TcpStream`; сокеты открывает `Dialer`.
-tokio = { workspace = true, features = ["rt", "io-util", "net", "time", "macros", "sync"] }
+tokio = { workspace = true, features = ["io-util", "net", "time"] }
 bytes.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [features]
-quic = ["dep:quinn"]
-h2 = ["dep:h2", "dep:http"]
+quic = ["dep:quinn", "tokio/rt", "tokio/sync", "tokio/macros"]
+h2 = ["dep:h2", "dep:http", "tokio/rt", "tokio/sync"]
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util", "time"] }
+tokio = { workspace = true, features = ["rt", "macros"] }
 # Чужой сервер HTTP/3 для `tests/h3.rs`.
 h3.workspace = true
 h3-quinn.workspace = true

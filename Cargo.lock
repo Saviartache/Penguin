@@ -3474,10 +3474,8 @@ dependencies = [
  "penguin-process",
  "penguin-proto",
  "penguin-router",
- "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.20",
  "tokio",
  "tokio-util",
  "toml",
@@ -3593,7 +3591,6 @@ dependencies = [
  "penguin-transport",
  "quinn",
  "quinn-proto",
- "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -3613,7 +3610,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.20",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -3673,7 +3669,6 @@ dependencies = [
  "penguin-proto",
  "penguin-transport",
  "quinn",
- "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -3898,7 +3893,6 @@ dependencies = [
  "getrandom 0.4.3",
  "penguin-config",
  "penguin-core",
- "rand 0.8.8",
  "rsa",
  "serde",
  "serde_json",
@@ -3979,7 +3973,6 @@ dependencies = [
  "penguin-proto",
  "penguin-transport",
  "quinn",
- "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -4443,7 +4436,6 @@ version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
 dependencies = [
- "libc",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
 ]

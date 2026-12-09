@@ -9,9 +9,9 @@ use aes::Aes256;
 use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use penguin_core::base64;
-use rand::rngs::OsRng;
 use rsa::RsaPublicKey;
 use rsa::pkcs8::DecodePublicKey;
+use rsa::rand_core::OsRng;
 use serde::Serialize;
 
 use crate::error::{SubscriptionError, SubscriptionResult};

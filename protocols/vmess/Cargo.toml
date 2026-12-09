@@ -17,7 +17,7 @@ penguin-proto.workspace = true
 # `h2` — gRPC, `quic` — XHTTP.
 penguin-transport = { workspace = true, features = ["h2", "quic"] }
 
-tokio = { workspace = true, features = ["rt", "io-util", "sync", "time", "macros"] }
+tokio = { workspace = true, features = ["rt", "io-util", "sync"] }
 async-trait.workspace = true
 bytes.workspace = true
 serde.workspace = true
@@ -29,11 +29,11 @@ ring.workspace = true
 # Вложенный HMAC "VMess AEAD KDF": `ring::hmac` не принимает свою хеш-функцию.
 sha2.workspace = true
 # `cmdKey` и ключ ChaCha20 по протоколу.
-md-5.workspace = true
+md5.workspace = true
 # Один блок AES-ECB для опознавателя заголовка.
 aes.workspace = true
 # Shake128 для маски длины кадра; у `ring` его нет.
 sha3.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util"] }
+tokio = { workspace = true, features = ["macros"] }

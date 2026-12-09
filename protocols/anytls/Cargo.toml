@@ -16,17 +16,17 @@ penguin-core.workspace = true
 penguin-proto.workspace = true
 penguin-transport.workspace = true
 
-tokio = { workspace = true, features = ["rt", "io-util", "sync", "time", "macros"] }
+tokio = { workspace = true, features = ["rt", "io-util", "sync", "time"] }
 async-trait.workspace = true
 bytes.workspace = true
 # Отпечаток пароля.
 sha2.workspace = true
 # Не защита: имя схемы дополнения для сервера.
-md-5.workspace = true
+md5.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util"] }
+tokio = { workspace = true, features = ["macros", "net"] }

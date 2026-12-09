@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 penguin-core.workspace = true
 penguin-proto.workspace = true
-penguin-transport = { workspace = true, features = ["quic", "h2"] }
+penguin-transport = { workspace = true, features = ["quic"] }
 
 # Перенос по TCP, где UDP режут.
 h2.workspace = true
@@ -33,4 +33,4 @@ ring.workspace = true
 x25519-dalek.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
