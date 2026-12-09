@@ -15,8 +15,12 @@ use crate::error::{SubscriptionError, SubscriptionResult};
 /// Протокол, который умеет Penguin из подписки.
 const SERVICE_PROTOCOL_AWG: &str = "awg";
 
+/// Предел входного ключа (1 МиБ) до декодирования.
+pub const MAX_KEY_BYTES: usize = 1024 * 1024;
+const MAX_EXPANDED: u64 = 4 * 1024 * 1024;
+
 /// Разобранный ключ подписки: всё, что нужно для запроса за серверами.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SubscriptionKey {
     auth_data: Value,
     service_type: String,
@@ -26,12 +30,21 @@ pub struct SubscriptionKey {
     id: String,
 }
 
+impl std::fmt::Debug for SubscriptionKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SubscriptionKey").finish_non_exhaustive()
+    }
+}
+
 impl SubscriptionKey {
     /// Разбирает ключ `vpn://…`.
     ///
     /// Ошибка, если протокол подписки не `awg`: другие (`vless`) Penguin из
     /// подписки не заводит.
     pub fn parse(vpn_key: &str) -> SubscriptionResult<Self> {
+        if vpn_key.len() > MAX_KEY_BYTES {
+            return Err(SubscriptionError::Key("слишком большой ключ".into()));
+        }
         let bytes = decode_blob(vpn_key)?;
         let root: Value = serde_json::from_slice(&bytes)
             .map_err(|e| SubscriptionError::Key(format!("не JSON: {e}")))?;
@@ -137,8 +150,11 @@ fn qt_uncompress(data: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::new();
-    ZlibDecoder::new(&data[4..]).read_to_end(&mut out).ok()?;
-    (!out.is_empty()).then_some(out)
+    ZlibDecoder::new(&data[4..])
+        .take(MAX_EXPANDED + 1)
+        .read_to_end(&mut out)
+        .ok()?;
+    (!out.is_empty() && out.len() as u64 <= MAX_EXPANDED).then_some(out)
 }
 
 /// Строковое поле объекта, иначе пусто.
@@ -241,6 +257,13 @@ mod tests {
     }
 
     #[test]
+    fn untrusted_compressed_input_is_bounded() {
+        let bytes = qt_compress(&vec![0; MAX_EXPANDED as usize + 1]);
+        assert!(qt_uncompress(&bytes).is_none());
+        assert!(SubscriptionKey::parse(&"A".repeat(MAX_KEY_BYTES + 1)).is_err());
+    }
+
+    #[test]
     fn the_payload_carries_identity_and_auth() {
         let key = SubscriptionKey::parse(&make_key(&sample(), false)).expect("разбор");
         let device = Device::generate().expect("устройство");
@@ -281,5 +304,6 @@ mod tests {
         assert_eq!(key.id(), again.id());
         assert!(key.id().starts_with("amnezia-"));
         assert!(!key.id().contains("secret-token"));
+        assert!(!format!("{key:?}").contains("secret-token"));
     }
 }

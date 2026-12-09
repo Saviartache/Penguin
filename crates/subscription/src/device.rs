@@ -50,11 +50,7 @@ impl Device {
 // Ключи скрыты (`AGENTS.md` §5.2).
 impl std::fmt::Debug for Device {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Device")
-            .field("installation_uuid", &self.installation_uuid)
-            .field("private_key", &"<скрыт>")
-            .field("public_key", &self.public_key)
-            .finish()
+        f.debug_struct("Device").finish_non_exhaustive()
     }
 }
 
@@ -114,5 +110,7 @@ mod tests {
         let device = Device::generate().expect("устройство");
         let shown = format!("{device:?}");
         assert!(!shown.contains(device.private_key()), "{shown}");
+        assert!(!shown.contains(device.public_key()), "{shown}");
+        assert!(!shown.contains(&device.installation_uuid), "{shown}");
     }
 }
