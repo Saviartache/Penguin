@@ -57,7 +57,6 @@ fn source(draft: &Draft) -> Element<'_, Message> {
         return name;
     }
     let input = TextInput::new("", draft.key())
-        .secure(true)
         .on_input(|value| Message::Servers(ServersMessage::SubscriptionKeyChanged(value)));
     grid().push(field(t.link, input)).push(name).into()
 }
