@@ -681,7 +681,7 @@ mod tests {
         for action in [
             ServersMessage::SubscriptionClose,
             ServersMessage::SubscriptionKeyChanged("vpn://other".into()),
-            ServersMessage::SubscriptionSourceChanged(crate::forms::subscription::Source::Amnezia),
+            ServersMessage::SubscriptionKeyChanged("https://example.org/other".into()),
             ServersMessage::SubscriptionChanged(Box::default()),
         ] {
             let mut app = offline_subscription();

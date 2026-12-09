@@ -5,7 +5,7 @@ use iced::{Element, Length};
 use penguin_config::schema::{SubscriptionSettings as Settings, SubscriptionSort as Sort};
 use uikit::layout::{Flex, gap};
 use uikit::tokens::type_scale;
-use uikit::widgets::{Button, ButtonGroup, Checkbox, Select, TextInput};
+use uikit::widgets::{Checkbox, Select, TextInput};
 
 use crate::app::message::{Message, ServersMessage};
 use crate::app::state::State;
@@ -56,33 +56,10 @@ fn source(draft: &Draft) -> Element<'_, Message> {
     if draft.id.is_some() {
         return name;
     }
-    let kind = ButtonGroup::with(
-        [(Source::Https, "VLESS"), (Source::Amnezia, "Amnezia")].map(|(source, label)| {
-            let button = if source == draft.source() {
-                Button::primary(label)
-            } else {
-                Button::secondary(label)
-            };
-            button.on_press(Message::Servers(ServersMessage::SubscriptionSourceChanged(
-                source,
-            )))
-        }),
-    );
     let input = TextInput::new("", draft.key())
         .secure(true)
         .on_input(|value| Message::Servers(ServersMessage::SubscriptionKeyChanged(value)));
-    let label = match draft.source() {
-        Source::Https => t.subscription_link,
-        Source::Amnezia => t.subscription_key,
-    };
-    Grid::new()
-        .fluid(306)
-        .height(Length::Shrink)
-        .spacing(gap::XL)
-        .push(field(t.subscription_source, kind))
-        .push(field(label, input))
-        .push(name)
-        .into()
+    grid().push(field(t.link, input)).push(name).into()
 }
 
 fn field<'a>(label: &'a str, input: impl Into<Element<'a, Message>>) -> Element<'a, Message> {

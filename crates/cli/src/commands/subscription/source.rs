@@ -20,6 +20,7 @@ pub(super) fn identify(key: &str) -> Result<String> {
     if key.starts_with("https://") {
         return Ok(feed::source_id(key));
     }
+    ensure!(key.starts_with("vpn://"), "ожидается vpn:// или https://");
     Ok(parse_key(key)?.id().to_owned())
 }
 
@@ -145,4 +146,18 @@ fn fetch(
         profiles,
         settings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_new_amnezia_keys_require_the_vpn_prefix() {
+        let raw = penguin_core::base64::encode_url(br#"{"api_config":{"service_protocol":"awg"}}"#);
+        let stored = parse_key(&raw).expect("legacy key");
+        let id = identify(&format!("vpn://{raw}")).expect("new key");
+        assert_eq!(id, stored.id());
+        assert!(identify(&raw).is_err());
+    }
 }

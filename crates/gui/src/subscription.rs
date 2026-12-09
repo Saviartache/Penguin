@@ -6,16 +6,16 @@ use penguin_config::schema::profile::Profile;
 use penguin_config::schema::{SubscriptionBatch, SubscriptionSettings};
 use serde_json::json;
 
+use crate::forms::subscription::Source;
+
 pub(crate) async fn refresh(
     id: Option<String>,
     key: String,
     settings: SubscriptionSettings,
 ) -> Result<Box<SubscriptionBatch>, String> {
-    let https = id.as_deref().unwrap_or(&key).starts_with("https");
-    let deadline = if https {
-        u64::from(settings.timeout_secs) + 10
-    } else {
-        300
+    let deadline = match Source::detect(id.as_deref(), &key) {
+        Source::Https => u64::from(settings.timeout_secs) + 10,
+        Source::Amnezia => 300,
     };
     let request = match id {
         Some(id) => json!({"update": {"id": id, "settings": settings}}),

@@ -108,9 +108,6 @@ pub fn handle(app: &mut App, message: ServersMessage) -> Task<Message> {
         }
         ServersMessage::SubscriptionOpen(id) => super::subscriptions::open(app, id),
         ServersMessage::SubscriptionClose => super::subscriptions::close(app),
-        ServersMessage::SubscriptionSourceChanged(source) => {
-            edit_subscription(app, |draft| draft.select(source))
-        }
         ServersMessage::SubscriptionKeyChanged(value) => {
             edit_subscription(app, |draft| draft.input(value))
         }

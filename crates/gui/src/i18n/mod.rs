@@ -125,12 +125,6 @@ pub struct Strings {
     pub protocols_udp: &'static str,
     /// Раздел выбора: протоколы поверх TCP и TLS.
     pub protocols_tcp: &'static str,
-    /// Выбор источника при добавлении подписки.
-    pub subscription_source: &'static str,
-    /// Поле ссылки подписки VLESS.
-    pub subscription_link: &'static str,
-    /// Поле ключа подписки Amnezia.
-    pub subscription_key: &'static str,
     /// Самостоятельная форма добавления группы.
     pub subscription_add: &'static str,
     /// Настройки существующей группы.
@@ -779,9 +773,6 @@ mod tests {
                 table.protocols_special,
                 table.protocols_udp,
                 table.protocols_tcp,
-                table.subscription_source,
-                table.subscription_link,
-                table.subscription_key,
                 table.subscription_add,
                 table.subscription_settings,
                 table.subscription_confirm,

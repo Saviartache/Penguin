@@ -270,8 +270,6 @@ pub enum ServersMessage {
     SubscriptionOpen(Option<String>),
     /// Закрыть форму и отменить загрузку.
     SubscriptionClose,
-    /// Выбран тип новой подписки.
-    SubscriptionSourceChanged(crate::forms::subscription::Source),
     /// Изменён ключ подписки.
     SubscriptionKeyChanged(String),
     /// Изменились параметры в форме.
