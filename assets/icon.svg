@@ -1,38 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
   <title>Penguin</title>
   <defs>
-    <linearGradient id="graphite" x2="0.18" y2="1">
-      <stop stop-color="#292929"/>
-      <stop offset=".46" stop-color="#161616"/>
-      <stop offset="1" stop-color="#101010"/>
+    <linearGradient id="sun" x1=".26" y1=".04" x2=".71" y2=".97">
+      <stop stop-color="#ffe24c"/>
+      <stop offset=".52" stop-color="#fc9a2c"/>
+      <stop offset="1" stop-color="#f86114"/>
     </linearGradient>
-    <linearGradient id="rim" x2="0.32" y2="1">
-      <stop stop-color="#878787"/>
-      <stop offset=".2" stop-color="#383838"/>
-      <stop offset=".85" stop-color="#252525"/>
-      <stop offset="1" stop-color="#454545"/>
+    <linearGradient id="base" gradientUnits="userSpaceOnUse" x1="84" y1="410" x2="473" y2="259">
+      <stop stop-color="#db20af"/>
+      <stop offset=".45" stop-color="#750ab2"/>
+      <stop offset=".79" stop-color="#210aaf"/>
+      <stop offset="1" stop-color="#2018d2"/>
     </linearGradient>
-    <pattern id="mint" patternUnits="userSpaceOnUse" width="39" height="39">
-      <rect x="3" y="3" width="33" height="33" rx="1.5" fill="#9cfbd5"/>
-    </pattern>
-    <clipPath id="corners">
-      <rect width="1024" height="1024" rx="248"/>
+    <linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="300" y1="413" x2="319" y2="518">
+      <stop stop-color="#3810eb" stop-opacity="0"/>
+      <stop offset="1" stop-color="#4015f3" stop-opacity=".48"/>
+    </linearGradient>
+    <linearGradient id="outer" gradientUnits="userSpaceOnUse" x1="255" y1="422" x2="507" y2="203">
+      <stop stop-color="#b40993"/>
+      <stop offset=".43" stop-color="#d412e0"/>
+      <stop offset=".85" stop-color="#8012fc"/>
+      <stop offset="1" stop-color="#5010e8"/>
+    </linearGradient>
+    <radialGradient id="inner" gradientUnits="userSpaceOnUse" cx="30" cy="228" r="418">
+      <stop stop-color="#ff8842"/>
+      <stop offset=".38" stop-color="#ef437f"/>
+      <stop offset=".66" stop-color="#bd16c1"/>
+      <stop offset="1" stop-color="#460aca"/>
+    </radialGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="270" y1="20" x2="235" y2="357">
+      <stop stop-color="#4209cd"/>
+      <stop offset=".56" stop-color="#510abd" stop-opacity="0"/>
+      <stop offset=".7" stop-color="#a6118a" stop-opacity="0"/>
+      <stop offset="1" stop-color="#570047" stop-opacity=".36"/>
+    </linearGradient>
+    <linearGradient id="front" gradientUnits="userSpaceOnUse" x1="43" y1="219" x2="223" y2="431">
+      <stop stop-color="#ffd151"/>
+      <stop offset=".36" stop-color="#fd923d"/>
+      <stop offset=".72" stop-color="#fa517f"/>
+      <stop offset="1" stop-color="#e506aa"/>
+    </linearGradient>
+    <path id="curl" d="M0 0H323C511 92 408 282 195 354L0 317Z"/>
+    <clipPath id="arc">
+      <path d="M222 4C234 2 245 1 257 1C396 1 508 116 508 257
+        C508 397 395 510 254 510C116 510 4 400 4 266
+        C4 240 10 216 21 194C37 254 82 283 143 283
+        C225 283 310 198 310 118C310 62 276 21 222 4Z"/>
     </clipPath>
   </defs>
-  <!-- Для macOS экспортируется только группа artwork, без маски углов и канта. -->
-  <g clip-path="url(#corners)">
-    <g id="artwork">
-      <rect width="1024" height="1024" fill="url(#graphite)"/>
-      <g transform="translate(181 122)">
-        <path fill="url(#mint)" fill-rule="evenodd" d="
-          M234 0 H429 V39 H507 V78 H546 V117 H585 V195 H624
-          V390 H585 V468 H546 V507 H507 V546 H429 V585 H273 V546
-          H195 V702 H156 V741 H117 V780 H78 V819 H39
-          V195 H78 V117 H117 V78 H156 V39 H234 Z
-          M273 117 H390 V156 H429 V195 H468 V390 H429 V429
-          H234 V390 H195 V195 H234 V156 H273 Z"/>
-      </g>
-    </g>
-    <rect x="3" y="3" width="1018" height="1018" rx="245" fill="none" stroke="url(#rim)" stroke-width="6"/>
+  <!-- Для macOS знак занимает 832 px по центру непрозрачного холста #f6f7fb. -->
+  <circle cx="151" cy="116" r="74" fill="url(#sun)"/>
+  <g clip-path="url(#arc)">
+    <rect width="512" height="512" fill="url(#base)"/>
+    <rect width="512" height="512" fill="url(#shade)"/>
+    <path fill="url(#outer)" d="M0 0H505C529 125 514 270 369 373
+      C265 428 144 374 0 304Z"/>
+    <use href="#curl" fill="url(#inner)"/>
+    <use href="#curl" fill="url(#fold)"/>
+    <path fill="url(#front)" d="M0 102Q10 162 21 194C57 308 234 399 369 373
+      C276 431 143 461 48 413H0Z"/>
   </g>
 </svg>

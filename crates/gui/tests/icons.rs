@@ -2,23 +2,21 @@
 
 use iced::window::icon;
 
-#[test]
-fn desktop_stem_and_bowl_are_both_four_cells_wide() {
-    let mac = include_bytes!("../../../assets/icon-macos.png").as_slice();
-    let linux = include_bytes!("../../../assets/icon.png").as_slice();
-    for png in [mac, linux] {
-        let (rgba, size) = icon::from_file_data(png, None).expect("PNG").into_raw();
-        let width = size.width as usize;
-        // Считаем переходы от фона к мятным клеткам на уровне просвета буквы.
-        let start = (size.height as usize * 2 / 5) * width;
-        let row = &rgba.as_chunks::<4>().0[start..start + width];
-        let (left, right) = row.split_at(width / 2);
-        let cells = |half: &[[u8; 4]]| {
-            half.windows(2)
-                .filter(|pair| pair[0][1] < 128 && pair[1][1] >= 128)
-                .count()
-        };
-        assert_eq!((cells(left), cells(right)), (4, 4));
+fn assert_orbit(rgba: &[u8], width: u32, opaque: bool) {
+    let pixels = rgba.as_chunks::<4>().0;
+    let w = width as usize;
+    let pixel = |x, y| pixels[(w * y / 16) * w + w * x / 16];
+    let [red, green, blue, alpha] = pixel(5, 4);
+    assert!(red > green && green > blue && alpha == 255, "диск {w}px");
+    let [red, _, blue, alpha] = pixel(12, 10);
+    assert!(blue > red && alpha == 255, "дуга {w}px");
+    // Даже при 16 px между диском и дугой остаётся просвет по обеим осям.
+    for gap in [pixel(8, 4), pixel(5, 7)] {
+        if opaque {
+            assert!(gap[..3].iter().all(|&channel| channel > 230));
+        } else {
+            assert!(gap[3] < 32, "просвет {w}px");
+        }
     }
 }
 
@@ -27,9 +25,19 @@ fn windows_has_small_dpi_steps_and_a_large_window_icon() {
     let ico = include_bytes!("../../../assets/icon.ico");
     let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
     let entries = ico[6..6 + 16 * count].as_chunks::<16>().0;
-    // В каталоге ICO нуль кодирует сторону 256 px.
-    for side in [16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 0] {
-        assert!(entries.iter().any(|e| e[..2] == [side, side]), "{side}");
+    for side in [16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 256] {
+        // В каталоге ICO нуль кодирует сторону 256 px.
+        let entry = entries
+            .iter()
+            .find(|e| e[..2] == [side as u8; 2])
+            .expect("кадр ICO");
+        let length = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+        let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+        let (rgba, size) = icon::from_file_data(&ico[offset..offset + length], None)
+            .expect("PNG в ICO")
+            .into_raw();
+        assert_eq!((size.width, size.height), (side, side));
+        assert_orbit(&rgba, side, false);
     }
     let (rgba, size) = icon::from_file_data(ico, None).expect("ICO").into_raw();
     assert_eq!((size.width, size.height), (256, 256));
@@ -43,6 +51,7 @@ fn macos_masks_its_own_corners_and_linux_preserves_alpha() {
     let (rgba, size) = icon::from_file_data(mac, None).expect("macOS").into_raw();
     assert_eq!((size.width, size.height), (1024, 1024));
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    assert_orbit(&rgba, size.width, true);
 
     let (rgba, size) = icon::from_file_data(linux, None).expect("Linux").into_raw();
     assert_eq!(size.width, size.height);
@@ -51,6 +60,7 @@ fn macos_masks_its_own_corners_and_linux_preserves_alpha() {
     assert_eq!(rgba[rgba.len() - 1], 0);
     let center = (size.width as usize / 2) * (size.width as usize + 1);
     assert_eq!(rgba[4 * center + 3], 255);
+    assert_orbit(&rgba, size.width, false);
 }
 
 #[test]
