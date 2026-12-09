@@ -291,6 +291,7 @@ fn duo<'a, Message: Clone + 'a>(
 fn stream<'a, Message: 'a>(load: f32) -> Element<'a, Message> {
     container(
         BitStream::new(load)
+            .bytes()
             .reveal(STREAM_REVEAL)
             .w(Size::FILL)
             .h(Size::FILL),
