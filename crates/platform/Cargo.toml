@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 ipnet.workspace = true
 parking_lot.workspace = true
+sha2.workspace = true
 tempfile = "3"
 thiserror.workspace = true
 tracing.workspace = true
@@ -23,6 +24,8 @@ dirs-sys = "0.5"
 penguin-core = { workspace = true, features = ["wintun"] }
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
 windows = { workspace = true, features = [
+    "Data_Xml_Dom",
+    "UI_Notifications",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_IpHelper",

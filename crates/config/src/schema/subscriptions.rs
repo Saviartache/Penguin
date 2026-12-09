@@ -6,6 +6,33 @@ use super::RootConfig;
 use super::profile::Profile;
 
 impl RootConfig {
+    /// Убирает только запрошенную группу. Проверку ссылок выполняет запись настроек.
+    pub fn remove_subscription(&mut self, id: &str) {
+        self.subscriptions.remove(id);
+        self.profiles
+            .retain(|p| p.subscription.as_deref() != Some(id));
+        self.clear_missing_selection();
+    }
+
+    /// При запуске можно подключиться только к одной группе.
+    pub fn set_subscription(&mut self, id: String, settings: super::SubscriptionSettings) {
+        if settings.connect_on_open {
+            for other in self.subscriptions.values_mut() {
+                other.connect_on_open = false;
+            }
+        }
+        self.subscriptions.insert(id, settings);
+    }
+
+    /// Адрес и редактор профиля скрыты настройками группы.
+    pub fn hides_server(&self, profile: &Profile) -> bool {
+        profile
+            .subscription
+            .as_ref()
+            .and_then(|id| self.subscriptions.get(id))
+            .is_some_and(|settings| settings.hide_servers)
+    }
+
     /// При частичном обновлении сохраняет остальные страны и порядок профилей.
     pub fn merge_subscription(&mut self, added: Vec<Profile>, partial: bool) {
         if partial {
@@ -24,6 +51,7 @@ impl RootConfig {
                 }
             }
         } else {
+            let first = self.profiles.first().map(|p| p.id.clone());
             let ids: BTreeSet<_> = added
                 .iter()
                 .filter_map(|p| p.subscription.as_ref())
@@ -31,6 +59,11 @@ impl RootConfig {
             self.profiles
                 .retain(|p| p.subscription.as_ref().is_none_or(|id| !ids.contains(id)));
             self.profiles.extend(added);
+            if self.active_profile.is_none()
+                && first.as_ref() != self.profiles.first().map(|p| &p.id)
+            {
+                self.active_profile = first;
+            }
         }
         self.clear_missing_selection();
     }
@@ -56,6 +89,18 @@ mod tests {
         let mut p = Profile::new(id, id, RawOutbound::new("wireguard", serde_json::json!({})));
         p.subscription = Some("a".to_owned());
         p
+    }
+
+    #[test]
+    fn rotating_the_first_group_preserves_the_implicit_selection() {
+        let mut other = managed("other");
+        other.subscription = Some("b".into());
+        let mut config = RootConfig {
+            profiles: vec![managed("de"), other],
+            ..Default::default()
+        };
+        config.merge_subscription(vec![managed("de"), managed("nl")], false);
+        assert_eq!(config.active().expect("active").id.as_str(), "de");
     }
 
     #[test]

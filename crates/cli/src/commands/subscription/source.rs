@@ -1,0 +1,148 @@
+//! Выбор источника и привязка полученных профилей к одной подписке.
+
+use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Result, bail, ensure};
+use penguin_config::Paths;
+use penguin_config::schema::{SubscriptionBatch, SubscriptionSettings};
+use penguin_engine::direct::SystemDialer;
+use penguin_engine::outbounds::OutboundPool;
+use penguin_subscription::{Device, Options, SubscriptionKey, feed, remote};
+
+use super::{Entry, load_devices, lock_devices, save_devices};
+
+pub(super) fn identify(key: &str) -> Result<String> {
+    ensure!(
+        key.len() <= penguin_subscription::key::MAX_KEY_BYTES && !key.contains(['\r', '\n']),
+        "недопустимый ключ подписки"
+    );
+    if key.starts_with("https://") {
+        return Ok(feed::source_id(key));
+    }
+    Ok(parse_key(key)?.id().to_owned())
+}
+
+fn parse_key(key: &str) -> Result<SubscriptionKey> {
+    SubscriptionKey::parse(key).map_err(|_| anyhow::anyhow!("ожидается ключ Amnezia или HTTPS"))
+}
+
+fn register(paths: &Paths, id: &str, key: &str) -> Result<Entry> {
+    if key.starts_with("https://") {
+        return Ok(Entry::Https { url: key.into() });
+    }
+    let _lock = lock_devices(paths)?;
+    let mut store = load_devices(paths)?;
+    let device = match store.subscriptions.remove(id) {
+        Some(Entry::Amnezia { device, .. }) => device,
+        Some(_) => bail!("несовместимый источник"),
+        None => Device::generate()?,
+    };
+    let entry = Entry::Amnezia {
+        device,
+        key: key.into(),
+    };
+    // Устройство нужно закрепить до запроса, даже если ответ шлюза потеряется.
+    store.subscriptions.insert(id.into(), entry.clone());
+    save_devices(paths, &store)?;
+    Ok(entry)
+}
+
+pub(super) fn add(
+    paths: &Paths,
+    id: String,
+    key: &str,
+    settings: SubscriptionSettings,
+    options: &Options<'_>,
+) -> Result<SubscriptionBatch> {
+    ensure!(settings.valid(), "некорректные настройки подписки");
+    let entry = register(paths, &id, key)?;
+    let batch = download(id, &entry, settings, options)?;
+    if matches!(entry, Entry::Https { .. }) {
+        let _lock = lock_devices(paths)?;
+        let mut store = load_devices(paths)?;
+        store.subscriptions.insert(batch.id.clone(), entry);
+        save_devices(paths, &store)?;
+    }
+    Ok(batch)
+}
+
+pub(super) fn download(
+    id: String,
+    entry: &Entry,
+    settings: SubscriptionSettings,
+    options: &Options<'_>,
+) -> Result<SubscriptionBatch> {
+    ensure!(settings.valid(), "некорректные настройки подписки");
+    let started = Instant::now();
+    let result = fetch(id, entry, settings, options);
+    tracing::info!(
+        stage = "subscription",
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        success = result.is_ok(),
+        code = if result.is_ok() { "ok" } else { "fetch" },
+        "запрос подписки завершён"
+    );
+    result
+}
+
+fn fetch(
+    id: String,
+    entry: &Entry,
+    mut settings: SubscriptionSettings,
+    options: &Options<'_>,
+) -> Result<SubscriptionBatch> {
+    let (profiles, partial) = match entry {
+        Entry::Amnezia { device, key } => {
+            let parsed = parse_key(key)?;
+            ensure!(parsed.id() == id, "ключ подписки изменился");
+            let result = penguin_subscription::refresh_locations(&parsed, device, options)
+                .map_err(|_| anyhow::anyhow!("не удалось получить конфигурацию Amnezia"))?;
+            (result.profiles, result.partial)
+        }
+        Entry::Https { url } => {
+            ensure!(feed::source_id(url) == id, "источник подписки изменился");
+            ensure!(
+                !options.connect_event && options.country.is_none(),
+                "событие подключения и страна доступны только для Amnezia"
+            );
+            let hwid = settings
+                .send_hwid
+                .then(penguin_platform::subscription_hwid)
+                .transpose()
+                .map_err(|_| anyhow::anyhow!("не удалось определить HWID компьютера"))?;
+            let response = remote::fetch(
+                url,
+                hwid.as_deref(),
+                settings.hwid_cookie && settings.send_hwid,
+                settings.timeout_secs,
+            )?;
+            let (profiles, json) = feed::parse_with_format(&response.body, &id)?;
+            settings.xray_json = json;
+            let pool = OutboundPool::new(Arc::new(SystemDialer::bootstrapped(&Default::default())));
+            ensure!(
+                profiles
+                    .iter()
+                    .all(|profile| pool.validate(profile).is_ok()),
+                "сборка не поддерживает конфигурацию VLESS Reality"
+            );
+            if settings.title.is_empty() {
+                settings.title = response.title.unwrap_or_default();
+            }
+            if settings.provider_interval
+                && let Some(hours) = response.interval_hours
+            {
+                settings.interval_hours = hours;
+            }
+            (profiles, false)
+        }
+    };
+    settings.updated_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    ensure!(settings.valid() && !profiles.is_empty(), "ошибка подписки");
+    Ok(SubscriptionBatch {
+        id,
+        partial,
+        profiles,
+        settings,
+    })
+}

@@ -11,6 +11,11 @@ use crate::schema::rule::RuleAction;
 /// Проверяет настройки целиком.
 pub fn validate(config: &RootConfig) -> ConfigResult<()> {
     version(config.version)?;
+    if config.subscriptions.iter().any(|(id, settings)| {
+        id.is_empty() || id.len() > 128 || id.contains(char::is_control) || !settings.valid()
+    }) {
+        return Err(ConfigError::invalid("subscriptions", "настройки подписки"));
+    }
     validate_profiles(config)?;
     validate_rules(config)?;
     validate_network(config)?;

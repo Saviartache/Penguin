@@ -47,6 +47,8 @@ pub enum DeployCommand {
 /// Команды подписки.
 #[derive(PartialEq, Eq)]
 pub enum SubscriptionCommand {
+    /// Внутренний обмен с окном через stdin и stdout.
+    Sync,
     /// Забрать серверы у шлюза; без ключа — обновить все заведённые.
     Refresh {
         /// Прочитать ключ из stdin, не публикуя его в аргументах процесса.
@@ -75,6 +77,7 @@ impl std::fmt::Debug for SubscriptionCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Refresh { .. } => "Refresh(..)",
+            Self::Sync => "Sync",
             Self::List => "List",
             Self::Remove { .. } => "Remove(..)",
         })
@@ -203,6 +206,7 @@ fn geoip(mut lx: Lexer) -> Result<Parsed<Vec<String>>, ArgsError> {
 fn subscription(mut lx: Lexer) -> Result<Parsed<SubscriptionCommand>, ArgsError> {
     subcommand(&mut lx, "subscription", help::SUBSCRIPTION)?.and_then(|name| match name.as_str() {
         "refresh" => refresh(lx),
+        "sync" => leaf(lx, help::SUBSCRIPTION, SubscriptionCommand::Sync),
         "list" => leaf(lx, help::SUBSCRIPTION_LIST, SubscriptionCommand::List),
         "remove" => remove(lx),
         _ => Err(ArgsError::UnknownCommand(name)),

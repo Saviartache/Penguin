@@ -40,7 +40,7 @@ Commands:
   rules     Правила маршрутизации
   doctor    Проверка окружения: настройки, профили, права
   update    Обновление с GitHub: проверка и установка
-  subscription  Управление подписками Amnezia
+  subscription  Управление подписками Amnezia и HTTPS (VLESS Reality)
   geoip     Страна серверов по базе GeoIP
   deploy    Развернуть сервер Pingwin на своей машине по SSH
   i2pd      i2pd для протокола I2P: установка

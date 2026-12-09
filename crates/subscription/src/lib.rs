@@ -1,4 +1,4 @@
-//! Клиент шлюза подписки Amnezia.
+//! Подписки Amnezia и HTTPS с конфигурациями VLESS TCP Reality.
 //!
 //! По ключу `vpn://…` платной подписки забирает у шлюза конфиги серверов и
 //! переводит их в профили Penguin (протокол `wireguard` с блоком `amnezia`).
@@ -16,11 +16,15 @@
 pub mod device;
 pub mod envelope;
 pub mod error;
+pub mod feed;
 pub mod key;
 pub mod translate;
 
 #[cfg(feature = "net")]
 mod gateway;
+
+#[cfg(feature = "net")]
+pub mod remote;
 
 pub use device::Device;
 pub use error::{SubscriptionError, SubscriptionResult};
@@ -87,11 +91,33 @@ pub fn refresh(
     device: &Device,
     options: &Options<'_>,
 ) -> SubscriptionResult<Vec<penguin_config::schema::profile::Profile>> {
+    refresh_locations(key, device, options).map(|result| result.profiles)
+}
+
+/// Результат шлюза с признаком неполного обновления.
+#[cfg(feature = "net")]
+pub struct Locations {
+    /// Конфигурации успешно загруженных локаций.
+    pub profiles: Vec<penguin_config::schema::profile::Profile>,
+    /// Одна страна или хотя бы один неудачный запрос.
+    pub partial: bool,
+}
+
+/// Как [`refresh`], но позволяет сохранить прежние профили недоступных стран.
+#[cfg(feature = "net")]
+pub fn refresh_locations(
+    key: &SubscriptionKey,
+    device: &Device,
+    options: &Options<'_>,
+) -> SubscriptionResult<Locations> {
     // Одна страна — только она (обновление активного перед подключением).
     if let Some(country) = options.country {
         let payload = key.config_payload(device, Some(country), options.connect_event);
         let body = gateway::post_config(options, &payload)?;
-        return Ok(vec![translate::profile(&body, key, device, Some(country))?]);
+        return Ok(Locations {
+            profiles: vec![translate::profile(&body, key, device, Some(country))?],
+            partial: true,
+        });
     }
 
     // Все локации: первый запрос даёт сервер по умолчанию и список стран.
@@ -101,6 +127,7 @@ pub fn refresh(
     let countries = translate::available_countries(&first_body)?;
 
     let mut profiles = vec![translate::profile(&first_body, key, device, None)?];
+    let mut partial = false;
     for country in countries {
         if Some(&country) == default_country.as_ref() {
             continue; // уже есть из первого запроса
@@ -110,8 +137,15 @@ pub fn refresh(
             .and_then(|body| translate::profile(&body, key, device, Some(&country)))
         {
             Ok(profile) => profiles.push(profile),
-            Err(err) => tracing::warn!(%country, %err, "локация подписки пропущена"),
+            Err(_) => {
+                partial = true;
+                tracing::warn!(
+                    stage = "country",
+                    code = "fetch",
+                    "локация подписки пропущена"
+                );
+            }
         }
     }
-    Ok(profiles)
+    Ok(Locations { profiles, partial })
 }

@@ -90,6 +90,32 @@ fn subscription_list_uses_only_the_requested_profile() -> std::io::Result<()> {
 }
 
 #[test]
+fn rejected_subscription_never_persists_or_prints_the_url() -> std::io::Result<()> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir()?;
+    let mut child = client(dir.path())
+        .args(["subscription", "sync", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().expect("stdin").write_all(
+        br#"{"add":{"key":"https://127.0.0.1/private-link","settings":{"send_hwid":false}}}"#,
+    )?;
+    let output = child.wait_with_output()?;
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("HTTPS"), "{error}");
+    assert!(!error.contains("private-link"));
+    assert!(!log(dir.path())?.contains("private-link"));
+    assert!(!dir.path().join("data/subscriptions.json").exists());
+    Ok(())
+}
+
+#[test]
 fn incompatible_modes_are_rejected_without_writing_anything() {
     let temp = tempfile::tempdir().expect("directory");
     let result = client(temp.path())

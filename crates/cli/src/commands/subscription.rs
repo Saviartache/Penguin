@@ -1,4 +1,8 @@
-//! Подписки Amnezia. Устройство сохраняется перед первым запросом к шлюзу.
+//! Подписки Amnezia и HTTPS. Ссылки и устройства остаются в закрытом файле.
+
+mod refresh;
+mod source;
+mod sync;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -7,7 +11,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use penguin_config::schema::profile::Profile;
 use penguin_config::{Paths, RootConfig};
-use penguin_subscription::{Device, Options, SubscriptionKey};
+use penguin_subscription::{Device, Options};
 use serde::{Deserialize, Serialize};
 
 use crate::args::SubscriptionCommand;
@@ -15,10 +19,11 @@ use crate::output::{Format, emit, ok, table};
 use crate::settings::Settings;
 
 /// Заведённая подписка: устройство и ключ, чтобы обновляться без повторной вставки.
-#[derive(Serialize, Deserialize)]
-struct Entry {
-    device: Device,
-    key: String,
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Entry {
+    Amnezia { device: Device, key: String },
+    Https { url: String },
 }
 
 /// Файл-спутник: подписки по идентификатору.
@@ -49,6 +54,7 @@ impl<'a> From<&'a Profile> for Row<'a> {
 /// В режиме JSON окно само сохраняет полученные профили через IPC.
 pub fn run(command: &SubscriptionCommand, config_dir: Option<&Path>, format: Format) -> Result<()> {
     match command {
+        SubscriptionCommand::Sync => sync::run(config_dir, format),
         SubscriptionCommand::Refresh {
             key_stdin,
             id,
@@ -72,7 +78,7 @@ pub fn run(command: &SubscriptionCommand, config_dir: Option<&Path>, format: For
             let key = key_stdin
                 .then(|| read_key(std::io::stdin().lock()))
                 .transpose()?;
-            refresh(config_dir, key.as_deref(), id.as_deref(), &options, format)
+            refresh::run(config_dir, key.as_deref(), id.as_deref(), &options, format)
         }
         SubscriptionCommand::List => list(config_dir, format),
         SubscriptionCommand::Remove { id } => remove(config_dir, id, format),
@@ -113,7 +119,7 @@ fn load_devices(paths: &Paths) -> Result<Store> {
         Ok(file) => serde_json::from_reader(std::io::BufReader::new(file))
             .map_err(|_| anyhow::anyhow!("не удалось прочитать список подписок")),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Store::default()),
-        Err(err) => Err(err).with_context(|| format!("не прочитать {}", path.display())),
+        Err(_) => bail!("не удалось открыть список подписок"),
     }
 }
 
@@ -122,90 +128,6 @@ fn save_devices(paths: &Paths, devices: &Store) -> Result<()> {
     let path = paths.subscriptions_file();
     let json = serde_json::to_vec(devices).context("сборка JSON подписок")?;
     penguin_config::write_private(&path, &json).context("не удалось сохранить подписки")
-}
-
-fn refresh(
-    config_dir: Option<&Path>,
-    key: Option<&str>,
-    only: Option<&str>,
-    options: &Options<'_>,
-    format: Format,
-) -> Result<()> {
-    let paths = Paths::user_or_rooted(config_dir)?;
-    let lock = key.map(|_| lock_devices(&paths)).transpose()?;
-    let mut devices = load_devices(&paths)?;
-
-    // Что обновлять: новый ключ, одна заведённая по `--id`, либо все заведённые.
-    let targets = match key {
-        Some(raw) => {
-            let parsed = SubscriptionKey::parse(raw).context("ключ подписки")?;
-            let id = parsed.id().to_owned();
-            match devices.subscriptions.get_mut(&id) {
-                Some(entry) => entry.key = raw.to_owned(),
-                None => {
-                    let device = Device::generate().context("генерация устройства")?;
-                    devices.subscriptions.insert(
-                        id.clone(),
-                        Entry {
-                            device,
-                            key: raw.to_owned(),
-                        },
-                    );
-                }
-            }
-            // Сохраняем устройство до сети, чтобы повтор не занял ещё один слот.
-            save_devices(&paths, &devices)?;
-            vec![id]
-        }
-        None => {
-            let wanted: Vec<_> = devices
-                .subscriptions
-                .keys()
-                .filter(|id| only.is_none_or(|want| want == id.as_str()))
-                .cloned()
-                .collect();
-            if wanted.is_empty() {
-                match only {
-                    Some(id) => bail!("подписки `{id}` нет"),
-                    None => bail!("нет подписок, передайте ключ через --key-stdin"),
-                }
-            }
-            wanted
-        }
-    };
-
-    drop(lock);
-    let mut added = Vec::new();
-    tracing::info!(count = targets.len(), "обновление подписок");
-
-    for id in targets {
-        let entry = devices
-            .subscriptions
-            .get(&id)
-            .context("нет устройства подписки")?;
-        let parsed = SubscriptionKey::parse(&entry.key).context("ключ подписки")?;
-        let profiles = penguin_subscription::refresh(&parsed, &entry.device, options)
-            .with_context(|| format!("обновление подписки {id}"))?;
-        added.extend(profiles);
-    }
-
-    // В режиме JSON окно сохраняет профили через IPC.
-    if format == Format::Text {
-        let store = Settings::open(config_dir)?;
-        let mut config = store.load().context("чтение настроек")?;
-        let table = render_added(&added);
-        config.merge_subscription(added, options.country.is_some());
-        store.save(config).context("запись настроек")?;
-        println!("{table}");
-    } else {
-        emit(format, &added, |profiles| render_added(profiles));
-    }
-    Ok(())
-}
-
-/// Таблица заведённых профилей либо строка «пусто».
-fn render_added(profiles: &[Profile]) -> String {
-    render_rows(profiles.iter().map(Row::from), "Серверов не пришло.")
 }
 
 fn list(config_dir: Option<&Path>, format: Format) -> Result<()> {
@@ -221,20 +143,30 @@ fn list(config_dir: Option<&Path>, format: Format) -> Result<()> {
     Ok(())
 }
 
-fn listed_profiles<'a>(config: &'a RootConfig, devices: &Store) -> Vec<Row<'a>> {
-    let mut rows: Vec<_> = config
-        .profiles
-        .iter()
-        .filter(|profile| {
-            profile
-                .subscription
-                .as_ref()
-                .is_some_and(|id| devices.subscriptions.contains_key(id))
-        })
-        .map(Row::from)
+fn listed_profiles<'a>(config: &'a RootConfig, devices: &'a Store) -> Vec<Row<'a>> {
+    let mut groups: BTreeMap<_, Vec<_>> = devices
+        .subscriptions
+        .keys()
+        .map(|id| (id.as_str(), Vec::new()))
         .collect();
-    rows.sort_by_key(|row| row.subscription);
-    rows
+    for profile in &config.profiles {
+        if let Some(id) = profile.subscription.as_deref()
+            && let Some(group) = groups.get_mut(id)
+        {
+            group.push(Row::from(profile));
+        }
+    }
+    // Даже после сбоя очистки ключ должен быть виден для повторного remove.
+    for (&subscription, group) in &mut groups {
+        if group.is_empty() {
+            group.push(Row {
+                subscription,
+                profile: "",
+                name: "",
+            });
+        }
+    }
+    groups.into_values().flatten().collect()
 }
 
 fn remove(config_dir: Option<&Path>, id: &str, format: Format) -> Result<()> {
@@ -246,11 +178,12 @@ fn remove(config_dir: Option<&Path>, id: &str, format: Format) -> Result<()> {
     let store = Settings::open(config_dir)?;
     let mut config = store.load().context("чтение настроек")?;
     let before = config.profiles.len();
-    drop_managed(&mut config, id);
+    let had_settings = config.subscriptions.contains_key(id);
+    config.remove_subscription(id);
     let removed = before - config.profiles.len();
 
-    if !had_device && removed == 0 {
-        bail!("подписки `{id}` нет");
+    if !had_device && !had_settings && removed == 0 {
+        bail!("подписка не найдена");
     }
 
     store.save(config).context("запись настроек")?;
@@ -261,14 +194,6 @@ fn remove(config_dir: Option<&Path>, id: &str, format: Format) -> Result<()> {
         ok(format!("Убрана подписка {id}: профилей удалено {count}"))
     });
     Ok(())
-}
-
-/// Убирает профили подписки; активный на удалённом — снимается.
-fn drop_managed(config: &mut RootConfig, id: &str) {
-    config
-        .profiles
-        .retain(|profile| profile.subscription.as_deref() != Some(id));
-    config.clear_missing_selection();
 }
 
 fn render_rows<'a>(rows: impl Iterator<Item = Row<'a>>, empty: &str) -> String {
@@ -299,7 +224,7 @@ mod tests {
         for id in ["b", "a"] {
             devices.subscriptions.insert(
                 id.into(),
-                Entry {
+                Entry::Amnezia {
                     device: Device::generate().expect("устройство"),
                     key: "vpn://secret".into(),
                 },
@@ -354,7 +279,7 @@ mod tests {
         config.profiles.push(managed("a-nl", "amnezia-1"));
         config.active_profile = Some(penguin_core::id::ProfileId::new("a-nl"));
 
-        drop_managed(&mut config, "amnezia-1");
+        config.remove_subscription("amnezia-1");
 
         assert!(config.profiles.is_empty());
         assert!(config.active_profile.is_none());
@@ -371,7 +296,7 @@ mod tests {
         ));
         config.active_profile = Some(penguin_core::id::ProfileId::new("home"));
 
-        drop_managed(&mut config, "amnezia-1");
+        config.remove_subscription("amnezia-1");
 
         assert_eq!(
             config.active_profile.as_ref().map(|p| p.as_str()),
@@ -384,7 +309,7 @@ mod tests {
         let mut store = Store::default();
         store.subscriptions.insert(
             "amnezia-1".to_owned(),
-            Entry {
+            Entry::Amnezia {
                 device: Device::generate().expect("устройство"),
                 key: "vpn://x".to_owned(),
             },

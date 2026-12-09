@@ -1,5 +1,7 @@
 //! `RootConfig` — корень файла настроек.
 
+use std::collections::BTreeMap;
+
 use penguin_core::id::ProfileId;
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +37,9 @@ pub struct RootConfig {
     /// Профили подключения.
     #[serde(default)]
     pub profiles: Vec<Profile>,
+    /// Параметры групп без ссылок, ключей и идентификатора машины.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub subscriptions: BTreeMap<String, super::SubscriptionSettings>,
     /// Какой профиль поднимать.
     pub active_profile: Option<ProfileId>,
 }
@@ -48,6 +53,7 @@ impl Default for RootConfig {
             dns: DnsConfig::default(),
             routing: RoutingConfig::default(),
             profiles: Vec::new(),
+            subscriptions: BTreeMap::new(),
             active_profile: None,
         }
     }
