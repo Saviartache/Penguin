@@ -84,11 +84,17 @@ pub struct InboundConfig {
 }
 
 /// Логин и пароль локальной точки входа.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InboundAuth {
     /// Имя пользователя.
     pub username: String,
     /// Пароль.
     pub password: String,
+}
+
+impl std::fmt::Debug for InboundAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InboundAuth").finish_non_exhaustive()
+    }
 }

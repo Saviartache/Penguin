@@ -1,12 +1,13 @@
 //! Файл журнала с суточной ротацией и уборкой старых частей.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Сколько частей журнала хранить (неделя при ежедневной разбивке).
+/// Сколько дневных частей журнала хранить.
 pub const KEEP_FILES: usize = 7;
+const PART_LIMIT: u64 = 8 * 1024 * 1024;
 
 /// Журнал `<prefix>.ГГГГ-ММ-ДД` (UTC): новый файл на каждые сутки.
 ///
@@ -17,40 +18,58 @@ pub struct DailyLog {
     prefix: String,
     day: u64,
     file: File,
+    written: u64,
 }
 
 impl DailyLog {
     /// Открывает файл за сегодня и убирает старые части.
     pub fn open(directory: &Path, prefix: &str) -> io::Result<Self> {
+        if prefix.is_empty()
+            || !prefix
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'.')
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        crate::private::create_dir(directory)?;
         let day = today();
-        let file = open_day(directory, prefix, day)?;
+        let file = open_day(&day_path(directory, prefix, day))?;
+        let written = file.metadata()?.len();
         prune(directory, prefix, KEEP_FILES);
         Ok(Self {
             directory: directory.to_path_buf(),
             prefix: prefix.to_owned(),
             day,
             file,
+            written,
         })
     }
 
-    /// Переходит на новый файл, если наступили новые сутки; при отказе пишет в старый.
-    fn roll(&mut self) {
+    /// При переполнении сохраняем одну предыдущую часть за сутки.
+    fn roll(&mut self) -> io::Result<()> {
         let day = today();
-        if day == self.day {
-            return;
+        if day == self.day && self.written < PART_LIMIT {
+            return Ok(());
         }
-        if let Ok(file) = open_day(&self.directory, &self.prefix, day) {
-            self.file = file;
-            self.day = day;
-            prune(&self.directory, &self.prefix, KEEP_FILES);
+        let path = day_path(&self.directory, &self.prefix, day);
+        if day == self.day && path.metadata()?.len() >= PART_LIMIT {
+            std::fs::rename(&path, path.with_added_extension("previous"))?;
         }
+        let file = open_day(&path)?;
+        self.written = file.metadata()?.len();
+        self.file = file;
+        self.day = day;
+        prune(&self.directory, &self.prefix, KEEP_FILES);
+        Ok(())
     }
 }
 
 impl Write for DailyLog {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.roll();
-        self.file.write(buf)
+        self.roll()?;
+        let n = self.file.write(buf)?;
+        self.written = self.written.saturating_add(n as u64);
+        Ok(n)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -65,13 +84,31 @@ fn today() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs() / 86_400)
 }
 
-fn open_day(directory: &Path, prefix: &str, day: u64) -> io::Result<File> {
+fn day_path(directory: &Path, prefix: &str, day: u64) -> PathBuf {
     let (year, month, date) = civil_from_days(day);
-    let name = format!("{prefix}.{year:04}-{month:02}-{date:02}");
-    OpenOptions::new()
+    directory.join(format!("{prefix}.{year:04}-{month:02}-{date:02}"))
+}
+
+fn open_day(path: &Path) -> io::Result<File> {
+    let file = crate::private::private_options()
         .create(true)
         .append(true)
-        .open(directory.join(name))
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if metadata.nlink() != 1 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if metadata.mode() & 0o077 != 0 {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    Ok(file)
 }
 
 /// Дата по числу суток с 1970-01-01 (алгоритм Хиннанта).
@@ -91,7 +128,6 @@ fn civil_from_days(days: u64) -> (u64, u64, u64) {
 /// Убирает старые части журнала, оставляя `keep` самых свежих.
 ///
 /// Сортировка по имени (`penguin.log.2026-09-01`); файл без даты не трогается.
-/// Ошибки игнорируются.
 pub fn prune(directory: &Path, prefix: &str, keep: usize) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
@@ -99,11 +135,19 @@ pub fn prune(directory: &Path, prefix: &str, keep: usize) {
 
     let mut parts: Vec<PathBuf> = entries
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(prefix) && name.len() > prefix.len())
+        .filter(|item| {
+            item.file_name()
+                .to_str()
+                .is_some_and(|name| is_part(name, prefix))
+        })
+        .filter(|item| item.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "previous") {
+                path.with_extension("")
+            } else {
+                path
+            }
         })
         .collect();
 
@@ -111,11 +155,43 @@ pub fn prune(directory: &Path, prefix: &str, keep: usize) {
         return;
     }
 
-    parts.sort();
-    let doomed = parts.len() - keep;
+    parts.sort_unstable();
+    parts.dedup();
+    let doomed = parts.len().saturating_sub(keep);
     for path in parts.into_iter().take(doomed) {
-        let _ = std::fs::remove_file(path);
+        for file in [path.with_added_extension("previous"), path] {
+            if let Err(err) = std::fs::remove_file(file)
+                && err.kind() != io::ErrorKind::NotFound
+            {
+                eprintln!("не удалось удалить старую часть журнала: {}", err.kind());
+            }
+        }
     }
+}
+
+fn is_part(name: &str, prefix: &str) -> bool {
+    let Some(date) = name.strip_prefix(prefix).and_then(|s| s.strip_prefix('.')) else {
+        return false;
+    };
+    let date = date.strip_suffix(".previous").unwrap_or(date);
+    if date.len() != 10 || !date.is_ascii() {
+        return false;
+    }
+    let Some((year, rest)) = date.split_once('-') else {
+        return false;
+    };
+    let Some((month, day)) = rest.split_once('-') else {
+        return false;
+    };
+    year.len() == 4
+        && month.len() == 2
+        && day.len() == 2
+        && [year, month, day]
+            .iter()
+            .all(|s| s.bytes().all(|b| b.is_ascii_digit()))
+        && year >= "1970"
+        && ("01"..="12").contains(&month)
+        && ("01"..="31").contains(&day)
 }
 
 #[cfg(test)]
@@ -171,6 +247,24 @@ mod tests {
             KEEP_FILES
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn large_log_keeps_one_previous_part_and_continues_after_restart() {
+        let dir = tempfile::tempdir().expect("directory");
+        let path = day_path(dir.path(), PREFIX, today());
+        File::create(&path)
+            .expect("log")
+            .set_len(PART_LIMIT)
+            .expect("size");
+        let mut log = DailyLog::open(dir.path(), PREFIX).expect("open");
+        log.write_all(b"new").expect("rotate");
+        drop(log);
+        let previous = path.with_added_extension("previous");
+        assert_eq!(previous.metadata().expect("previous").len(), PART_LIMIT);
+        assert_eq!(std::fs::read(&path).expect("active"), b"new");
+        prune(dir.path(), PREFIX, 0);
+        assert!(!path.exists() && !previous.exists());
     }
 
     #[test]
@@ -244,5 +338,16 @@ mod tests {
     #[test]
     fn pruning_a_missing_directory_is_not_an_error() {
         prune(Path::new("нет такого каталога"), PREFIX, 1);
+    }
+
+    #[test]
+    fn pruning_does_not_remove_similarly_named_files() {
+        let dir = log_dir(
+            "unrelated",
+            &["2026-01-01", "bak", "2026-01-01.copy", "0000-99-99"],
+        );
+        prune(&dir, PREFIX, 0);
+        assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 3);
+        std::fs::remove_dir_all(dir).expect("cleanup");
     }
 }

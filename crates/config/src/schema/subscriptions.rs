@@ -1,0 +1,78 @@
+//! Обновление управляемых профилей в окне и терминале.
+
+use std::collections::BTreeSet;
+
+use super::RootConfig;
+use super::profile::Profile;
+
+impl RootConfig {
+    /// При частичном обновлении сохраняет остальные страны и порядок профилей.
+    pub fn merge_subscription(&mut self, added: Vec<Profile>, partial: bool) {
+        if partial {
+            for profile in added {
+                if !profile.is_managed() {
+                    continue;
+                }
+                if let Some(old) = self
+                    .profiles
+                    .iter_mut()
+                    .find(|old| old.id == profile.id && old.subscription == profile.subscription)
+                {
+                    *old = profile;
+                } else {
+                    self.profiles.push(profile);
+                }
+            }
+        } else {
+            let ids: BTreeSet<_> = added
+                .iter()
+                .filter_map(|p| p.subscription.as_ref())
+                .collect();
+            self.profiles
+                .retain(|p| p.subscription.as_ref().is_none_or(|id| !ids.contains(id)));
+            self.profiles.extend(added);
+        }
+        self.clear_missing_selection();
+    }
+
+    /// Снимает выбор только при исчезновении активного профиля.
+    pub fn clear_missing_selection(&mut self) {
+        if self
+            .active_profile
+            .as_ref()
+            .is_some_and(|id| self.profile(id).is_none())
+        {
+            self.active_profile = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::outbound::RawOutbound;
+
+    fn managed(id: &str) -> Profile {
+        let mut p = Profile::new(id, id, RawOutbound::new("wireguard", serde_json::json!({})));
+        p.subscription = Some("a".to_owned());
+        p
+    }
+
+    #[test]
+    fn partial_refresh_preserves_order_other_locations_and_selection() {
+        let mut config = RootConfig {
+            profiles: vec![managed("nl"), managed("de")],
+            active_profile: Some("nl".into()),
+            ..Default::default()
+        };
+        let mut fresh = managed("nl");
+        fresh.name = "new".into();
+        config.merge_subscription(vec![fresh.clone()], true);
+        assert_eq!(config.profiles, [fresh.clone(), managed("de")]);
+        config.merge_subscription(vec![fresh], false);
+        assert_eq!(config.active().expect("active").name, "new");
+        assert!(config.active_profile.is_some());
+        config.merge_subscription(vec![managed("us")], false);
+        assert!(config.active_profile.is_none());
+    }
+}

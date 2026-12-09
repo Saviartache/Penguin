@@ -3433,11 +3433,17 @@ dependencies = [
 name = "penguin-config"
 version = "1.1.11"
 dependencies = [
+ "dirs",
+ "dirs-sys",
+ "libc",
  "penguin-core",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.20",
  "toml",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

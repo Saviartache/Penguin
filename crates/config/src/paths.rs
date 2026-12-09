@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{ConfigError, ConfigResult};
 
-#[cfg(windows)]
-const ORGANIZATION: &str = "Saviartache";
-#[cfg(windows)]
-const APPLICATION: &str = "Penguin";
+mod legacy;
+
+const PROJECTS: &str = "Saviartache's Projects";
+const PROJECT_ID: &str = "k7m3v9qx";
 
 /// Имя основного файла настроек.
 pub const CONFIG_FILE: &str = "config.toml";
@@ -36,30 +36,16 @@ impl Paths {
         Self::user()
     }
 
-    /// Пути в профиле текущего пользователя.
-    ///
-    /// `%APPDATA%` на Windows, `~/Library/Application Support` на macOS, XDG
-    /// на Linux; `Err`, если нет `HOME` (или `APPDATA`).
+    /// Системная папка документов, включая перенаправление Windows и XDG.
     pub fn user() -> ConfigResult<Self> {
-        #[cfg(windows)]
-        {
-            let root = PathBuf::from(std::env::var_os("APPDATA").ok_or(ConfigError::NoConfigDir)?)
-                .join(ORGANIZATION)
-                .join(APPLICATION);
-            Ok(Self::new(root.join("config"), root.join("data")))
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let root = home()?.join("Library/Application Support/Saviartache.Penguin");
-            Ok(Self::new(root.clone(), root))
-        }
+        let documents = dirs::document_dir();
         #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            Ok(Self::new(
-                xdg_dir("XDG_CONFIG_HOME", ".config")?.join("penguin"),
-                xdg_dir("XDG_DATA_HOME", ".local/share")?.join("penguin"),
-            ))
-        }
+        let documents = documents.or_else(|| dirs::home_dir().map(|dir| dir.join("Documents")));
+        let documents = documents
+            .filter(|dir| dir.is_absolute())
+            .ok_or(ConfigError::NoConfigDir)?;
+        let root = documents.join(PROJECTS).join(PROJECT_ID);
+        Ok(Self::new(root.join("config"), root.join("data")))
     }
 
     /// Общий каталог, одинаковый для всех учётных записей.
@@ -68,9 +54,10 @@ impl Paths {
     pub fn machine() -> Option<Self> {
         #[cfg(windows)]
         {
-            let root = PathBuf::from(std::env::var_os("ProgramData")?)
-                .join(ORGANIZATION)
-                .join(APPLICATION);
+            use windows_sys::Win32::UI::Shell::FOLDERID_ProgramData;
+            let root = dirs_sys::known_folder(FOLDERID_ProgramData)?
+                .join("Saviartache")
+                .join("Penguin");
             Some(Self::new(root.join("config"), root.join("data")))
         }
         #[cfg(not(windows))]
@@ -78,7 +65,6 @@ impl Paths {
             Some(Self {
                 config_dir: PathBuf::from("/etc/penguin"),
                 data_dir: PathBuf::from("/var/lib/penguin"),
-                // Не внутри `data_dir`: тот закрыт (0700), а i2pd работает от `nobody`.
                 i2pd_dir: PathBuf::from("/var/lib/penguin-i2pd"),
             })
         }
@@ -88,6 +74,11 @@ impl Paths {
     pub fn rooted(root: impl AsRef<Path>) -> Self {
         let root = root.as_ref();
         Self::new(root.to_path_buf(), root.join("data"))
+    }
+
+    /// Явный каталог из CLI изолирует также ключи подписок и кеши.
+    pub fn user_or_rooted(root: Option<&Path>) -> ConfigResult<Self> {
+        root.map_or_else(Self::user, |dir| Ok(Self::rooted(dir)))
     }
 
     /// i2pd — в каталоге данных.
@@ -114,9 +105,24 @@ impl Paths {
         self.config_dir.join(CONFIG_FILE)
     }
 
-    /// Файл журнала.
+    /// Каталог суточных журналов.
+    pub fn logs_dir(&self) -> PathBuf {
+        self.data_dir.join("logs")
+    }
+
+    /// Базовое имя журнала демона, к которому добавляется дата.
     pub fn log_file(&self) -> PathBuf {
-        self.data_dir.join("penguin.log")
+        self.logs_dir().join("penguin.log")
+    }
+
+    /// Приватные ключи и идентификаторы устройств подписки.
+    pub fn subscriptions_file(&self) -> PathBuf {
+        self.data_dir.join("subscriptions.json")
+    }
+
+    /// Тема окна.
+    pub fn theme_file(&self) -> PathBuf {
+        self.config_dir.join("theme.json")
     }
 
     /// База GeoIP.
@@ -132,33 +138,32 @@ impl Paths {
     /// Создаёт каталоги, если их нет.
     pub fn ensure_dirs(&self) -> ConfigResult<()> {
         for dir in [&self.config_dir, &self.data_dir] {
-            std::fs::create_dir_all(dir).map_err(|e| ConfigError::io(dir, e))?;
+            crate::private::create_dir(dir).map_err(|e| ConfigError::io(dir, e))?;
         }
         Ok(())
-    }
-}
-
-/// Домашний каталог текущего пользователя.
-#[cfg(unix)]
-fn home() -> ConfigResult<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-        .ok_or(ConfigError::NoConfigDir)
-}
-
-/// Каталог XDG: переменная с абсолютным путём, иначе умолчание в `HOME`.
-#[cfg(all(unix, not(target_os = "macos")))]
-fn xdg_dir(variable: &str, fallback: &str) -> ConfigResult<PathBuf> {
-    match std::env::var_os(variable).map(PathBuf::from) {
-        Some(path) if path.is_absolute() => Ok(path),
-        _ => Ok(home()?.join(fallback)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_user_files_share_a_stable_project_directory() {
+        let user = Paths::user().expect("documents");
+        let root = user.config_dir().parent().expect("root");
+        assert!(root.ends_with("Saviartache's Projects/k7m3v9qx"));
+        for file in [
+            user.config_file(),
+            user.subscriptions_file(),
+            user.theme_file(),
+            user.geoip_file(),
+            user.i2pd_dir(),
+            user.logs_dir(),
+        ] {
+            assert!(file.starts_with(root));
+        }
+    }
 
     #[test]
     fn the_two_sets_are_different_places() {

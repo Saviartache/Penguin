@@ -12,13 +12,21 @@ use serde::{Deserialize, Serialize};
 /// password = "..."
 /// up_mbps  = 100
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct RawOutbound {
     /// Имя протокола: `hysteria2`.
     pub protocol: String,
     /// Всё остальное. Разбирает только сам протокол.
     #[serde(flatten)]
     pub params: serde_json::Value,
+}
+
+impl std::fmt::Debug for RawOutbound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RawOutbound")
+            .field("protocol", &self.protocol)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RawOutbound {

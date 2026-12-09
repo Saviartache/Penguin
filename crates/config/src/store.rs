@@ -1,12 +1,13 @@
 //! Атомарная запись (temp + rename), резервная копия, файловая блокировка.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::error::{ConfigError, ConfigResult};
-use crate::migrate;
 use crate::paths::Paths;
 use crate::schema::RootConfig;
 use crate::validate;
+use crate::{migrate, private};
 
 /// Файл настроек на диске.
 #[derive(Debug, Clone)]
@@ -33,25 +34,48 @@ impl ConfigStore {
     /// Читает настройки; нет файла — умолчания.
     pub fn load(&self) -> ConfigResult<RootConfig> {
         let path = self.paths.config_file();
-        let raw = match std::fs::read_to_string(&path) {
-            Ok(raw) => raw,
+        let mut file = match private::open_regular(&path) {
+            Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(RootConfig::default());
             }
             Err(e) => return Err(ConfigError::io(&path, e)),
         };
-
+        let mut raw = String::new();
+        file.read_to_string(&mut raw)
+            .map_err(|e| ConfigError::io(&path, e))?;
         let config = Self::parse(&raw, &path)?;
         let config = migrate::migrate(config)?;
         validate::validate(&config)?;
+        tracing::debug!(profiles = config.profiles.len(), "настройки прочитаны");
         Ok(config)
     }
 
     /// Разбирает содержимое файла.
     pub fn parse(raw: &str, path: &Path) -> ConfigResult<RootConfig> {
-        toml::from_str(raw).map_err(|e| ConfigError::Parse {
+        let err = match toml::from_str(raw) {
+            Ok(config) => return Ok(config),
+            Err(err) => err,
+        };
+        // Новые поля могут скрыть номер схемы при строгом разборе.
+        #[derive(serde::Deserialize)]
+        struct Header {
+            version: u32,
+        }
+        if let Ok(header) = toml::from_str::<Header>(raw)
+            && header.version > crate::SCHEMA_VERSION
+        {
+            return Err(ConfigError::FutureVersion {
+                found: header.version,
+                supported: crate::SCHEMA_VERSION,
+            });
+        }
+        Err(ConfigError::Parse {
             path: path.to_path_buf(),
-            message: e.to_string(),
+            message: err
+                .span()
+                .and_then(|span| raw.get(..span.start))
+                .map_or_else(|| "ошибка TOML".to_owned(), parse_position),
         })
     }
 
@@ -61,36 +85,47 @@ impl ConfigStore {
         self.paths.ensure_dirs()?;
 
         let path = self.paths.config_file();
-        let body = toml::to_string_pretty(config).map_err(|e| ConfigError::Parse {
-            path: path.clone(),
-            message: e.to_string(),
-        })?;
-
-        if path.exists() {
+        let body = serialize(&path, config)?;
+        let _lock = self.lock()?;
+        if path.try_exists().map_err(|e| ConfigError::io(&path, e))? {
             let backup = backup_path(&path);
-            std::fs::copy(&path, &backup).map_err(|e| ConfigError::io(&backup, e))?;
+            private::copy_private(&path, &backup, true).map_err(|e| ConfigError::io(backup, e))?;
         }
-
-        let temp = temp_path(&path);
-        std::fs::write(&temp, body.as_bytes()).map_err(|e| ConfigError::io(&temp, e))?;
-        std::fs::rename(&temp, &path).map_err(|e| ConfigError::io(&path, e))?;
+        private::write_private(&path, body.as_bytes()).map_err(|e| ConfigError::io(path, e))?;
+        tracing::info!(profiles = config.profiles.len(), "настройки сохранены");
         Ok(())
+    }
+
+    fn lock(&self) -> ConfigResult<std::fs::File> {
+        private::lock_private(&self.paths.config_dir().join("config.lock"))
     }
 
     /// Записывает умолчания, если файла нет; `true` — файл создан.
     pub fn init_if_missing(&self) -> ConfigResult<bool> {
-        if self.paths.config_file().exists() {
+        let path = self.paths.config_file();
+        if path.try_exists().map_err(|e| ConfigError::io(&path, e))? {
             return Ok(false);
         }
-        self.save(&RootConfig::default())?;
-        Ok(true)
+        self.paths.ensure_dirs()?;
+        let body = serialize(&path, &RootConfig::default())?;
+        private::create_private(&path, body.as_bytes()).map_err(|e| ConfigError::io(path, e))
     }
 }
 
-fn temp_path(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(".tmp");
-    PathBuf::from(name)
+fn parse_position(before: &str) -> String {
+    let line = before.lines().count() + usize::from(before.ends_with('\n'));
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(1, |s| s.chars().count() + 1);
+    format!("ошибка TOML, строка {}, столбец {column}", line.max(1))
+}
+
+fn serialize(path: &Path, config: &RootConfig) -> ConfigResult<String> {
+    toml::to_string_pretty(config).map_err(|_| ConfigError::Parse {
+        path: path.to_owned(),
+        message: "не удалось собрать TOML".to_owned(),
+    })
 }
 
 fn backup_path(path: &Path) -> PathBuf {
@@ -163,9 +198,49 @@ mod tests {
     }
 
     #[test]
+    fn competing_writers_and_initialization_do_not_overwrite_profiles() {
+        let dir = tempfile::tempdir().expect("directory");
+        let store = ConfigStore::new(Paths::rooted(dir.path()));
+        store.save(&sample()).expect("original");
+        let _lock = store.lock().expect("lock");
+        assert!(matches!(store.save(&sample()), Err(ConfigError::Locked)));
+        assert!(!store.init_if_missing().expect("existing"));
+        assert_eq!(store.load().expect("load"), sample());
+    }
+
+    #[test]
     fn reports_parse_errors_with_path() {
         let path = PathBuf::from("config.toml");
         let err = ConfigStore::parse("это [не toml", &path).expect_err("должно сломаться");
         assert!(matches!(err, ConfigError::Parse { .. }));
+    }
+
+    #[test]
+    fn diagnostics_never_quote_secrets() {
+        let err = ConfigStore::parse("password = 'secret' ?", Path::new("config.toml"))
+            .expect_err("invalid TOML");
+        assert!(!format!("{err:?}").contains("secret"));
+        assert!(!format!("{:?}", sample()).contains("secret"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_never_follows_existing_temporary_or_backup_links() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = temp_dir("links");
+        let store = ConfigStore::new(Paths::rooted(&dir));
+        store.save(&sample()).expect("first save");
+        let unrelated = dir.join("unrelated");
+        std::fs::write(&unrelated, "untouched").expect("unrelated file");
+        for name in ["config.toml.tmp", "config.toml.bak"] {
+            symlink(&unrelated, dir.join(name)).expect("link");
+        }
+        store.save(&RootConfig::default()).expect("second save");
+        assert_eq!(std::fs::read(&unrelated).expect("contents"), b"untouched");
+        for name in ["config.toml", "config.toml.bak"] {
+            let meta = dir.join(name).metadata().expect("private file");
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(dir).expect("cleanup");
     }
 }
