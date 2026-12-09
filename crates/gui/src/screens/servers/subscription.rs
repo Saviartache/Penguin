@@ -1,8 +1,9 @@
 //! Управление группой прямо в списке серверов.
 
-use iced::widget::{button, text};
+use iced::widget::{button, container, scrollable, text};
 use iced::{Alignment, Element, Length};
 use uikit::layout::{Flex, Sizable, Size, gap};
+use uikit::scrollbar;
 use uikit::tokens::type_scale;
 use uikit::widgets::Modal;
 use uikit::widgets::modal::Tone;
@@ -98,9 +99,17 @@ pub(super) fn editor<'a>(state: &'a State, draft: &'a SubscriptionEditor) -> Ele
         strings.subscription_settings
     };
     let close = Message::Servers(Action::SubscriptionClose);
-    let mut content = Flex::col().gap(gap::SM);
+    let mut content = Flex::col().gap(gap::MD);
     if !state.servers.subscription_busy {
-        content = content.push_auto(ui::scroll_box(subscription_form::form(state, draft), 320.0));
+        let form = container(subscription_form::form(state, draft))
+            .padding(scrollbar::safe(0.0))
+            .width(Length::Fill);
+        let scroll = scrollable(form)
+            .direction(scrollbar::vertical())
+            .style(scrollbar::style())
+            .width(Length::Fill)
+            .height(Length::Shrink);
+        content = content.push_auto(container(scroll).max_height(350));
     }
     if !state.connection.online {
         content = content.push_auto(ui::muted(
@@ -111,7 +120,7 @@ pub(super) fn editor<'a>(state: &'a State, draft: &'a SubscriptionEditor) -> Ele
     } else if let Some(message) = status(state) {
         content = content.push_auto(message);
     }
-    let mut modal = Modal::new(content.build()).title(title).max_width(620.0);
+    let mut modal = Modal::new(content.build()).title(title).max_width(740.0);
     if !state.servers.subscription_busy {
         if state.connection.online && (!new || !state.servers.subscription_key.trim().is_empty()) {
             modal = modal.action(strings.save, Message::Servers(Action::SubscriptionSubmit));

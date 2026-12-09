@@ -1,14 +1,19 @@
 //! Настройки одного источника. Новый ключ вводится только при добавлении.
 
-use iced::Element;
+use iced::widget::{Grid, text};
+use iced::{Element, Length};
 use penguin_config::schema::{SubscriptionSettings as Settings, SubscriptionSort as Sort};
-use uikit::layout::{Flex, Sizable, Size, gap};
+use uikit::layout::{Flex, gap};
 use uikit::tokens::type_scale;
 use uikit::widgets::{Checkbox, Select, TextInput};
 
 use crate::app::message::{Message, ServersMessage};
 use crate::app::state::{State, SubscriptionEditor};
+use crate::screens::table;
 use crate::ui;
+
+mod interval;
+use interval::Interval;
 
 pub(super) fn form<'a>(state: &'a State, draft: &'a SubscriptionEditor) -> Element<'a, Message> {
     let t = crate::i18n::s();
@@ -18,24 +23,70 @@ pub(super) fn form<'a>(state: &'a State, draft: &'a SubscriptionEditor) -> Eleme
         || !key.trim().starts_with("vpn://"),
         |id| id.starts_with("https-"),
     );
-    let mut list = Flex::col().w(Size::FILL).gap(gap::MD);
-    if draft.id.is_none() {
-        let input = TextInput::new(t.subscription_key_hint, key)
+    let link = draft.id.is_none().then(|| {
+        let input = TextInput::new("", key)
             .secure(true)
             .on_input(|value| Message::Servers(ServersMessage::SubscriptionKeyChanged(value)));
-        list = list.push_auto(ui::form_row(t.link, input));
-    }
+        field(t.link, input)
+    });
+    let name =
+        TextInput::new("", &s.title).on_input(move |title| changed(s, |next| next.title = title));
+    let name = field(t.rule_name, name);
+    let schedule = section(state, t.updates, schedule(s, https));
+    let top = match link {
+        Some(link) => grid().push(link).push(name).into(),
+        None => name,
+    };
+    let middle = if https {
+        grid()
+            .push(schedule)
+            .push(section(state, t.subscription_device, device(s)))
+            .into()
+    } else {
+        schedule
+    };
+    let bottom = grid()
+        .push(section(state, t.startup, startup(s)))
+        .push(section(state, t.subscription_view, display(s)));
+    Flex::col()
+        .gap(gap::XL)
+        .push_auto(top)
+        .push_auto(middle)
+        .push_auto(bottom)
+        .build()
+}
 
-    let name = TextInput::new(t.optional_hint, &s.title)
-        .on_input(move |title| changed(s, |next| next.title = title));
-    list = list.push_auto(ui::form_row(t.rule_name, name));
-    if https {
-        list = list.push_auto(device(state, s));
-    }
-    let section = |label| ui::faint(&state.palette, label, type_scale::MICRO);
-    list.push_auto(section(t.updates))
-        .push_auto(schedule(s, https))
-        .push_auto(section(t.startup))
+fn grid<'a>() -> Grid<'a, Message> {
+    Grid::new()
+        .fluid(540)
+        .height(Length::Shrink)
+        .spacing(gap::XL)
+}
+
+fn field<'a>(label: &'a str, input: TextInput<'a, Message>) -> Element<'a, Message> {
+    Flex::col()
+        .push_auto(text(label).size(type_scale::LEAD))
+        .push_auto(input)
+        .gap(gap::SM)
+        .build()
+}
+
+fn section<'a>(state: &State, title: &str, body: Element<'a, Message>) -> Element<'a, Message> {
+    let head = Flex::row()
+        .push_auto(table::glyphs(title.to_owned(), state.palette.primary))
+        .push(table::divider(&state.palette))
+        .gap(gap::SM);
+    Flex::col()
+        .push_auto(head)
+        .push_auto(body)
+        .gap(gap::MD)
+        .build()
+}
+
+fn startup(s: &Settings) -> Element<'_, Message> {
+    let t = crate::i18n::s();
+    Flex::col()
+        .gap(gap::MD)
         .push_auto(toggle(
             s,
             t.subscription_on_open,
@@ -51,7 +102,13 @@ pub(super) fn form<'a>(state: &'a State, draft: &'a SubscriptionEditor) -> Eleme
             s.connect_on_open,
             |s, v| s.connect_on_open = v,
         ))
-        .push_auto(section(t.subscription_view))
+        .build()
+}
+
+fn display(s: &Settings) -> Element<'_, Message> {
+    let t = crate::i18n::s();
+    Flex::col()
+        .gap(gap::MD)
         .push_auto(toggle(s, t.subscription_hide, s.hide_servers, |s, v| {
             s.hide_servers = v
         }))
@@ -65,7 +122,7 @@ pub(super) fn form<'a>(state: &'a State, draft: &'a SubscriptionEditor) -> Eleme
         .build()
 }
 
-fn device<'a>(state: &'a State, s: &'a Settings) -> Element<'a, Message> {
+fn device(s: &Settings) -> Element<'_, Message> {
     let t = crate::i18n::s();
     let hwid = toggle(s, t.subscription_hwid, s.send_hwid, |next, value| {
         next.send_hwid = value;
@@ -73,22 +130,18 @@ fn device<'a>(state: &'a State, s: &'a Settings) -> Element<'a, Message> {
             next.hwid_cookie = false;
         }
     });
-    let mut list = Flex::col().push_auto(hwid).gap(gap::SM);
+    let mut cookie = Checkbox::new(t.subscription_cookie, s.hwid_cookie);
     if s.send_hwid {
-        list = list
-            .push_auto(ui::muted(
-                &state.palette,
-                t.subscription_privacy,
-                type_scale::BODY,
-            ))
-            .push_auto(toggle(s, t.subscription_cookie, s.hwid_cookie, |s, v| {
-                s.hwid_cookie = v
-            }));
+        cookie = cookie.on_toggle(move |value| changed(s, |next| next.hwid_cookie = value));
     }
     let timeout = Select::new(1..=60, Some(s.timeout_secs), move |seconds| {
         changed(s, |next| next.timeout_secs = seconds)
     });
-    list.push_auto(ui::form_row(t.subscription_seconds, timeout))
+    Flex::col()
+        .gap(gap::MD)
+        .push_auto(hwid)
+        .push_auto(cookie)
+        .push_auto(ui::form_row(t.subscription_seconds, timeout))
         .build()
 }
 
@@ -97,28 +150,17 @@ fn schedule(s: &Settings, https: bool) -> Element<'_, Message> {
     let auto = toggle(s, t.subscription_auto, s.auto_update, |s, v| {
         s.auto_update = v
     });
-    let mut list = Flex::col().push_auto(auto).gap(gap::SM);
-    if s.auto_update && https {
-        list = list.push_auto(toggle(
-            s,
-            t.subscription_provider_interval,
-            s.provider_interval,
-            |s, v| s.provider_interval = v,
-        ));
+    let notify = toggle(s, t.subscription_notify, s.notify, |s, v| s.notify = v);
+    let toggles = Flex::col().gap(gap::MD).push_auto(auto).push_auto(notify);
+    if !s.auto_update {
+        return toggles.build();
     }
-    if s.auto_update && https && s.provider_interval {
-        let hours = iced::widget::text(s.interval_hours).size(type_scale::LEAD);
-        list = list.push_auto(ui::form_row(t.subscription_hours, hours));
-    } else if s.auto_update {
-        let hours = Select::new(1..=168, Some(s.interval_hours), move |hours| {
-            changed(s, |next| next.interval_hours = hours)
-        });
-        list = list.push_auto(ui::form_row(t.subscription_hours, hours));
+    let interval = ui::form_row(t.subscription_hours, Interval::picker(s, https));
+    if https {
+        toggles.push_auto(interval).build()
+    } else {
+        grid().push(toggles).push(interval).into()
     }
-    list.push_auto(toggle(s, t.subscription_notify, s.notify, |s, v| {
-        s.notify = v
-    }))
-    .build()
 }
 
 fn order(s: &Settings) -> Element<'_, Message> {

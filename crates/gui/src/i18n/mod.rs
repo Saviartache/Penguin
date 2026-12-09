@@ -127,8 +127,6 @@ pub struct Strings {
     pub protocols_tcp: &'static str,
     /// Подпись раздела подписки в окне выбора.
     pub subscription: &'static str,
-    /// Подсказка в поле ключа подписки.
-    pub subscription_key_hint: &'static str,
     /// Самостоятельная форма добавления группы.
     pub subscription_add: &'static str,
     /// Настройки существующей группы.
@@ -147,8 +145,8 @@ pub struct Strings {
     pub subscription_timeout: &'static str,
     /// Отправка идентификатора устройства.
     pub subscription_hwid: &'static str,
-    /// Предупреждение о передаче данных провайдеру.
-    pub subscription_privacy: &'static str,
+    /// Раздел параметров устройства.
+    pub subscription_device: &'static str,
     /// Отправка идентификатора в cookie.
     pub subscription_cookie: &'static str,
     /// Тайм-аут в секундах.
@@ -778,7 +776,6 @@ mod tests {
                 table.protocols_udp,
                 table.protocols_tcp,
                 table.subscription,
-                table.subscription_key_hint,
                 table.subscription_add,
                 table.subscription_settings,
                 table.subscription_confirm,
@@ -788,7 +785,7 @@ mod tests {
                 table.subscription_removed,
                 table.subscription_timeout,
                 table.subscription_hwid,
-                table.subscription_privacy,
+                table.subscription_device,
                 table.subscription_cookie,
                 table.subscription_seconds,
                 table.subscription_auto,
