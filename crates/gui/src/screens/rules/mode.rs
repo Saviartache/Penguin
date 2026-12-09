@@ -1,61 +1,85 @@
-//! Последняя строка списка: куда идёт всё, что не подошло ни под одну группу.
-//!
-//! Стоит под группами, а не над ними: проверяется последней, и порядок на экране
-//! совпадает с порядком проверки.
+//! Маршрут для трафика без совпадений, справа от вкладок.
 
-use iced::{Alignment, Element};
+use iced::widget::{container, row, text};
+use iced::{Alignment, Element, Length};
 use penguin_config::schema::routing::TunnelMode;
-use uikit::layout::{Flex, Sizable, gap, px};
+use uikit::layout::gap;
 use uikit::tokens::ink;
-use uikit::widgets::ButtonVariant;
+use uikit::widgets::Select;
 
+use crate::app::Screen;
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
-use crate::screens::table::{BUTTON_HEIGHT, ROW_PADDING, glyphs};
-use crate::ui;
+use crate::screens::table::{BUTTON_HEIGHT, GLYPH};
 
-/// Собирает строку «Всё остальное» с выбором из трёх.
-pub fn view(state: &State) -> Element<'_, Message> {
-    let palette = &state.palette;
-    let strings = crate::i18n::s();
-    let current = state.config.routing.mode;
+#[derive(Clone, Copy, PartialEq)]
+struct Route(TunnelMode);
 
-    let mut row = Flex::row()
-        .push_auto(glyphs(strings.rest, palette.text))
-        .push_auto(glyphs(
-            strings.rest_hint,
-            ink::level(palette, ink::TERTIARY),
-        ))
-        .push(ui::spring());
+impl std::fmt::Display for Route {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::i18n::mode_label(self.0))
+    }
+}
 
-    for mode in TunnelMode::ALL {
-        let variant = if mode == current {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Secondary
-        };
-        row = row.push_auto(
-            ui::button(variant, crate::i18n::mode_label(mode))
-                .h(px(BUTTON_HEIGHT))
-                .on_press(Message::SplitTunnel(SplitTunnelMessage::ModeSelected(mode))),
-        );
+/// Выбор относится ко всему списку, поэтому в редакторе и проверке его нет.
+pub fn view(state: &State) -> Option<Element<'_, Message>> {
+    if state.screen != Screen::SplitTunnel
+        || state.split_tunnel.editor.is_some()
+        || state.split_tunnel.probe_open
+    {
+        return None;
     }
 
-    iced::widget::container(row.gap(gap::SM).align(Alignment::Center).build())
-        .padding(ROW_PADDING)
-        .into()
+    let label = text(crate::i18n::s().unmatched_traffic)
+        .size(GLYPH)
+        .color(ink::level(&state.palette, ink::SECONDARY));
+    let route = Select::new(
+        TunnelMode::ALL.map(Route),
+        Some(Route(state.config.routing.mode)),
+        |Route(mode)| Message::SplitTunnel(SplitTunnelMessage::ModeSelected(mode)),
+    )
+    .width(Length::Shrink)
+    .height(BUTTON_HEIGHT)
+    .text_size(GLYPH);
+
+    Some(
+        row![container(label).align_right(Length::Fill), route]
+            .spacing(gap::SM)
+            .align_y(Alignment::Center)
+            .into(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forms::rule::Draft;
+
+    #[test]
+    fn only_the_rules_list_has_a_route_selector() {
+        let mut state = State::default();
+        for screen in Screen::ALL {
+            state.screen = screen;
+            assert_eq!(view(&state).is_some(), screen == Screen::SplitTunnel);
+        }
+
+        state.screen = Screen::SplitTunnel;
+        state.split_tunnel.probe_open = true;
+        assert!(view(&state).is_none());
+        state.split_tunnel.probe_open = false;
+        state.split_tunnel.editor = Some(Draft::default());
+        assert!(view(&state).is_none());
+    }
 
     #[test]
     fn renders_in_every_mode() {
-        let mut state = State::default();
+        let mut state = State {
+            screen: Screen::SplitTunnel,
+            ..State::default()
+        };
         for mode in TunnelMode::ALL {
             state.config.routing.mode = mode;
-            let _ = view(&state);
+            assert!(view(&state).is_some());
         }
     }
 }

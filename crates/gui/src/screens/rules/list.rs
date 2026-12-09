@@ -1,4 +1,4 @@
-//! Вкладка правил: кнопки, группы сверху вниз, под ними «всё остальное».
+//! Вкладка правил: действия над группами и таблица в порядке проверки.
 //!
 //! Та же таблица ([`crate::screens::table`]), что у серверов: значения сравнивают
 //! между строками. Главный столбец — что группа заберёт, описывается тем же
@@ -20,7 +20,6 @@ use crate::app::TAB_GAP;
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::{ScrollEdge, State};
 use crate::screens::rules::describe::{condition_values, describe_action, describe_condition};
-use crate::screens::rules::mode;
 use crate::screens::table::{
     self, BUTTON_HEIGHT, CELL, ROW_GAP, ROW_PADDING, cell, glyphs, lpad, pad,
 };
@@ -31,8 +30,8 @@ use crate::ui;
 /// место между именем и действием.
 const NAME_WIDTH: usize = 26;
 
-/// Ширина столбца действия: «через тоннель» и «заблокировать» целиком.
-const ACTION_WIDTH: usize = 14;
+/// Самая длинная подпись маршрута — «through the tunnel».
+const ACTION_WIDTH: usize = 18;
 
 /// Зазор между столбцами в знаках: в один знак соседние столбцы читаются
 /// одной фразой.
@@ -105,6 +104,7 @@ fn toolbar(state: &State) -> Element<'_, Message> {
 }
 
 fn panel(state: &State) -> Element<'_, Message> {
+    let hint = table::hint(&state.palette, crate::i18n::s().toggle_hint);
     table::panel(
         &state.palette,
         table::search(
@@ -113,18 +113,12 @@ fn panel(state: &State) -> Element<'_, Message> {
             |value| Message::SplitTunnel(SplitTunnelMessage::SearchChanged(value)),
         ),
         edge(state, head(state), ScrollEdge::Top),
-        Flex::col()
-            .w(Size::FILL)
-            .h(Size::FILL)
-            .push(rows(state))
-            .push_auto(edge(state, mode::view(state), ScrollEdge::Bottom))
-            .gap(gap::XS)
-            .build(),
-        crate::i18n::s().toggle_hint,
+        rows(state),
+        edge(state, hint, ScrollEdge::Bottom),
     )
 }
 
-/// Шапка и строка «всё остальное» — края списка: пока правило держат над ними,
+/// Шапка и подсказка — края списка: пока правило держат над ними,
 /// список едет в их сторону. Без взятого правила — просто содержимое.
 fn edge<'a>(
     state: &State,
@@ -377,6 +371,19 @@ mod tests {
         );
 
         assert_eq!(head.as_widget().size(), row.as_widget().size());
+    }
+
+    #[test]
+    fn default_routes_fit_the_action_column_in_both_languages() {
+        for strings in [&crate::i18n::ru::STRINGS, &crate::i18n::en::STRINGS] {
+            for label in [
+                strings.action_tunnel,
+                strings.action_direct,
+                strings.action_block,
+            ] {
+                assert_eq!(table::clip(label, ACTION_WIDTH), label);
+            }
+        }
     }
 
     #[test]

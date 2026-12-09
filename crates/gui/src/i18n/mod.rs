@@ -415,10 +415,10 @@ pub struct Strings {
     // --- правила ---
     /// Куда идёт всё остальное — полем сводки.
     pub mode: &'static str,
-    /// Последняя строка списка: всё, что не подошло ни под одну группу.
+    /// Причина выбора маршрута в журнале, если ни одна группа не подошла.
     pub rest: &'static str,
-    /// Что значит последняя строка.
-    pub rest_hint: &'static str,
+    /// Подпись выбора маршрута для трафика, не попавшего ни в одну группу.
+    pub unmatched_traffic: &'static str,
     /// Правил нет.
     pub no_rules: &'static str,
     /// Заголовок столбца с именем правила.
@@ -910,7 +910,7 @@ mod tests {
                 table.bad_server,
                 table.mode,
                 table.rest,
-                table.rest_hint,
+                table.unmatched_traffic,
                 table.no_rules,
                 table.rule,
                 table.condition,

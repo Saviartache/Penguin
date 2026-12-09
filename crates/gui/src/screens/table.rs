@@ -80,7 +80,7 @@ pub fn panel<'a, M: 'a>(
     search: Element<'a, M>,
     head: Element<'a, M>,
     body: Element<'a, M>,
-    hint: &str,
+    hint: Element<'a, M>,
 ) -> Element<'a, M> {
     frame(
         Flex::col()
@@ -90,15 +90,23 @@ pub fn panel<'a, M: 'a>(
             .push_auto(container(head).padding(scrollbar::safe(0.0)))
             .push_auto(divider(palette))
             .push(body)
-            // Отрыв от списка как от поля поиска: рамка поля добавляет свой.
-            .push_auto(
-                container(glyphs(hint.to_owned(), ink::level(palette, ink::TERTIARY)))
-                    .padding(Padding::ZERO.top(gap::XS)),
-            )
+            .push_auto(hint)
             .push_auto(search)
             .gap(gap::XS)
             .build(),
     )
+}
+
+/// Подсказка на всю ширину нижнего края, над полем поиска.
+pub fn hint<'a, M: 'a>(palette: &Palette, value: &'a str) -> Element<'a, M> {
+    let label = text(value)
+        .size(GLYPH)
+        .line_height(LineHeight::Relative(1.0))
+        .color(ink::level(palette, ink::TERTIARY));
+    container(label)
+        .width(Length::Fill)
+        .padding(Padding::ZERO.top(gap::XS))
+        .into()
 }
 
 /// Тот же прямоугольник без шапки и поиска — для настроек.
@@ -349,7 +357,7 @@ mod tests {
             glyphs(String::new(), Color::WHITE),
             glyphs(String::new(), Color::WHITE),
             scroll(glyphs("строка".to_owned(), Color::WHITE)),
-            "ПОДСКАЗКА",
+            hint(&palette, "ПОДСКАЗКА"),
         );
 
         let size = built.as_widget().size();

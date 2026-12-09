@@ -359,7 +359,9 @@ impl App {
             Tabs::new(crate::i18n::s().screens, self.state.screen.index())
                 .spacing(TAB_GAP)
                 .on_select(|index| Message::Screen(Screen::from_index(index)))
-                .build(),
+                .build()
+                .extend(screens::rules::mode::view(&self.state))
+                .align_y(iced::Alignment::Center),
         )
         .padding(iced::Padding {
             top: gap::MD,

@@ -95,7 +95,7 @@ fn panel(state: &State) -> Element<'_, Message> {
         }),
         head(state),
         rows(state),
-        crate::i18n::s().select_hint,
+        table::hint(&state.palette, crate::i18n::s().select_hint),
     )
 }
 
