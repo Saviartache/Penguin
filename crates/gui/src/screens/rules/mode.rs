@@ -40,6 +40,7 @@ pub fn view(state: &State) -> Option<Element<'_, Message>> {
     )
     .width(Length::Shrink)
     .height(BUTTON_HEIGHT)
+    .menu_gap(gap::XS)
     .text_size(GLYPH);
 
     Some(
