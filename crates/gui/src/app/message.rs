@@ -407,6 +407,20 @@ pub enum SettingsMessage {
     AllowLan(bool),
     /// Забирать маршрут по умолчанию.
     CaptureDefaultRoute(bool),
+    /// Использовать обход DPI при совместимом подключении.
+    DpiEnabled(bool),
+    /// Ограничить обход DPI прямыми профилями.
+    DpiDirectOnly(bool),
+    /// Изменить способ разделения первой посылки.
+    DpiStrategy(penguin_core::dpi::DpiStrategy),
+    /// Выбрать набор точек.
+    DpiSplit(crate::forms::dpi::SplitPreset),
+    /// Выбрать задержку в миллисекундах.
+    DpiDelay(u16),
+    /// Выбрать TTL первой части.
+    DpiTtl(u8),
+    /// Регистр заголовка Host в открытом HTTP профиля Direct.
+    DpiHttpCase(penguin_core::dpi::HttpCase),
     /// Перехват запросов имён.
     DnsHijack(bool),
     /// Подробность журнала службы.

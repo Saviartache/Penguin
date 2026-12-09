@@ -81,7 +81,7 @@ impl Socks5Outbound {
         let proxy = plain.peer_addr()?;
 
         let mut io: Box<dyn ProxyStream> = match &self.tls {
-            Some(tls) => Box::new(tls.connect(plain).await?),
+            Some(tls) => Box::new(tls.connect(self.dialer.wrap_tcp(plain)).await?),
             None => Box::new(plain),
         };
 

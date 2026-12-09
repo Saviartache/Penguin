@@ -410,6 +410,18 @@ fn submit(app: &mut App) -> Task<Message> {
         return Task::none();
     };
 
+    // Новый прямой выход с именем сервера не должен подменить VPN в правилах.
+    let config = &app.state().config;
+    if !draft.is_edit() && config.profile(&profile.id).is_some() {
+        let taken: std::collections::HashSet<_> = config.profiles.iter().map(|p| &p.id).collect();
+        if let Some(id) = (2..=taken.len() + 2)
+            .map(|n| ProfileId::new(format!("{}-{n}", profile.id)))
+            .find(|id| !taken.contains(id))
+        {
+            profile.id = id;
+        }
+    }
+
     let state = app.state_mut();
     match state
         .config
@@ -614,6 +626,26 @@ mod tests {
             app.state().servers.editor.is_none(),
             "редактор должен закрыться"
         );
+    }
+
+    #[test]
+    fn a_direct_profile_has_no_server_and_cannot_replace_a_vpn() {
+        let mut app = app_with_profiles(&["home"]);
+        for name in ["home", "Direct", ""] {
+            new_profile(&mut app, "direct");
+            let _ = handle(&mut app, ServersMessage::EditorNameChanged(name.to_owned()));
+            let _ = handle(&mut app, ServersMessage::EditorSubmitted);
+        }
+        let config = &app.state().saved;
+        assert_eq!(config.profiles.len(), 4);
+        assert_eq!(config.profiles[0].outbound.protocol, "hysteria2");
+        for profile in &config.profiles[1..] {
+            assert_eq!(profile.outbound.protocol, "direct");
+            assert_eq!(profile.outbound.params, json!({}));
+            assert_ne!(profile.id.as_str(), penguin_core::id::OutboundId::DIRECT);
+        }
+        penguin_config::validate::validate(config).expect("принимается службой");
+        assert!(crate::forms::protocol::by_id("dpi").is_none());
     }
 
     #[test]

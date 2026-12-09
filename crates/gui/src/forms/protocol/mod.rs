@@ -9,7 +9,7 @@
 pub mod anytls;
 pub mod carrier;
 pub mod catalog;
-pub mod dpi;
+pub mod direct;
 pub mod hysteria2;
 pub mod i2p;
 pub mod juicity;

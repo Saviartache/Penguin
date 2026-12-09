@@ -7,6 +7,7 @@
 pub mod addresses;
 pub mod check;
 pub mod deploy;
+pub mod dpi;
 pub mod flow;
 pub mod link;
 pub mod protocol;

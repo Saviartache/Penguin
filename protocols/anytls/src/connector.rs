@@ -67,7 +67,7 @@ impl Connector {
 
     /// Открывает соединение и опознаётся на нём.
     pub async fn connect(&self, padding: &Padding) -> Result<Box<dyn ProxyStream>, ProtocolError> {
-        let plain = connect::dial(&*self.dialer, &self.host, self.port).await?;
+        let plain = connect::dial_stream(&*self.dialer, &self.host, self.port).await?;
         let mut secure = self.tls.connect(plain).await.map_err(AnyTlsError::from)?;
 
         let hello = hello(&self.password, padding_len(padding));

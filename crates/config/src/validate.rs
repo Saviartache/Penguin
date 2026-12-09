@@ -124,6 +124,11 @@ fn validate_rules(config: &RootConfig) -> ConfigResult<()> {
 }
 
 fn validate_network(config: &RootConfig) -> ConfigResult<()> {
+    config
+        .network
+        .dpi
+        .validate()
+        .map_err(|message| ConfigError::invalid("network.dpi", message))?;
     let tun = &config.network.tun;
 
     if !(1280..=1500).contains(&tun.mtu) {

@@ -50,7 +50,7 @@ impl Session {
             .map_err(|e| PingwinError::disconnected(e.to_string()))?;
         tcp.set_nodelay(true)?;
         let io = TlsClient::new(&target.tls, &target.host, &[ALPN_H2])?
-            .connect(tcp)
+            .connect(dialer.wrap_tcp(tcp))
             .await?;
 
         let (_, tls) = io.get_ref();

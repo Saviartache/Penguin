@@ -1,20 +1,18 @@
-//! Рассинхронизация DPI: первая посылка уходит так, что её разберёт сервер, а не DPI по пути.
+//! Обработка начала потока TCP. [`FirstFlight`] разделяет записи TCP, понижает TTL
+//! первого фрагмента по запросу либо разбивает ClientHello на несколько записей TLS.
+//! Границы сегментов TCP определяет ОС. При недоступном TTL остаётся обычный разрез.
 //!
-//! Приёмы из `zapret2` (`github.com/bol-van/zapret2`), только те, что доступны из
-//! пространства пользователя (как у `tpws`); приёмы на сырых пакетах не поддерживаются.
-//! Ложную посылку протокол обязан выбирать такой, чтобы сервер её пропустил: малый TTL
-//! не гарантирует, что она не дойдёт.
-//!
-//! | Приём `zapret2`   | Здесь                    |
-//! | ----------------- | ------------------------ |
-//! | `multisplit`      | [`Strategy::Multisplit`] |
-//! | `multidisorder`   | [`Strategy::Disorder`]   |
-//! | `fake`            | [`Strategy::Fake`]       |
-//! | `fakedsplit`      | [`Strategy::FakedSplit`] |
+//! Низкоуровневый [`write::send_first_flight`] также принимает ложную посылку
+//! от протокола, способного её распознать. Для обычного TLS она недопустима:
+//! малый TTL не гарантирует, что сервер её не получит.
 
+mod flight;
 pub mod plan;
+#[cfg(test)]
+mod recorder;
 pub mod write;
 
+pub use flight::FirstFlight;
 pub use plan::{
     DEFAULT_TTL, Desync, DesyncConfig, FOOLING_PAUSE, Marker, Position, Step, Strategy,
 };

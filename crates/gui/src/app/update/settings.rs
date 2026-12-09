@@ -39,6 +39,13 @@ pub fn handle(app: &mut App, message: SettingsMessage) -> Task<Message> {
         SettingsMessage::CaptureDefaultRoute(enabled) => {
             config.network.capture_default_route = enabled;
         }
+        SettingsMessage::DpiEnabled(enabled) => config.network.dpi.enabled = enabled,
+        SettingsMessage::DpiDirectOnly(enabled) => config.network.dpi.direct_only = enabled,
+        SettingsMessage::DpiStrategy(strategy) => config.network.dpi.strategy = strategy,
+        SettingsMessage::DpiSplit(preset) => config.network.dpi.split_pos = preset.positions(),
+        SettingsMessage::DpiDelay(ms) => config.network.dpi.delay_ms = ms,
+        SettingsMessage::DpiTtl(ttl) => config.network.dpi.ttl = ttl,
+        SettingsMessage::DpiHttpCase(case) => config.network.dpi.http_case = case,
         SettingsMessage::DnsHijack(enabled) => config.dns.hijack = enabled,
         SettingsMessage::VerboseLog(enabled) => config.app.log_level = log_level(enabled),
         SettingsMessage::CheckUpdates(enabled) => config.app.check_updates = enabled,
@@ -147,6 +154,53 @@ mod tests {
             !app.state().dirty,
             "сохранять больше нечего — и предлагать нечего"
         );
+    }
+
+    #[test]
+    fn dpi_choices_save_immediately_without_changing_custom_positions_or_profiles() {
+        let mut app = App::online_for_test();
+        app.state_mut().config.network.dpi.split_pos = vec!["sni+2".to_owned()];
+        for message in [
+            SettingsMessage::DpiEnabled(true),
+            SettingsMessage::DpiDirectOnly(true),
+            SettingsMessage::DpiStrategy(penguin_core::dpi::DpiStrategy::Disorder),
+            SettingsMessage::DpiDelay(5),
+            SettingsMessage::DpiTtl(7),
+            SettingsMessage::DpiEnabled(false),
+        ] {
+            let _ = handle(&mut app, message);
+            assert_eq!(
+                app.state().config.network.dpi,
+                app.state().saved.network.dpi
+            );
+            penguin_config::validate::validate(&app.state().saved).expect("допустимые настройки");
+        }
+        let saved = &app.state().saved.network.dpi;
+        assert!(!saved.enabled && saved.direct_only);
+        assert_eq!(saved.split_pos, ["sni+2"]);
+        assert_eq!(saved.strategy, penguin_core::dpi::DpiStrategy::Disorder);
+        assert_eq!(saved.delay_ms, 5);
+        assert_eq!(saved.ttl, 7);
+        assert!(app.state().saved.profiles.is_empty());
+        let preset = crate::forms::dpi::SplitPreset::ALL[0];
+        let _ = handle(&mut app, SettingsMessage::DpiSplit(preset));
+        assert!(app.state().saved.network.dpi.split_pos.is_empty());
+    }
+
+    #[test]
+    fn direct_http_case_changes_are_opt_in_and_saved_independently() {
+        use penguin_core::dpi::HttpCase::{Both, Domain, Header, Preserve};
+
+        let mut app = App::online_for_test();
+        let _ = handle(&mut app, SettingsMessage::DpiEnabled(true));
+        let mut expected = app.state().saved.network.dpi.clone();
+        assert_eq!(expected.http_case, Preserve);
+        for case in [Header, Domain, Both, Preserve] {
+            let _ = handle(&mut app, SettingsMessage::DpiHttpCase(case));
+            expected.http_case = case;
+            assert_eq!(app.state().saved.network.dpi, expected);
+            assert_eq!(app.state().config.network.dpi, expected);
+        }
     }
 
     #[test]

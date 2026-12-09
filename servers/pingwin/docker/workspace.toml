@@ -39,6 +39,7 @@ penguin-transport = { path = "protocols/transport" }
 penguin-pingwin = { path = "protocols/pingwin" }
 
 tokio = { version = "1", default-features = false }
+tokio-util = "0.7"
 async-trait = "0.1"
 
 quinn = { version = "0.11", default-features = false }

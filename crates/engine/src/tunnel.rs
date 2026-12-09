@@ -137,10 +137,6 @@ impl TunnelSession {
         let servers = server_addresses(config, outbound).await;
         let outside = penguin_platform::default_route().ok();
 
-        if servers.is_empty() {
-            tracing::warn!("адрес сервера не найден — тоннель может заглушить сам себя");
-        }
-
         // Подсеть адаптера известна заранее, поэтому запрет включается до него.
         if config.network.kill_switch {
             let rules = FirewallRules {
@@ -299,12 +295,16 @@ async fn server_addresses(config: &RootConfig, outbound: &OutboundId) -> Vec<IpA
 
     // Загрузочный разрешатель: системный вернул бы подставной fake-IP
     // (см. [`penguin_dns::bootstrap`]).
-    penguin_proto::dialer::Dialer::resolve(
+    let addresses = penguin_proto::dialer::Dialer::resolve(
         &crate::direct::SystemDialer::bootstrapped(&config.dns),
         host_of(server),
     )
     .await
-    .unwrap_or_default()
+    .unwrap_or_default();
+    if addresses.is_empty() {
+        tracing::warn!("адрес сервера не найден — тоннель может заглушить сам себя");
+    }
+    addresses
 }
 
 /// Имя сервера без порта; IPv6 полон двоеточий, поэтому отдельная функция.

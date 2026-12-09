@@ -24,7 +24,6 @@ members = [
     "crates/cli",
     "crates/app",
     "protocols/transport",
-    "protocols/dpi",
     "protocols/hysteria2",
     "protocols/anytls",
     "protocols/juicity",
@@ -82,7 +81,6 @@ penguin-daemon   = { path = "crates/daemon" }
 penguin-cli      = { path = "crates/cli" }
 penguin-gui      = { path = "crates/gui" }
 penguin-transport = { path = "protocols/transport" }
-penguin-dpi = { path = "protocols/dpi" }
 penguin-anytls = { path = "protocols/anytls" }
 penguin-juicity = { path = "protocols/juicity" }
 penguin-masque = { path = "protocols/masque" }

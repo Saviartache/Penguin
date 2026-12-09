@@ -2,12 +2,15 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
+use penguin_core::dpi::DpiSettings;
 use serde::{Deserialize, Serialize};
 
 /// Сетевые настройки клиента.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NetworkConfig {
+    /// Обработка первой посылки совместимых соединений.
+    pub dpi: DpiSettings,
     /// Виртуальный адаптер.
     pub tun: TunConfig,
     /// Локальный SOCKS5. Работает без прав администратора и без адаптера.
@@ -28,6 +31,7 @@ pub struct NetworkConfig {
 impl Default for NetworkConfig {
     fn default() -> Self {
         Self {
+            dpi: DpiSettings::default(),
             tun: TunConfig::default(),
             socks: None,
             http: None,

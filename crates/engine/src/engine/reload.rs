@@ -8,6 +8,7 @@ use penguin_match::address::GeoIpDatabase;
 use penguin_router::ruleset::{CompileContext, RuleSet};
 
 use super::Engine;
+use crate::dpi::Plan;
 use crate::error::{EngineError, EngineResult};
 use crate::events::{Event, LogLevel};
 
@@ -17,6 +18,7 @@ pub struct PreparedReload<'a> {
     engine: &'a Engine,
     config: Arc<RootConfig>,
     rules: RuleSet,
+    dpi: Option<Arc<Plan>>,
     database: Option<GeoIpDatabase>,
 }
 
@@ -53,10 +55,12 @@ impl Engine {
             geoip: database.clone().or_else(|| self.geoip.lock().clone()),
         };
         let rules = RuleSet::compile(&config.routing, &context)?;
+        let dpi = Plan::prepare(&config.network.dpi)?;
         Ok(PreparedReload {
             engine: self,
             config,
             rules,
+            dpi,
             database,
         })
     }
@@ -78,6 +82,7 @@ impl PreparedReload<'_> {
         engine
             .router
             .install_rules(self.rules, self.config.routing.mode);
+        engine.outbounds.dpi.install(self.dpi);
         engine.config.store(self.config);
         let revoked = engine
             .flows

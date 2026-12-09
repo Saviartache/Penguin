@@ -6,6 +6,7 @@ pub mod error;
 pub mod export;
 pub mod import;
 pub mod logs;
+mod migrate_dpi;
 pub mod paths;
 mod private;
 pub mod schema;

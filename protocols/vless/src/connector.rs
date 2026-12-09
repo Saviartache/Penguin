@@ -154,7 +154,7 @@ impl Connector {
             return Ok(Box::new(stream));
         }
         let secure: Box<dyn ProxyStream> = if let Some(tls) = &self.tls {
-            let plain = connect::dial(&*self.dialer, &self.host, self.port).await?;
+            let plain = connect::dial_stream(&*self.dialer, &self.host, self.port).await?;
             Box::new(tls.connect(plain).await.map_err(VlessError::from)?)
         } else if let Some(reality) = &self.reality {
             let stream = self.reality(reality).await?;
@@ -178,8 +178,8 @@ impl Connector {
     async fn reality(
         &self,
         config: &RealityConfig,
-    ) -> Result<reality::RealityStream<tokio::net::TcpStream>, ProtocolError> {
-        let plain = connect::dial(&*self.dialer, &self.host, self.port).await?;
+    ) -> Result<reality::RealityStream<penguin_proto::dialer::ServerStream>, ProtocolError> {
+        let plain = connect::dial_stream(&*self.dialer, &self.host, self.port).await?;
         Ok(
             deadline::handshake::<_, VlessError>("рукопожатие Reality", async {
                 Ok(reality::connect(plain, config).await?)
@@ -192,7 +192,7 @@ impl Connector {
     /// (до HMAC сертификата, дешевле [`Self::open`]). UUID не проверяется, заголовок не шлётся.
     pub async fn verify(&self) -> Result<(), ProtocolError> {
         if let Some(config) = &self.reality {
-            let mut plain = connect::dial(&*self.dialer, &self.host, self.port).await?;
+            let mut plain = connect::dial_stream(&*self.dialer, &self.host, self.port).await?;
             deadline::handshake::<_, VlessError>("рукопожатие Reality", async {
                 reality::verify(&mut plain, config).await?;
                 Ok(())

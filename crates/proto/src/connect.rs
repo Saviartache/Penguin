@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use penguin_core::address::Address;
 use tokio::net::TcpStream;
 
-use crate::dialer::Dialer;
+use crate::dialer::{Dialer, ServerStream};
 use crate::error::ProtocolError;
 
 /// Адреса сервера; имя разрешается через [`Dialer`], а не системой.
@@ -50,6 +50,16 @@ pub async fn dial(
     Err(last.unwrap_or_else(|| {
         ProtocolError::Connect(format!("до `{host}:{port}` не нашлось ни одного адреса"))
     }))
+}
+
+/// TCP до сервера с обработкой первого сообщения до шифрования канала TLS.
+pub async fn dial_stream(
+    dialer: &dyn Dialer,
+    host: &Address,
+    port: u16,
+) -> Result<ServerStream, ProtocolError> {
+    let tcp = dial(dialer, host, port).await?;
+    Ok(dialer.wrap_tcp(tcp))
 }
 
 #[cfg(test)]

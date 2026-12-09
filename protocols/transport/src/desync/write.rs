@@ -9,7 +9,7 @@ use std::io;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::desync::plan::{DEFAULT_TTL, Desync, Step};
+use crate::desync::plan::{Desync, Step};
 
 /// Соединение, у которого можно менять TTL.
 ///
@@ -42,7 +42,8 @@ impl TtlStream for TcpStream {
 /// Отправляет первую посылку по плану.
 ///
 /// `decoy` — ложная посылка от протокола (см. [`crate::desync`]); `host` — имя узла для
-/// ориентиров. TTL возвращается при любом исходе.
+/// ориентиров. Если TTL нельзя прочитать или понизить, ложная посылка пропускается.
+/// При ошибке восстановления TTL соединение нужно закрыть.
 pub async fn send_first_flight<S: TtlStream>(
     stream: &mut S,
     plan: &Desync,
@@ -56,36 +57,75 @@ pub async fn send_first_flight<S: TtlStream>(
     }
 
     stream.set_nodelay(true)?;
+    if plan.strategy() == super::Strategy::TlsRecord {
+        return super::flight::send_records(stream, plan, payload, host).await;
+    }
 
-    // У Windows умолчание 128
-    let original = stream.ttl().unwrap_or(DEFAULT_TTL);
-    let result = run(stream, plan, payload, decoy, host, original).await;
-    // Сокет закрыт; причина в `result`
-    let _ = stream.set_ttl(original);
+    let mut socket = TtlGuard {
+        stream,
+        original: None,
+    };
+    let result = run(&mut socket, plan, payload, decoy, host).await;
+    socket.restore()?;
     result
 }
 
+struct TtlGuard<'a, S: TtlStream> {
+    stream: &'a mut S,
+    original: Option<u32>,
+}
+
+impl<S: TtlStream> TtlGuard<'_, S> {
+    fn lower(&mut self, ttl: u32) {
+        if let Ok(original) = self.stream.ttl()
+            && ttl < original
+            && self.stream.set_ttl(ttl).is_ok()
+        {
+            self.original = Some(original);
+        } else {
+            tracing::debug!("TTL не понижен, ложная посылка пропущена");
+        }
+    }
+
+    fn restore(&mut self) -> io::Result<()> {
+        if let Some(ttl) = self.original {
+            self.stream.set_ttl(ttl)?;
+            self.original = None;
+        }
+        Ok(())
+    }
+}
+
+impl<S: TtlStream> Drop for TtlGuard<'_, S> {
+    fn drop(&mut self) {
+        if self.restore().is_err() {
+            tracing::warn!("не удалось вернуть TTL при прерывании отправки");
+        }
+    }
+}
+
 async fn run<S: TtlStream>(
-    stream: &mut S,
+    socket: &mut TtlGuard<'_, S>,
     plan: &Desync,
     payload: &[u8],
     decoy: Option<&[u8]>,
     host: Option<&str>,
-    normal_ttl: u32,
 ) -> io::Result<()> {
     for step in plan.steps(payload, host, decoy.is_some()) {
         match step {
-            Step::Fool => stream.set_ttl(plan.ttl())?,
-            Step::Restore => stream.set_ttl(normal_ttl)?,
+            Step::Fool => socket.lower(plan.ttl()),
+            Step::Restore => socket.restore()?,
             Step::Decoy => {
-                if let Some(decoy) = decoy {
-                    stream.write_all(decoy).await?;
-                    stream.flush().await?;
+                if let Some(decoy) = decoy
+                    && socket.original.is_some()
+                {
+                    socket.stream.write_all(decoy).await?;
+                    socket.stream.flush().await?;
                 }
             }
             Step::Chunk(piece) => {
-                stream.write_all(&payload[piece]).await?;
-                stream.flush().await?;
+                socket.stream.write_all(&payload[piece]).await?;
+                socket.stream.flush().await?;
             }
             Step::Pause(pause) => tokio::time::sleep(pause).await,
         }
@@ -95,79 +135,9 @@ async fn run<S: TtlStream>(
 
 #[cfg(test)]
 mod tests {
-    use std::pin::Pin;
-    use std::sync::Mutex;
-    use std::task::{Context, Poll};
-
     use super::*;
-    use crate::desync::plan::DesyncConfig;
-
-    /// Сокет, который запоминает, что и с каким TTL в него записали.
-    #[derive(Default)]
-    struct Recorder {
-        ttl: Mutex<u32>,
-        nodelay: Mutex<bool>,
-        writes: Mutex<Vec<(u32, Vec<u8>)>>,
-    }
-
-    impl Recorder {
-        fn new() -> Self {
-            Self {
-                ttl: Mutex::new(DEFAULT_TTL),
-                ..Self::default()
-            }
-        }
-
-        fn writes(&self) -> Vec<(u32, Vec<u8>)> {
-            self.writes.lock().map(|w| w.clone()).unwrap_or_default()
-        }
-
-        fn payloads(&self) -> Vec<Vec<u8>> {
-            self.writes().into_iter().map(|(_, data)| data).collect()
-        }
-    }
-
-    impl AsyncWrite for Recorder {
-        fn poll_write(
-            self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-            buf: &[u8],
-        ) -> Poll<io::Result<usize>> {
-            let ttl = self.ttl.lock().map(|t| *t).unwrap_or(DEFAULT_TTL);
-            if let Ok(mut writes) = self.writes.lock() {
-                writes.push((ttl, buf.to_vec()));
-            }
-            Poll::Ready(Ok(buf.len()))
-        }
-
-        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-
-        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-    }
-
-    impl TtlStream for Recorder {
-        fn ttl(&self) -> io::Result<u32> {
-            self.ttl.lock().map(|t| *t).map_err(broken)
-        }
-
-        fn set_ttl(&self, ttl: u32) -> io::Result<()> {
-            *self.ttl.lock().map_err(broken)? = ttl;
-            Ok(())
-        }
-
-        fn set_nodelay(&self, on: bool) -> io::Result<()> {
-            *self.nodelay.lock().map_err(broken)? = on;
-            Ok(())
-        }
-    }
-
-    fn broken<E>(_: E) -> io::Error {
-        io::Error::other("замок сломан")
-    }
+    use crate::desync::plan::{DEFAULT_TTL, DesyncConfig};
+    use crate::desync::recorder::Recorder;
 
     fn plan(strategy: &str, split: &[&str]) -> Desync {
         DesyncConfig {
@@ -180,16 +150,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancellation_and_write_failure_restore_the_actual_ttl() {
+        let plan = plan("disorder", &["2"]);
+        let mut socket = Recorder::new();
+        socket.set_ttl(128).expect("исходный TTL");
+        let mut send = Box::pin(send_first_flight(&mut socket, &plan, b"hello", None, None));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(send.as_mut().poll(&mut cx).is_pending());
+        drop(send);
+        assert_eq!(socket.writes(), [(3, b"he".to_vec())]);
+        assert_eq!(socket.ttl().expect("TTL"), 128);
+
+        socket.fail = true;
+        let err = send_first_flight(&mut socket, &plan, b"hello", None, None)
+            .await
+            .expect_err("сброс");
+        assert_eq!(err.kind(), io::ErrorKind::ConnectionReset);
+        assert_eq!(socket.ttl().expect("TTL"), 128);
+    }
+
+    #[tokio::test]
+    async fn unavailable_ttl_skips_decoys_and_keeps_real_splits() {
+        for strategy in ["disorder", "fakedsplit"] {
+            for unknown in [true, false] {
+                let mut socket = Recorder::new();
+                socket.set_ttl(128).expect("исходный TTL");
+                socket.unknown_ttl = unknown;
+                socket.no_ttl = !unknown;
+                let plan = plan(strategy, &["2"]);
+                send_first_flight(&mut socket, &plan, b"real", Some(b"decoy"), None)
+                    .await
+                    .expect("обычный разрез");
+                assert_eq!(
+                    socket.writes(),
+                    [(128, b"re".to_vec()), (128, b"al".to_vec())]
+                );
+                socket.unknown_ttl = false;
+                assert_eq!(socket.ttl().expect("TTL"), 128);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_restore_stops_before_the_remaining_data() {
+        let mut socket = Recorder::new();
+        socket.fail_restore = true;
+        let result =
+            send_first_flight(&mut socket, &plan("disorder", &["2"]), b"hello", None, None).await;
+        assert_eq!(result.expect_err("TTL").kind(), io::ErrorKind::Unsupported);
+        assert_eq!(socket.writes(), [(3, b"he".to_vec())]);
+    }
+
+    #[tokio::test]
     async fn without_a_plan_the_payload_goes_in_one_piece() {
         let mut socket = Recorder::new();
         send_first_flight(&mut socket, &Desync::disabled(), b"hello", None, None)
             .await
             .expect("записалось");
         assert_eq!(socket.payloads(), vec![b"hello".to_vec()]);
-        assert!(
-            !*socket.nodelay.lock().expect("замок"),
-            "склейку не трогали"
-        );
+        assert!(!socket.nodelay.get(), "склейку не трогали");
     }
 
     #[tokio::test]
@@ -205,10 +224,7 @@ mod tests {
         .await
         .expect("записалось");
         assert_eq!(socket.payloads(), vec![b"he".to_vec(), b"llo".to_vec()]);
-        assert!(
-            *socket.nodelay.lock().expect("замок"),
-            "без NODELAY склеится"
-        );
+        assert!(socket.nodelay.get(), "без NODELAY склеится");
     }
 
     #[tokio::test]

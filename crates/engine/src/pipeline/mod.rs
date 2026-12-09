@@ -143,7 +143,7 @@ impl Pipeline {
                 }
                 outbound
             }
-            ResolvedDecision::Direct => Some(self.outbounds.direct()),
+            ResolvedDecision::Direct => Some(self.outbounds.direct_for(&self.router.active())),
             ResolvedDecision::Block => None,
         }
     }

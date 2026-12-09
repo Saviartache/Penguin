@@ -30,6 +30,16 @@ kill_switch = true
 # Выключите, если в тоннель должно уходить и обращение к 192.168.x.x.
 allow_lan = true
 
+# Применяется к новым соединениям. Для одного профиля без VPN используйте Direct.
+[network.dpi]
+enabled = false
+direct_only = false
+strategy = "multisplit" # multisplit, disorder или tls_record
+http_case = "preserve"  # Только HTTP в Direct. preserve, header, domain или both
+split_pos = ["midsld"]
+delay_ms = 0           # 0–100 мс
+ttl = 3                # 1–255, только для disorder
+
 # Локальный прокси. Работает без прав администратора и без драйвера — с него
 # и стоит начинать проверку.
 [network.socks]

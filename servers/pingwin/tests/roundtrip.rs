@@ -30,6 +30,9 @@ use penguin_transport::tls::{ALPN_H2, ALPN_H3, TlsClient, TlsConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
+#[path = "roundtrip/dpi.rs"]
+mod dpi;
+
 /// Выход наружу без тоннеля — то, чем в настоящем клиенте служит движок.
 struct Direct;
 

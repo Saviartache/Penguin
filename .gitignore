@@ -29,6 +29,7 @@ config.toml.bak
 # Заметки и разбор: пишутся для себя, наружу не идут.
 /docs/*
 !/docs/startup.md
+!/docs/dpi.md
 !/docs/subscriptions.md
 /notes/
 /scratch/

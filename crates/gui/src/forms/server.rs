@@ -385,8 +385,11 @@ fn clear(out: &mut serde_json::Map<String, serde_json::Value>, path: &[&str]) {
     }
 }
 
-/// Имя безымянного профиля: адрес сервера.
+/// Имя безымянного профиля: адрес сервера или способ подключения.
 fn fallback_name(outbound: &RawOutbound) -> String {
+    if outbound.protocol == protocol::direct::SPEC.id {
+        return crate::i18n::s().direct_label.to_owned();
+    }
     outbound
         .field("server")
         .and_then(|value| value.as_str())
@@ -403,7 +406,9 @@ pub fn slug(name: &str) -> String {
         .collect();
 
     let slug = slug.trim_matches('-').to_owned();
-    if slug.is_empty() {
+    if slug == penguin_core::id::OutboundId::DIRECT {
+        "direct-profile".to_owned()
+    } else if slug.is_empty() {
         "profile".to_owned()
     } else {
         slug

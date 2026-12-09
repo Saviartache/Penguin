@@ -54,8 +54,11 @@ pub fn server_of(profile: &Profile) -> Option<&str> {
         .and_then(|value| value.as_str())
 }
 
-/// Что показать в столбце сервера: адрес, а у I2P (адреса нет) — сеть.
+/// В профилях без сервера показываем, куда уходит трафик.
 pub fn server_label(profile: &Profile) -> Option<&str> {
+    if profile.outbound.protocol == crate::forms::protocol::direct::SPEC.id {
+        return Some(crate::i18n::s().direct_label);
+    }
     server_of(profile)
         .or_else(|| crate::i2pd::is_i2p(profile).then(|| crate::i18n::s().i2p_network))
 }

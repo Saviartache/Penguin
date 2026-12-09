@@ -2,6 +2,7 @@
 
 pub mod address;
 pub mod base64;
+pub mod dpi;
 pub mod endpoint;
 pub mod error;
 pub mod id;

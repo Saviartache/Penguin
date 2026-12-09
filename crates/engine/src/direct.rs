@@ -184,6 +184,7 @@ async fn socket_addr(
 
 /// Прямой выход как обычное направление пула: ветки «напрямую» в движке нет.
 pub struct DirectOutbound {
+    id: OutboundId,
     dialer: Arc<dyn Dialer>,
 }
 
@@ -196,14 +197,18 @@ impl std::fmt::Debug for DirectOutbound {
 impl DirectOutbound {
     /// Создаёт прямой выход поверх этого набирателя.
     pub fn new(dialer: Arc<dyn Dialer>) -> Self {
-        Self { dialer }
+        Self::named(OutboundId::direct(), dialer)
+    }
+
+    pub(crate) fn named(id: OutboundId, dialer: Arc<dyn Dialer>) -> Self {
+        Self { id, dialer }
     }
 }
 
 #[async_trait]
 impl Outbound for DirectOutbound {
     fn id(&self) -> OutboundId {
-        OutboundId::direct()
+        self.id.clone()
     }
 
     fn protocol(&self) -> &'static str {
@@ -224,11 +229,17 @@ impl Outbound for DirectOutbound {
         target: &SocketAddress,
     ) -> Result<Box<dyn ProxyStream>, ProtocolError> {
         let addr = socket_addr(&*self.dialer, target).await?;
-        let stream = self.dialer.dial_tcp(addr).await.inspect_err(|err| {
-            tracing::debug!(%target, %addr, %err, "прямое соединение не открылось");
+        let stream = self.dialer.dial_tcp(addr).await.inspect_err(|_| {
+            tracing::debug!(
+                stage = "direct.tcp",
+                success = false,
+                "ошибка прямого соединения"
+            );
         })?;
-        tracing::debug!(%target, %addr, "прямое соединение открыто");
-        Ok(Box::new(stream))
+        Ok(match self.dialer.wrap_tcp(stream) {
+            penguin_proto::dialer::ServerStream::Left(tcp) => Box::new(tcp),
+            penguin_proto::dialer::ServerStream::Right(wrapped) => wrapped,
+        })
     }
 
     async fn bind_udp(&self) -> Result<Box<dyn ProxyDatagram>, ProtocolError> {

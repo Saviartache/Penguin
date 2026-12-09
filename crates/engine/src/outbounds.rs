@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use parking_lot::RwLock;
 use penguin_config::schema::profile::Profile;
+use penguin_core::dpi::DpiSettings;
 use penguin_core::id::OutboundId;
 use penguin_proto::dialer::Dialer;
 use penguin_proto::error::ProtocolError;
@@ -16,6 +17,7 @@ use penguin_proto::registry::ProtocolRegistry;
 use tokio::sync::Mutex;
 
 use crate::direct::DirectOutbound;
+use crate::dpi::{DpiPolicy, Plan};
 use crate::packet_tunnel::PacketTunnel;
 
 /// Пул исходящих направлений.
@@ -25,6 +27,7 @@ pub struct OutboundPool {
     active: RwLock<HashMap<OutboundId, Arc<dyn Outbound>>>,
     /// Профили поднятых направлений: по ним пересоздаётся умершее.
     profiles: RwLock<HashMap<OutboundId, Profile>>,
+    pub(crate) dpi: Arc<DpiPolicy>,
     /// Не даёт двум соединениям к одному профилю поднять два QUIC.
     building: Mutex<()>,
 }
@@ -51,8 +54,16 @@ impl OutboundPool {
             dialer,
             active: RwLock::new(HashMap::from([(OutboundId::direct(), direct)])),
             profiles: RwLock::default(),
+            dpi: Arc::default(),
             building: Mutex::new(()),
         }
+    }
+
+    /// Создаёт пул с общей политикой обработки первой посылки.
+    pub fn with_dpi(dialer: Arc<dyn Dialer>, dpi: &DpiSettings) -> Result<Self, ProtocolError> {
+        let pool = Self::new(dialer);
+        pool.dpi.install(Plan::prepare(dpi)?);
+        Ok(pool)
     }
 
     /// Имена протоколов, доступных в этой сборке.
@@ -64,6 +75,9 @@ impl OutboundPool {
 
     /// Проверяет параметры профиля, не подключаясь.
     pub fn validate(&self, profile: &Profile) -> Result<(), ProtocolError> {
+        if profile.outbound.protocol == OutboundId::DIRECT {
+            return validate_direct(profile);
+        }
         self.registry
             .validate(&profile.outbound.protocol, &profile.outbound.params)
     }
@@ -75,13 +89,13 @@ impl OutboundPool {
     ) -> Result<Arc<dyn Outbound>, ProtocolError> {
         let id = OutboundId::from(profile.id.clone());
         if let Some(existing) = self.get(&id) {
-            return Ok(existing);
+            return reuse(existing, profile);
         }
 
         let _guard = self.building.lock().await;
         // Пока ждали замок, направление мог создать другой.
         if let Some(existing) = self.get(&id) {
-            return Ok(existing);
+            return reuse(existing, profile);
         }
 
         self.build(profile).await
@@ -132,19 +146,21 @@ impl OutboundPool {
         let id = OutboundId::from(profile.id.clone());
         let ctx = BuildContext {
             id: id.clone(),
-            dialer: Arc::clone(&self.dialer),
+            dialer: self.dpi.dialer(&self.dialer, profile.dpi_support()),
         };
         tracing::debug!(%id, protocol = profile.outbound.protocol, "направление поднимается");
 
         // Пакетный протокол приезжает в мосте и неотличим от обычного.
-        let outbound: Arc<dyn Outbound> =
-            if let Some(packets) = self.registry.get_packet(&profile.outbound.protocol) {
-                let tunnel = packets.build(ctx, &profile.outbound.params).await?;
-                Arc::new(PacketTunnel::new(tunnel))
-            } else {
-                let factory = self.registry.get(&profile.outbound.protocol)?;
-                factory.build(ctx, &profile.outbound.params).await?
-            };
+        let outbound: Arc<dyn Outbound> = if profile.outbound.protocol == OutboundId::DIRECT {
+            validate_direct(profile)?;
+            Arc::new(DirectOutbound::named(ctx.id, ctx.dialer))
+        } else if let Some(packets) = self.registry.get_packet(&profile.outbound.protocol) {
+            let tunnel = packets.build(ctx, &profile.outbound.params).await?;
+            Arc::new(PacketTunnel::new(tunnel))
+        } else {
+            let factory = self.registry.get(&profile.outbound.protocol)?;
+            factory.build(ctx, &profile.outbound.params).await?
+        };
 
         tracing::info!(
             profile = %profile.id,
@@ -171,6 +187,18 @@ impl OutboundPool {
     pub fn direct(&self) -> Arc<dyn Outbound> {
         self.get(&OutboundId::direct())
             .unwrap_or_else(|| Arc::new(DirectOutbound::new(Arc::clone(&self.dialer))))
+    }
+
+    /// Исключения VPN идут как прежде. В прямом режиме сохраняем настройки профиля.
+    pub(crate) fn direct_for(&self, active: &OutboundId) -> Arc<dyn Outbound> {
+        let pool = self.active.read();
+        if let Some(current) = pool.get(active)
+            && current.protocol() == OutboundId::DIRECT
+        {
+            return Arc::clone(current);
+        }
+        drop(pool);
+        self.direct()
     }
 
     /// Закрывает направление профиля.
@@ -204,6 +232,36 @@ impl OutboundPool {
     }
 }
 
+fn reuse(
+    existing: Arc<dyn Outbound>,
+    profile: &Profile,
+) -> Result<Arc<dyn Outbound>, ProtocolError> {
+    let direct = profile.outbound.protocol == OutboundId::DIRECT;
+    if direct != (existing.protocol() == OutboundId::DIRECT) {
+        return Err(ProtocolError::InvalidConfig(
+            "тип подключения изменился — переподключитесь".into(),
+        ));
+    }
+    if direct {
+        validate_direct(profile)?;
+    }
+    Ok(existing)
+}
+
+fn validate_direct(profile: &Profile) -> Result<(), ProtocolError> {
+    let empty = profile
+        .outbound
+        .params
+        .as_object()
+        .is_some_and(|p| p.is_empty());
+    if profile.is_managed() || !empty {
+        return Err(ProtocolError::InvalidConfig(
+            "прямое подключение не принимает параметры сервера или подписки".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Фичи, включённые в эту сборку, через запятую (считает `build.rs`).
 pub const FEATURES: &str = env!("PENGUIN_FEATURES");
 
@@ -213,7 +271,6 @@ fn protocols_of(feature: &str) -> Option<&'static [&'static str]> {
     Some(match feature {
         "default" => &[],
         "pingwin" => &["pingwin"],
-        "dpi" => &["dpi"],
         "hysteria2" => &["hysteria2"],
         "trojan" => &["trojan"],
         "shadowsocks" => &["shadowsocks"],
@@ -237,9 +294,6 @@ fn protocols_of(feature: &str) -> Option<&'static [&'static str]> {
 fn register_protocols(registry: &mut ProtocolRegistry) {
     #[cfg(feature = "pingwin")]
     registry.register(Arc::new(penguin_pingwin::PingwinFactory::new()));
-
-    #[cfg(feature = "dpi")]
-    registry.register(Arc::new(penguin_dpi::DpiFactory::new()));
 
     #[cfg(feature = "hysteria2")]
     registry.register(Arc::new(penguin_hysteria2::Hysteria2Factory::new()));

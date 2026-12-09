@@ -51,7 +51,8 @@ impl ConfigStore {
     /// Разбирает и проверяет настройки текущей схемы.
     pub fn parse(raw: &str, path: &Path) -> ConfigResult<RootConfig> {
         let err = match toml::from_str(raw) {
-            Ok(config) => {
+            Ok(mut config) => {
+                crate::migrate_dpi::upgrade(&mut config, raw)?;
                 validate::validate(&config)?;
                 return Ok(config);
             }

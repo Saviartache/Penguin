@@ -5,6 +5,8 @@
 use std::ops::Range;
 use std::time::Duration;
 
+use penguin_core::dpi::{DpiSettings, DpiStrategy, MAX_SPLITS};
+pub use penguin_core::dpi::{Marker, Position};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{TransportError, TransportResult};
@@ -14,16 +16,13 @@ use crate::error::{TransportError, TransportResult};
 /// Три перехода: дальше DPI провайдера, ближе сервера. Ноль нельзя: пакет не уйдёт с машины.
 pub const DEFAULT_FAKE_TTL: u8 = 3;
 
-/// TTL обычных пакетов — на случай, если его не спросить у сокета.
+/// Типичный TTL для примеров и тестов. Реальный TTL всегда читается с сокета.
 pub const DEFAULT_TTL: u32 = 64;
 
 /// Пауза после куска с подменённым TTL — окно, за которое он успевает уйти.
 ///
 /// Ядро читает TTL в момент отправки пакета, не записи.
 pub const FOOLING_PAUSE: Duration = Duration::from_millis(1);
-
-/// Сколько кусков разреза допускается.
-const MAX_SPLITS: usize = 8;
 
 /// Чем ломается сборка потока у DPI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -39,6 +38,8 @@ pub enum Strategy {
     ///
     /// `multidisorder` у `zapret2`: первый кусок с малым TTL, ядро повторит его позже.
     Disorder,
+    /// Разделить ClientHello на несколько записей TLS.
+    TlsRecord,
     /// Отправить перед настоящей посылкой ложную с малым TTL.
     ///
     /// `fake` у `zapret2`.
@@ -58,6 +59,7 @@ impl Strategy {
             "" | "none" => Some(Self::None),
             "multisplit" => Some(Self::Multisplit),
             "disorder" => Some(Self::Disorder),
+            "tls_record" => Some(Self::TlsRecord),
             "fake" => Some(Self::Fake),
             "fakedsplit" => Some(Self::FakedSplit),
             _ => None,
@@ -70,6 +72,7 @@ impl Strategy {
             Self::None => "none",
             Self::Multisplit => "multisplit",
             Self::Disorder => "disorder",
+            Self::TlsRecord => "tls_record",
             Self::Fake => "fake",
             Self::FakedSplit => "fakedsplit",
         }
@@ -77,7 +80,10 @@ impl Strategy {
 
     /// Режет ли стратегия посылку на куски.
     pub fn splits(self) -> bool {
-        matches!(self, Self::Multisplit | Self::Disorder | Self::FakedSplit)
+        matches!(
+            self,
+            Self::Multisplit | Self::Disorder | Self::TlsRecord | Self::FakedSplit
+        )
     }
 
     /// Отправляет ли стратегия ложную посылку.
@@ -86,119 +92,11 @@ impl Strategy {
     }
 }
 
-/// Ориентир внутри посылки, от которого считается точка разреза.
-///
-/// Длина `ClientHello` плавает (GREASE, `padding`), а резать надо всегда имя узла.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Marker {
-    /// Начало имени узла в расширении SNI.
-    Sni,
-    /// Середина домена второго уровня: `go|ogle` в `www.google.com`.
-    ///
-    /// `midsld` у `zapret2`.
-    MidSld,
-    /// Конец имени узла.
-    EndHost,
-}
-
-impl Marker {
-    /// Разбирает имя ориентира.
-    fn parse(name: &str) -> Option<Self> {
-        match name {
-            "sni" | "host" => Some(Self::Sni),
-            "midsld" => Some(Self::MidSld),
-            "endhost" => Some(Self::EndHost),
-            _ => None,
-        }
-    }
-}
-
-/// Точка разреза так, как её записали в настройках.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Position {
-    /// Смещение от начала посылки.
-    Absolute(usize),
-    /// Смещение от конца посылки.
-    FromEnd(usize),
-    /// Ориентир и сдвиг от него.
-    Relative {
-        /// От чего считать.
-        marker: Marker,
-        /// На сколько байт сдвинуться. Может быть отрицательным.
-        shift: i32,
-    },
-}
-
-impl Position {
-    /// Разбирает запись точки: `1`, `-1`, `sni`, `sni+1`, `midsld-2`.
-    pub fn parse(raw: &str) -> TransportResult<Self> {
-        let raw = raw.trim();
-        if raw.is_empty() {
-            return Err(TransportError::config("пустая точка разреза"));
-        }
-
-        if let Some(rest) = raw.strip_prefix('-') {
-            let offset = parse_offset(rest)?;
-            return Ok(Self::FromEnd(offset));
-        }
-        if raw.as_bytes()[0].is_ascii_digit() {
-            return Ok(Self::Absolute(parse_offset(raw)?));
-        }
-
-        let split = raw.find(['+', '-']).unwrap_or(raw.len());
-        let (name, tail) = raw.split_at(split);
-        let marker = Marker::parse(name).ok_or_else(|| {
-            TransportError::config(format!(
-                "неизвестная точка разреза `{raw}`: бывают число, -число, sni, midsld, endhost"
-            ))
-        })?;
-        let shift = if tail.is_empty() {
-            0
-        } else {
-            tail.parse::<i32>()
-                .map_err(|_| TransportError::config(format!("сдвиг `{tail}` — не число")))?
-        };
-        Ok(Self::Relative { marker, shift })
-    }
-
-    /// Позиция точки в посылке длиной `len`; `host_at` — найденное имя узла.
-    ///
-    /// `None` — точка вне посылки или ориентира нет.
-    pub fn resolve(&self, len: usize, host_at: Option<(usize, usize)>) -> Option<usize> {
-        let raw = match *self {
-            Self::Absolute(offset) => i64::try_from(offset).ok()?,
-            Self::FromEnd(offset) => i64::try_from(len).ok()? - i64::try_from(offset).ok()?,
-            Self::Relative { marker, shift } => {
-                let (start, host_len) = host_at?;
-                let base = match marker {
-                    Marker::Sni => start,
-                    Marker::MidSld => start + sld_middle(host_len),
-                    Marker::EndHost => start + host_len,
-                };
-                i64::try_from(base).ok()? + i64::from(shift)
-            }
-        };
-
-        let raw = usize::try_from(raw).ok()?;
-        (raw > 0 && raw < len).then_some(raw)
-    }
-}
-
-/// Середина значащей части имени: у `www.google.com` — середина `google`.
-fn sld_middle(host_len: usize) -> usize {
-    host_len / 2
-}
-
-fn parse_offset(raw: &str) -> TransportResult<usize> {
-    raw.parse::<usize>()
-        .map_err(|_| TransportError::config(format!("смещение `{raw}` — не число")))
-}
-
 /// Настройки рассинхронизации так, как они лежат в профиле.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct DesyncConfig {
-    /// Стратегия: `none`, `multisplit`, `disorder`, `fake`, `fakedsplit`.
+    /// Стратегия: `none`, `multisplit`, `disorder`, `tls_record`, `fake`, `fakedsplit`.
     pub strategy: String,
     /// Точки разреза: `["1", "midsld", "-1"]`.
     ///
@@ -231,20 +129,20 @@ impl DesyncConfig {
     pub fn compile(&self) -> TransportResult<Desync> {
         let strategy = Strategy::parse(&self.strategy).ok_or_else(|| {
             TransportError::config(format!(
-                "неизвестная стратегия обхода `{}`: бывают none, multisplit, disorder, fake, fakedsplit",
+                "неизвестная стратегия обхода `{}`: бывают none, multisplit, disorder, tls_record, fake, fakedsplit",
                 self.strategy
             ))
         })?;
 
-        let mut positions = Vec::new();
-        for raw in &self.split_pos {
-            positions.push(Position::parse(raw)?);
-        }
-        if positions.len() > MAX_SPLITS {
+        if self.split_pos.len() > MAX_SPLITS {
             return Err(TransportError::config(format!(
                 "точек разреза {}, а больше {MAX_SPLITS} не бывает",
-                positions.len()
+                self.split_pos.len()
             )));
+        }
+        let mut positions = Vec::with_capacity(self.split_pos.len().max(1));
+        for raw in &self.split_pos {
+            positions.push(Position::parse(raw).map_err(TransportError::config)?);
         }
         if positions.is_empty() && strategy.splits() {
             positions.push(Position::Relative {
@@ -306,6 +204,27 @@ pub struct Desync {
 }
 
 impl Desync {
+    /// Компилирует общие настройки клиента до открытия сокетов.
+    pub fn from_settings(settings: &DpiSettings) -> TransportResult<Self> {
+        settings.validate().map_err(TransportError::config)?;
+        if !settings.enabled {
+            return Ok(Self::disabled());
+        }
+        let strategy = match settings.strategy {
+            DpiStrategy::Multisplit => Strategy::Multisplit,
+            DpiStrategy::Disorder => Strategy::Disorder,
+            DpiStrategy::TlsRecord => Strategy::TlsRecord,
+        };
+        DesyncConfig {
+            strategy: strategy.name().to_owned(),
+            split_pos: settings.split_pos.clone(),
+            ttl: settings.ttl,
+            delay_ms: u64::from(settings.delay_ms),
+            repeats: 1,
+        }
+        .compile()
+    }
+
     /// План, который ничего не делает.
     pub fn disabled() -> Self {
         Self {
@@ -351,7 +270,7 @@ impl Desync {
     ///
     /// `host` — имя узла для ориентиров. Результат упорядочен, без повторов и нулей.
     pub fn cuts(&self, payload: &[u8], host: Option<&str>) -> Vec<usize> {
-        let host_at = host.and_then(|host| find_host(payload, host));
+        let host_at = host.and_then(|name| find_host(payload, name).map(|(at, _)| (at, name)));
         let mut cuts: Vec<usize> = self
             .positions
             .iter()
@@ -387,7 +306,8 @@ impl Desync {
             if fooled {
                 steps.push(Step::Pause(FOOLING_PAUSE));
                 steps.push(Step::Restore);
-            } else if !self.delay.is_zero() && index + 1 < pieces.len() {
+            }
+            if !self.delay.is_zero() && index + 1 < pieces.len() {
                 steps.push(Step::Pause(self.delay));
             }
         }
@@ -422,6 +342,12 @@ fn find_host(payload: &[u8], host: &str) -> Option<(usize, usize)> {
     if needle.is_empty() || needle.len() > payload.len() {
         return None;
     }
+    // Парсер вернул срез сообщения: повтор того же имени в теле HTTP не смещает разрез.
+    if let Some(start) = needle.as_ptr().addr().checked_sub(payload.as_ptr().addr())
+        && start <= payload.len() - needle.len()
+    {
+        return Some((start, needle.len()));
+    }
     payload
         .windows(needle.len())
         .rposition(|window| window == needle)
@@ -446,6 +372,7 @@ mod tests {
             Strategy::None,
             Strategy::Multisplit,
             Strategy::Disorder,
+            Strategy::TlsRecord,
             Strategy::Fake,
             Strategy::FakedSplit,
         ] {
@@ -457,6 +384,13 @@ mod tests {
     fn an_unknown_strategy_is_not_silently_none() {
         assert!(Strategy::parse("multi-split").is_none());
         assert!(config("multi-split", &[]).compile().is_err());
+    }
+
+    #[test]
+    fn midsld_targets_the_penultimate_label_even_with_long_subdomains() {
+        let payload = b"....cdn-123456789.example.org...";
+        let plan = config("multisplit", &["midsld"]).compile().expect("план");
+        assert_eq!(plan.cuts(payload, Some("cdn-123456789.example.org")), [21]);
     }
 
     #[test]
@@ -530,13 +464,13 @@ mod tests {
     }
 
     #[test]
-    fn a_splitting_strategy_without_positions_gets_the_middle_of_the_name() {
+    fn a_splitting_strategy_without_positions_gets_the_middle_of_the_label() {
         let desync = config("multisplit", &[])
             .compile()
             .expect("настройки верны");
         let mut payload = vec![0u8; 4];
         payload.extend_from_slice(b"example.com");
-        assert_eq!(desync.cuts(&payload, Some("example.com")), vec![4 + 5]);
+        assert_eq!(desync.cuts(&payload, Some("example.com")), vec![4 + 3]);
     }
 
     #[test]

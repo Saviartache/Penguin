@@ -31,6 +31,12 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     form = form.push_auto(name(draft));
     if draft.spec().is_none() {
         form = form.push_auto(unknown(state));
+    } else if draft.protocol() == crate::forms::protocol::direct::SPEC.id {
+        form = form.push_auto(ui::muted(
+            &state.palette,
+            crate::i18n::s().direct_warning,
+            type_scale::BODY,
+        ));
     }
 
     let form = form

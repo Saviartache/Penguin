@@ -115,8 +115,12 @@ pub struct Strings {
     pub add_server: &'static str,
     /// Заголовок окна выбора протокола.
     pub choose_protocol: &'static str,
-    /// Раздел выбора: свой протокол, DPI, I2P.
+    /// Раздел выбора: свой протокол, прямое соединение, I2P.
     pub protocols_special: &'static str,
+    /// Видимое название прямого подключения.
+    pub direct_label: &'static str,
+    /// Предупреждение в редакторе прямого профиля.
+    pub direct_warning: &'static str,
     /// Раздел выбора: протоколы поверх UDP и QUIC.
     pub protocols_udp: &'static str,
     /// Раздел выбора: протоколы поверх TCP и TLS.
@@ -385,8 +389,6 @@ pub struct Strings {
     pub flow_example: &'static str,
     /// Что вписать в ключ сервера Pingwin.
     pub pingwin_key_example: &'static str,
-    /// Способ обхода DPI в первой посылке.
-    pub desync_strategy: &'static str,
     /// Не задан адрес.
     pub need_server: &'static str,
     /// Не задан пароль.
@@ -581,6 +583,38 @@ pub struct Strings {
     pub startup: &'static str,
     /// Раздел сети.
     pub network: &'static str,
+    /// Раздел обхода DPI.
+    pub dpi: &'static str,
+    /// Переключатель обработки первой посылки.
+    pub dpi_enabled: &'static str,
+    /// Ограничение прямыми подключениями.
+    pub dpi_direct_only: &'static str,
+    /// Стратегия обработки первой посылки.
+    pub dpi_strategy: &'static str,
+    /// Стратегии в порядке переключения.
+    pub dpi_strategies: [&'static str; 3],
+    /// Точки разделения.
+    pub dpi_split: &'static str,
+    /// Подписи наборов точек разреза.
+    pub dpi_positions: [&'static str; 4],
+    /// Точки, заданные вручную в файле.
+    pub dpi_custom: &'static str,
+    /// Пауза между частями.
+    pub dpi_delay: &'static str,
+    /// TTL первой части в режиме disorder.
+    pub dpi_ttl: &'static str,
+    /// Изменение регистра в заголовке Host.
+    pub dpi_http_case: &'static str,
+    /// Способы изменения регистра поля и имени узла.
+    pub dpi_http_cases: [&'static str; 4],
+    /// Ограничение открытым HTTP и риск для подписанных запросов.
+    pub dpi_http_warning: &'static str,
+    /// Область применения и ограничения.
+    pub dpi_hint: &'static str,
+    /// Как подключиться без удалённого сервера.
+    pub dpi_no_profile: &'static str,
+    /// Выбранный профиль несовместим с настройкой.
+    pub dpi_paused: &'static str,
     /// Раздел журнала.
     pub log: &'static str,
     /// Запускать при входе в систему.
@@ -875,7 +909,8 @@ mod tests {
                 table.flow,
                 table.flow_example,
                 table.pingwin_key_example,
-                table.desync_strategy,
+                table.direct_label,
+                table.direct_warning,
                 table.need_server,
                 table.need_password,
                 table.bad_server,
@@ -957,6 +992,19 @@ mod tests {
                 table.off,
                 table.startup,
                 table.network,
+                table.dpi,
+                table.dpi_enabled,
+                table.dpi_direct_only,
+                table.dpi_strategy,
+                table.dpi_split,
+                table.dpi_custom,
+                table.dpi_delay,
+                table.dpi_ttl,
+                table.dpi_http_case,
+                table.dpi_http_warning,
+                table.dpi_hint,
+                table.dpi_no_profile,
+                table.dpi_paused,
                 table.log,
                 table.autostart,
                 table.autoconnect,
@@ -993,7 +1041,13 @@ mod tests {
                 table.tray_quit,
             ];
 
-            for label in all.into_iter().chain(table.screens) {
+            for label in all
+                .into_iter()
+                .chain(table.screens)
+                .chain(table.dpi_strategies)
+                .chain(table.dpi_positions)
+                .chain(table.dpi_http_cases)
+            {
                 assert!(!label.trim().is_empty(), "пустая подпись в языке `{name}`");
             }
         }

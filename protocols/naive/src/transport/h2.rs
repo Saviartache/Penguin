@@ -41,7 +41,7 @@ pub async fn connect(
     host: &Address,
     port: u16,
 ) -> NaiveResult<Http2Transport> {
-    let tcp = dial::dial(dialer, host, port)
+    let tcp = dial::dial_stream(dialer, host, port)
         .await
         .map_err(|e| NaiveError::Disconnected(e.to_string()))?;
 

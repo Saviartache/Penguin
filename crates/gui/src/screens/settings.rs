@@ -27,6 +27,8 @@ use crate::app::update::settings::{HTTP_LISTEN, SOCKS_LISTEN};
 use crate::screens::table::{self, CELL, ROW_GAP, ROW_PADDING, glyphs, pad};
 use crate::ui;
 
+mod dpi;
+
 /// Собирает экран.
 pub fn view(state: &State) -> Element<'_, Message> {
     panel(state)
@@ -176,6 +178,7 @@ fn panel(state: &State) -> Element<'_, Message> {
         .w(Size::FILL)
         .push_auto(startup)
         .push_auto(network)
+        .push_auto(dpi::view(state))
         .push_auto(dns)
         .push_auto(proxy)
         .push_auto(log)

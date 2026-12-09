@@ -76,7 +76,10 @@ impl Engine {
         let events = EventBus::new();
 
         let dialer = Arc::new(SystemDialer::bootstrapped(&config.dns));
-        let outbounds = Arc::new(OutboundPool::new(Arc::clone(&dialer) as Arc<dyn Dialer>));
+        let outbounds = Arc::new(OutboundPool::with_dpi(
+            Arc::clone(&dialer) as Arc<dyn Dialer>,
+            &config.network.dpi,
+        )?);
 
         let active = config
             .active()

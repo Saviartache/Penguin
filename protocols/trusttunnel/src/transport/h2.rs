@@ -42,7 +42,7 @@ pub async fn connect(
     host: &Address,
     port: u16,
 ) -> TrustTunnelResult<Http2Transport> {
-    let tcp = dial::dial(dialer, host, port)
+    let tcp = dial::dial_stream(dialer, host, port)
         .await
         .map_err(|e| TrustTunnelError::disconnected(e.to_string()))?;
 

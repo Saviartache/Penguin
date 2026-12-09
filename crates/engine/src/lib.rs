@@ -9,6 +9,7 @@
 //! в [`tunnel`]; сокеты протоколов выдаёт [`direct`].
 
 pub mod direct;
+mod dpi;
 pub mod engine;
 pub mod error;
 pub mod events;

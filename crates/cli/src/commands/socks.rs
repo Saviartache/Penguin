@@ -36,7 +36,7 @@ pub async fn run(config: &RootConfig, args: &SocksArgs, kind: Kind) -> Result<()
     let profile = pick_profile(config, args.profile.as_deref())?;
 
     let dialer = Arc::new(SystemDialer::bootstrapped(&config.dns));
-    let outbounds = Arc::new(OutboundPool::new(dialer));
+    let outbounds = Arc::new(OutboundPool::with_dpi(dialer, &config.network.dpi)?);
 
     outbounds
         .validate(profile)

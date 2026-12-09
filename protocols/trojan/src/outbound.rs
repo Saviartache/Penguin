@@ -92,7 +92,7 @@ impl TrojanOutbound {
         if let Some(xhttp) = &self.xhttp {
             return Ok(Box::new(xhttp.open().await.map_err(TrojanError::from)?));
         }
-        let plain = connect::dial(&*self.dialer, &self.host, self.port).await?;
+        let plain = connect::dial_stream(&*self.dialer, &self.host, self.port).await?;
         let secure = self.tls.connect(plain).await.map_err(TrojanError::from)?;
         let authority = self.config.host()?;
         Ok(carrier::wrap(
@@ -129,7 +129,7 @@ impl TrojanOutbound {
         if let Some(xhttp) = &self.xhttp {
             return Ok(xhttp.verify().await.map_err(TrojanError::from)?);
         }
-        let plain = connect::dial(&*self.dialer, &self.host, self.port).await?;
+        let plain = connect::dial_stream(&*self.dialer, &self.host, self.port).await?;
         let _session = self.tls.connect(plain).await.map_err(TrojanError::from)?;
         Ok(())
     }

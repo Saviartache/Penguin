@@ -119,7 +119,11 @@ impl Connector {
         let plain = connect::dial(&*self.dialer, &self.host, self.port).await?;
 
         let secure: Box<dyn ProxyStream> = match &self.tls {
-            Some(tls) => Box::new(tls.connect(plain).await.map_err(VmessError::from)?),
+            Some(tls) => Box::new(
+                tls.connect(self.dialer.wrap_tcp(plain))
+                    .await
+                    .map_err(VmessError::from)?,
+            ),
             None => Box::new(plain),
         };
 
