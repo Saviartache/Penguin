@@ -36,6 +36,7 @@ pub(super) fn tick(app: &mut App) -> Task<Message> {
         || state.connection.reload.is_some()
         || state.writing.is_some()
         || servers.subscription_busy
+        || servers.importing_conf
         || servers.subscription_editor.is_some()
         || servers.confirm_subscription.is_some()
         || servers.editor.is_some()
@@ -139,7 +140,6 @@ pub(super) fn refreshed(
         return failed(app, strings.subscription_in_use.into());
     }
     state.servers.subscription_editor = None;
-    state.servers.subscription_key.clear();
     state.servers.sync.pending = Some(Change::Refresh {
         id: batch.id,
         count,

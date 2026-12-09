@@ -14,3 +14,4 @@ pub mod protocol;
 pub mod punycode;
 pub mod rule;
 pub mod server;
+pub mod subscription;

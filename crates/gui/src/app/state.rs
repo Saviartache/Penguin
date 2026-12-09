@@ -14,6 +14,7 @@ use crate::app::message::Screen;
 use crate::forms::flow::{Flow, FlowRule};
 use crate::forms::rule::{Draft as RuleDraft, Section as RuleSection};
 use crate::forms::server::Draft as ServerDraft;
+use crate::forms::subscription::Draft as SubscriptionDraft;
 
 /// Строк журнала в окне; полный журнал лежит у демона.
 pub const LOG_CAPACITY: usize = 500;
@@ -426,14 +427,6 @@ pub struct RuleClick {
     pub dirty_before: bool,
 }
 
-/// Форма одной подписки. Ссылка живёт только в поле ввода до отправки.
-pub struct SubscriptionEditor {
-    /// Отсутствует у новой подписки.
-    pub id: Option<String>,
-    /// Черновик параметров группы.
-    pub settings: penguin_config::schema::SubscriptionSettings,
-}
-
 /// Экран серверов.
 #[derive(Default)]
 pub struct ServersState {
@@ -449,12 +442,12 @@ pub struct ServersState {
     pub editor: Option<ServerDraft>,
     /// Вставленная ссылка-приглашение; живёт, пока открыт редактор.
     pub link: String,
-    /// Открыт выбор способа добавить WireGuard (вручную, `.conf`, подпиской).
+    /// Открыт выбор способа добавить WireGuard (вручную или из `.conf`).
     pub wireguard: bool,
-    /// Ключ подписки или HTTPS-ссылка.
-    pub subscription_key: String,
+    /// Открыт системный диалог или читается выбранный файл WireGuard.
+    pub importing_conf: bool,
     /// Форма добавления или настройки группы.
-    pub subscription_editor: Option<SubscriptionEditor>,
+    pub subscription_editor: Option<SubscriptionDraft>,
     /// Свёрнутые группы.
     pub collapsed: std::collections::BTreeSet<String>,
     /// Группа, для которой запрошено подтверждение удаления.
@@ -464,7 +457,7 @@ pub struct ServersState {
     /// Результат операции над группой.
     pub subscription_notice: Option<String>,
     pub(crate) sync: super::schedule::Schedule,
-    /// Идёт работа в окне (обновление подписки или чтение `.conf`): кнопки заблокированы.
+    /// Выполняется операция над подпиской.
     pub subscription_busy: bool,
     /// Страны серверов для флагов.
     pub countries: crate::app::countries::Countries,

@@ -89,10 +89,21 @@ fn an_in_use_group_stays_intact() {
 fn cancelled_import_cannot_overwrite_the_next_request() {
     let mut app = app();
     let _ = open(&mut app, None);
-    app.state_mut().servers.subscription_key = "https://example.org/private".into();
+    let _ = app.update(Message::Servers(ServersMessage::SubscriptionKeyChanged(
+        "https://example.org/private".into(),
+    )));
     let _ = submit(&mut app);
     let _ = close(&mut app);
-    assert!(app.state().servers.subscription_key.is_empty());
+    assert!(app.state().servers.subscription_editor.is_none());
+    let _ = open(&mut app, None);
+    let draft = app
+        .state()
+        .servers
+        .subscription_editor
+        .as_ref()
+        .expect("draft");
+    assert!(draft.key().is_empty());
+    let _ = close(&mut app);
     let _ = update(&mut app, "https-b".into());
     let _ = refreshed(&mut app, 1, Err("late".into()));
     assert!(app.state().servers.subscription_busy);

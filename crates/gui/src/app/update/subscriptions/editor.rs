@@ -3,7 +3,7 @@
 use iced::Task;
 
 use super::{App, Change, Message, commands, exists, failed, persist, start};
-use crate::app::state::SubscriptionEditor;
+use crate::forms::subscription::Draft;
 
 pub(in crate::app::update) fn open(app: &mut App, id: Option<String>) -> Task<Message> {
     let state = app.state_mut();
@@ -20,8 +20,7 @@ pub(in crate::app::update) fn open(app: &mut App, id: Option<String>) -> Task<Me
     servers.wireguard = false;
     servers.subscription_error = None;
     servers.subscription_notice = None;
-    servers.subscription_key.clear();
-    servers.subscription_editor = Some(SubscriptionEditor { id, settings });
+    servers.subscription_editor = Some(Draft::new(id, settings));
     Task::none()
 }
 
@@ -30,7 +29,6 @@ pub(in crate::app::update) fn close(app: &mut App) -> Task<Message> {
     if servers.subscription_editor.take().is_some() {
         servers.sync.running = None;
         servers.subscription_busy = false;
-        servers.subscription_key.clear();
         servers.subscription_error = None;
     }
     Task::none()
@@ -50,7 +48,7 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
         return failed(app, crate::i18n::s().subscription_invalid.into());
     }
     let Some(id) = draft.id.clone() else {
-        let key = state.servers.subscription_key.trim().to_owned();
+        let key = draft.key().trim().to_owned();
         return start(app, None, key, settings);
     };
     if !exists(state, &id) {

@@ -108,8 +108,20 @@ pub fn handle(app: &mut App, message: ServersMessage) -> Task<Message> {
         }
         ServersMessage::SubscriptionOpen(id) => super::subscriptions::open(app, id),
         ServersMessage::SubscriptionClose => super::subscriptions::close(app),
+        ServersMessage::SubscriptionSourceChanged(source) => {
+            let servers = &mut app.state_mut().servers;
+            if let Some(editor) = &mut servers.subscription_editor {
+                editor.select(source);
+                servers.subscription_error = None;
+            }
+            Task::none()
+        }
         ServersMessage::SubscriptionKeyChanged(value) => {
-            app.state_mut().servers.subscription_key = value;
+            let servers = &mut app.state_mut().servers;
+            if let Some(editor) = &mut servers.subscription_editor {
+                editor.input(value);
+                servers.subscription_error = None;
+            }
             Task::none()
         }
         ServersMessage::SubscriptionChanged(settings) => {
@@ -229,10 +241,10 @@ fn wireguard_manual(app: &mut App) -> Task<Message> {
 
 /// Спрашивает файл `.conf` и разбирает его в отдельном потоке (окно держит поток).
 fn wireguard_from_conf(app: &mut App) -> Task<Message> {
-    if app.state().servers.subscription_busy {
+    if app.state().servers.importing_conf {
         return Task::none();
     }
-    app.state_mut().servers.subscription_busy = true;
+    app.state_mut().servers.importing_conf = true;
     Task::perform(read_conf(), |result| {
         Message::Servers(ServersMessage::ConfImported(result))
     })
@@ -243,7 +255,7 @@ fn conf_imported(
     app: &mut App,
     result: Result<Option<penguin_config::schema::profile::Profile>, String>,
 ) -> Task<Message> {
-    app.state_mut().servers.subscription_busy = false;
+    app.state_mut().servers.importing_conf = false;
     match result {
         Ok(None) => Task::none(),
         Ok(Some(profile)) => {
@@ -261,11 +273,9 @@ fn conf_imported(
     }
 }
 
-/// Закрывает окно добавления WireGuard и чистит ключ подписки.
+/// Закрывает окно добавления WireGuard.
 fn close_wireguard(app: &mut App) {
-    let state = app.state_mut();
-    state.servers.wireguard = false;
-    state.servers.subscription_key.clear();
+    app.state_mut().servers.wireguard = false;
 }
 
 /// Добавляет профиль или заменяет существующий с тем же идентификатором.
@@ -355,10 +365,8 @@ fn choose_protocol(app: &mut App, id: &str) -> Task<Message> {
     let state = app.state_mut();
     state.servers.picker = false;
     state.servers.link.clear();
-    // У WireGuard три способа добавить: вручную, из `.conf`, подпиской.
     if id == "wireguard" {
         state.servers.wireguard = true;
-        state.servers.subscription_key.clear();
     } else {
         state.servers.editor = Some(editor::Draft::new(spec));
     }
@@ -773,10 +781,33 @@ mod tests {
     }
 
     #[test]
+    fn wireguard_file_import_does_not_start_or_finish_a_subscription() {
+        let mut app = app_with_profiles(&[]);
+        let _ = handle(&mut app, ServersMessage::ProtocolChosen("wireguard"));
+        assert!(app.state().servers.wireguard);
+        assert!(app.state().servers.subscription_editor.is_none());
+        let task = handle(&mut app, ServersMessage::WireguardFromConf);
+        assert_eq!(task.units(), 1);
+        assert!(!app.state().servers.subscription_busy);
+        assert_eq!(
+            handle(&mut app, ServersMessage::WireguardFromConf).units(),
+            0
+        );
+        let _ = handle(&mut app, ServersMessage::ConfImported(Ok(None)));
+        let _ = handle(&mut app, ServersMessage::WireguardManual);
+        assert!(!app.state().servers.wireguard);
+        assert!(app.state().servers.editor.is_some());
+        assert!(app.state().servers.subscription_editor.is_none());
+    }
+
+    #[test]
     fn a_failed_subscription_refresh_clears_the_flag_and_logs() {
         let mut app = app_with_profiles(&[]);
         let _ = handle(&mut app, ServersMessage::SubscriptionOpen(None));
-        app.state_mut().servers.subscription_key = "vpn://test".into();
+        let _ = handle(
+            &mut app,
+            ServersMessage::SubscriptionKeyChanged("vpn://test".into()),
+        );
         let _ = handle(&mut app, ServersMessage::SubscriptionSubmit);
         let before = app.state().connection.log.len();
 

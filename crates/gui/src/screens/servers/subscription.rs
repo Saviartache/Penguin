@@ -10,7 +10,8 @@ use uikit::widgets::modal::Tone;
 
 use super::{groups, subscription_form};
 use crate::app::message::{Message, ServersMessage as Action};
-use crate::app::state::{State, SubscriptionEditor};
+use crate::app::state::State;
+use crate::forms::subscription::Draft;
 use crate::screens::table::{self, ROW_PADDING};
 use crate::ui;
 
@@ -90,7 +91,7 @@ pub(super) fn status(state: &State) -> Option<Element<'_, Message>> {
         .map(|message| ui::muted(&state.palette, message, type_scale::BODY))
 }
 
-pub(super) fn editor<'a>(state: &'a State, draft: &'a SubscriptionEditor) -> Element<'a, Message> {
+pub(super) fn editor<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     let strings = crate::i18n::s();
     let new = draft.id.is_none();
     let title = if new {
@@ -122,7 +123,7 @@ pub(super) fn editor<'a>(state: &'a State, draft: &'a SubscriptionEditor) -> Ele
     }
     let mut modal = Modal::new(content.build()).title(title).max_width(740.0);
     if !state.servers.subscription_busy {
-        if state.connection.online && (!new || !state.servers.subscription_key.trim().is_empty()) {
+        if state.connection.online && (!new || !draft.key().trim().is_empty()) {
             modal = modal.on_enter(Message::Servers(Action::SubscriptionSubmit));
         }
         modal = modal.on_backdrop(close.clone());
@@ -166,10 +167,8 @@ mod tests {
         let mut state = State::default();
         state.connection.online = true;
         for id in [None, Some("amnezia-1"), Some("https-2")] {
-            state.servers.subscription_editor = Some(SubscriptionEditor {
-                id: id.map(str::to_owned),
-                settings: Default::default(),
-            });
+            state.servers.subscription_editor =
+                Some(Draft::new(id.map(str::to_owned), Default::default()));
             let _ = super::super::view(&state);
         }
         state.servers.subscription_busy = true;

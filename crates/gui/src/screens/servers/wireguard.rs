@@ -1,8 +1,4 @@
-//! Как добавить WireGuard: вручную, из файла `.conf` или подпиской Amnezia.
-//!
-//! Второй шаг после выбора «WireGuard» в [`super::picker`]. Ручной ввод ведёт в
-//! обычную форму; `.conf` — единичный экспорт из Amnezia; подписка — ключ
-//! `vpn://…`, по которому серверы тянутся со шлюза.
+//! Добавление отдельного профиля WireGuard вручную или из файла `.conf`.
 
 use iced::Element;
 use iced::widget::Space;
@@ -26,16 +22,11 @@ pub fn view(state: &State) -> Element<'_, Message> {
         )
         .on_close(Message::Servers(ServersMessage::WireguardClosed))
         .on_backdrop(Message::Servers(ServersMessage::WireguardClosed));
-    if !state.servers.subscription_busy {
-        modal = modal
-            .frame_action(
-                strings.wireguard_from_conf,
-                Message::Servers(ServersMessage::WireguardFromConf),
-            )
-            .frame_action(
-                strings.subscription,
-                Message::Servers(ServersMessage::SubscriptionOpen(None)),
-            );
+    if !state.servers.importing_conf {
+        modal = modal.frame_action(
+            strings.wireguard_from_conf,
+            Message::Servers(ServersMessage::WireguardFromConf),
+        );
     }
     modal.into()
 }
@@ -49,7 +40,7 @@ mod tests {
         let mut state = State::default();
         state.servers.wireguard = true;
         let _ = view(&state);
-        state.servers.subscription_busy = true;
+        state.servers.importing_conf = true;
         let _ = view(&state);
     }
 }
