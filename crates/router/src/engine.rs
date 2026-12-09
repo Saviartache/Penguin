@@ -1,6 +1,8 @@
 //! `Router`: кэш, затем правила по порядку, затем умолчание режима. Состояние
 //! в [`arc_swap::ArcSwap`] — замена целиком без блокировок на чтении.
 
+use std::sync::Arc;
+
 use arc_swap::ArcSwap;
 use penguin_config::schema::routing::{RoutingConfig, TunnelMode};
 use penguin_core::id::OutboundId;
@@ -13,18 +15,45 @@ use crate::ruleset::{CompileContext, RuleSet};
 
 /// Маршрутизатор.
 pub struct Router {
-    rules: ArcSwap<RuleSet>,
-    mode: ArcSwap<TunnelMode>,
-    active: ArcSwap<OutboundId>,
+    current: ArcSwap<Snapshot>,
+}
+
+// Поздний результат старого поиска не должен попасть в кэш новых правил.
+struct Snapshot {
+    rules: Arc<RuleSet>,
+    mode: TunnelMode,
+    active: OutboundId,
     cache: DecisionCache,
+}
+
+impl Snapshot {
+    fn new(rules: Arc<RuleSet>, mode: TunnelMode, active: OutboundId) -> Self {
+        Self {
+            rules,
+            mode,
+            active,
+            cache: DecisionCache::new(),
+        }
+    }
+
+    fn evaluate(&self, flow: &FlowContext) -> Verdict {
+        if let Some(rule) = self.rules.first_match(&flow.as_match_target()) {
+            return Verdict::by_rule(
+                rule.action.resolve(&self.active),
+                rule.id.clone(),
+                &rule.name,
+            );
+        }
+        Verdict::by_mode(default_decision(self.mode, &self.active))
+    }
 }
 
 impl std::fmt::Debug for Router {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let current = self.current.load();
         f.debug_struct("Router")
-            .field("mode", &**self.mode.load())
-            .field("rules", &self.rules.load().len())
-            .field("active", &self.active.load().to_string())
+            .field("mode", &current.mode)
+            .field("rules", &current.rules.len())
             .finish()
     }
 }
@@ -36,89 +65,86 @@ impl Router {
         active: OutboundId,
         ctx: &CompileContext,
     ) -> RouterResult<Self> {
-        Ok(Self {
-            rules: ArcSwap::from_pointee(RuleSet::compile(config, ctx)?),
-            mode: ArcSwap::from_pointee(config.mode),
-            active: ArcSwap::from_pointee(active),
-            cache: DecisionCache::new(),
-        })
+        let rules = RuleSet::compile(config, ctx)?;
+        Ok(Self::from_rules(rules, config.mode, active))
     }
 
     /// Маршрутизатор без правил: всё уходит по умолчанию режима.
     pub fn passthrough(mode: TunnelMode, active: OutboundId) -> Self {
+        Self::from_rules(RuleSet::empty(), mode, active)
+    }
+
+    fn from_rules(rules: RuleSet, mode: TunnelMode, active: OutboundId) -> Self {
         Self {
-            rules: ArcSwap::from_pointee(RuleSet::empty()),
-            mode: ArcSwap::from_pointee(mode),
-            active: ArcSwap::from_pointee(active),
-            cache: DecisionCache::new(),
+            current: ArcSwap::from_pointee(Snapshot::new(Arc::new(rules), mode, active)),
         }
     }
 
     /// Заменяет набор правил на лету.
     pub fn replace_rules(&self, config: &RoutingConfig, ctx: &CompileContext) -> RouterResult<()> {
         let rules = RuleSet::compile(config, ctx)?;
-        self.rules.store(std::sync::Arc::new(rules));
-        self.mode.store(std::sync::Arc::new(config.mode));
-        self.cache.clear();
+        self.install_rules(rules, config.mode);
         Ok(())
+    }
+
+    /// Публикует проверенные правила без повторной компиляции.
+    pub fn install_rules(&self, rules: RuleSet, mode: TunnelMode) {
+        let rules = Arc::new(rules);
+        self.current
+            .rcu(|old| Snapshot::new(Arc::clone(&rules), mode, old.active.clone()));
     }
 
     /// Меняет активный профиль.
     pub fn set_active(&self, active: OutboundId) {
-        self.active.store(std::sync::Arc::new(active));
-        self.cache.clear();
+        self.current
+            .rcu(|old| Snapshot::new(Arc::clone(&old.rules), old.mode, active.clone()));
     }
 
     /// Текущий режим.
     pub fn mode(&self) -> TunnelMode {
-        **self.mode.load()
+        self.current.load().mode
     }
 
     /// Активный профиль.
     pub fn active(&self) -> OutboundId {
-        (**self.active.load()).clone()
+        self.current.load().active.clone()
     }
 
     /// Сколько правил в наборе.
     pub fn rule_count(&self) -> usize {
-        self.rules.load().len()
+        self.current.load().rules.len()
     }
 
     /// Снимок текущего набора правил.
-    pub fn rule_set(&self) -> arc_swap::Guard<std::sync::Arc<RuleSet>> {
-        self.rules.load()
+    pub fn rule_set(&self) -> arc_swap::Guard<Arc<RuleSet>> {
+        arc_swap::Guard::from_inner(Arc::clone(&self.current.load().rules))
     }
 
     /// Кэш решений пуст. Для диагностики и тестов.
     pub fn cache_is_empty(&self) -> bool {
-        self.cache.is_empty()
+        self.current.load().cache.is_empty()
     }
 
     /// Решение по соединению.
     pub fn resolve(&self, flow: &FlowContext) -> Verdict {
-        if let Some(cached) = self.cache.get(flow) {
+        let current = self.current.load();
+        if let Some(cached) = current.cache.get(flow) {
             return cached.cached();
         }
-        let verdict = self.evaluate(flow);
-        self.cache.insert(flow, &verdict);
+        let verdict = current.evaluate(flow);
+        current.cache.insert(flow, &verdict);
         verdict
     }
 
     /// Решение без обращения к кэшу — им пользуется экран проверки.
     pub fn evaluate(&self, flow: &FlowContext) -> Verdict {
-        let target = flow.as_match_target();
-        let active = self.active();
-
-        if let Some(rule) = self.rules.load().first_match(&target) {
-            return Verdict::by_rule(rule.action.resolve(&active), rule.id.clone(), &rule.name);
-        }
-
-        Verdict::by_mode(default_decision(self.mode(), &active))
+        self.current.load().evaluate(flow)
     }
 
     /// Сбрасывает кэш решений.
     pub fn invalidate(&self) {
-        self.cache.clear();
+        self.current
+            .rcu(|old| Snapshot::new(Arc::clone(&old.rules), old.mode, old.active.clone()));
     }
 }
 
@@ -300,6 +326,19 @@ mod tests {
 
         let verdict = router.resolve(&flow("1.2.3.4:443", None, None));
         assert_eq!(verdict.decision, ResolvedDecision::Direct);
+    }
+
+    #[test]
+    fn a_late_direct_decision_cannot_bypass_a_new_block_policy() {
+        let router = router(TunnelMode::Direct, json!([]));
+        let flow = flow("1.2.3.4:443", None, None);
+        let in_flight = router.current.load();
+        let old_verdict = in_flight.evaluate(&flow);
+
+        router.install_rules(RuleSet::empty(), TunnelMode::Block);
+        in_flight.cache.insert(&flow, &old_verdict);
+
+        assert_eq!(router.resolve(&flow).decision, ResolvedDecision::Block);
     }
 
     #[test]

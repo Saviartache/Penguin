@@ -14,35 +14,27 @@ pub fn get_config(engine: &Arc<Engine>) -> Response {
     Response::Config(Box::new((*engine.config()).clone()))
 }
 
-/// Принимает настройки: пишет на диск и применяет.
-///
-/// Порядок: проверка, запись, применение. Непроверенное нельзя применять
-/// частично, а применённое без записи пропадёт после перезапуска.
+/// Сначала сборка правил, затем запись и публикация.
 pub fn set_config(
     engine: &Arc<Engine>,
     store: &penguin_config::ConfigStore,
     config: penguin_config::RootConfig,
 ) -> Response {
-    if let Err(err) = penguin_config::validate::validate(&config) {
-        return Response::error(err, true);
-    }
-
-    if let Err(err) = store.save(&config) {
-        // Не записалось — не применяем
-        tracing::error!(%err, "настройки не записаны");
-        return Response::error(err, true);
-    }
-
-    // Журнал ведёт служба, а не движок
-    crate::logging::set_level(config.app.log_level);
-
-    match engine.reload(config) {
-        Ok(()) => Response::Ok,
+    let update = match engine.prepare_reload(config) {
+        Ok(update) => update,
         Err(err) => {
-            let needs_user_action = err.needs_user_action();
-            Response::error(err, needs_user_action)
+            tracing::warn!(stage = "compile", "правила отклонены");
+            return Response::error(err, true);
         }
+    };
+    if let Err(err) = store.save(update.config()) {
+        tracing::error!(stage = "persist", "настройки не записаны");
+        return Response::error(err, true);
     }
+    let level = update.config().app.log_level;
+    update.apply();
+    crate::logging::set_level(level);
+    Response::Ok
 }
 
 /// Сколько ждать ответа при проверке.
@@ -175,11 +167,10 @@ mod tests {
     }
 
     /// Настоящее хранилище во временном каталоге.
-    fn store(tag: &str) -> penguin_config::ConfigStore {
-        let dir =
-            std::env::temp_dir().join(format!("penguin-handler-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        penguin_config::ConfigStore::new(penguin_config::Paths::rooted(dir))
+    fn store() -> (tempfile::TempDir, penguin_config::ConfigStore) {
+        let dir = tempfile::tempdir().expect("каталог");
+        let store = penguin_config::ConfigStore::new(penguin_config::Paths::rooted(dir.path()));
+        (dir, store)
     }
 
     #[test]
@@ -196,7 +187,7 @@ mod tests {
         let mut config = RootConfig::default();
         config.network.tun.mtu = 9000;
 
-        let store = store("broken");
+        let (_dir, store) = store();
         assert!(set_config(&engine, &store, config).is_error());
         assert!(
             !store.paths().config_file().exists(),
@@ -205,14 +196,44 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_rejected_by_the_router_never_replaces_the_saved_settings() {
+        let engine = engine();
+        let (_dir, store) = store();
+        let original = RootConfig::default();
+        store.save(&original).expect("previous settings");
+        let mut invalid = original.clone();
+        invalid.routing.rules = serde_json::from_value(serde_json::json!([
+            { "id": "bad", "when": { "dest_ip": ["invalid CIDR"] }, "action": "block" }
+        ]))
+        .expect("rule");
+        assert!(set_config(&engine, &store, invalid).is_error());
+        assert_eq!(*engine.config(), original);
+        assert_eq!(store.load().expect("previous settings"), original);
+    }
+
+    #[test]
+    fn failed_write_keeps_live_rules_unchanged() {
+        let engine = engine();
+        let temp = tempfile::tempdir().expect("directory");
+        let blocked = temp.path().join("not-a-directory");
+        std::fs::write(&blocked, "obstruction").expect("file");
+        let store = penguin_config::ConfigStore::new(penguin_config::Paths::rooted(blocked));
+        let mut changed = RootConfig::default();
+        changed.routing.mode = penguin_config::schema::routing::TunnelMode::Block;
+        assert!(set_config(&engine, &store, changed).is_error());
+        assert_eq!(engine.router().mode(), RootConfig::default().routing.mode);
+        assert_eq!(*engine.config(), RootConfig::default());
+    }
+
+    #[test]
     fn good_config_is_accepted() {
-        let store = store("good");
+        let (_dir, store) = store();
         assert!(!set_config(&engine(), &store, RootConfig::default()).is_error());
     }
 
     #[test]
     fn accepted_settings_reach_the_disk() {
-        let store = store("saved");
+        let (_dir, store) = store();
         let mut config = RootConfig::default();
         config.network.kill_switch = false;
 
@@ -220,8 +241,6 @@ mod tests {
 
         let back = store.load().expect("записанное читается");
         assert!(!back.network.kill_switch, "правка не дошла до файла");
-
-        let _ = std::fs::remove_dir_all(store.paths().config_dir());
     }
 
     #[tokio::test]

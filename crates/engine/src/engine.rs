@@ -3,7 +3,6 @@
 //! Единственный владелец тоннеля: настройки, маршрутизатор, направления,
 //! платформа. `disconnect` откатывает всё в обратном порядке.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -29,6 +28,10 @@ use crate::pipeline::Pipeline;
 use crate::pipeline::live::LiveFlows;
 use crate::state::StateMachine;
 use crate::tunnel::TunnelSession;
+
+mod reload;
+
+pub use reload::PreparedReload;
 
 /// Шаг между замерами скорости (шаг графика в окне).
 const METRICS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
@@ -139,13 +142,6 @@ impl Engine {
         self.config.load_full()
     }
 
-    /// Загружает базу GeoIP и пересобирает правила: страны начинают совпадать.
-    pub fn load_geoip(&self, path: &Path) -> EngineResult<()> {
-        let database = GeoIpDatabase::open(path).map_err(EngineError::GeoIp)?;
-        *self.geoip.lock() = Some(database);
-        self.reload((*self.config()).clone())
-    }
-
     /// Каталог i2pd службы: исполняемый файл, данные, журнал.
     pub fn use_i2pd(&self, home: std::path::PathBuf) {
         #[cfg(feature = "i2p")]
@@ -180,12 +176,6 @@ impl Engine {
             Err(EngineError::Protocol(
                 penguin_proto::error::ProtocolError::Unsupported("I2P в этой сборке"),
             ))
-        }
-    }
-
-    fn compile_context(&self) -> CompileContext {
-        CompileContext {
-            geoip: self.geoip.lock().clone(),
         }
     }
 
@@ -370,30 +360,6 @@ impl Engine {
         self.events
             .emit(Event::log(LogLevel::Info, "тоннель опущен"));
         result
-    }
-
-    /// Заменяет настройки на лету, не перезапуская тоннель; соединения, которые новые
-    /// правила ведут иначе, обрываются — приложения тут же откроют их заново.
-    pub fn reload(&self, config: RootConfig) -> EngineResult<()> {
-        self.router
-            .replace_rules(&config.routing, &self.compile_context())
-            .map_err(EngineError::Router)?;
-
-        let revoked = self
-            .flows
-            .revise(|flow| self.router.evaluate(flow).decision);
-        if revoked > 0 {
-            self.events.emit(Event::log(
-                LogLevel::Info,
-                format!("соединений под изменёнными правилами пересоздаётся: {revoked}"),
-            ));
-        }
-
-        let count = self.router.rule_count();
-        self.config.store(Arc::new(config));
-        self.events.emit(Event::RulesReloaded { count });
-        tracing::info!(count, "правила пересобраны");
-        Ok(())
     }
 
     /// Выбирает профиль.
