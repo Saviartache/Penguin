@@ -2,22 +2,20 @@
 
 use iced::window::icon;
 
-fn assert_orbit(rgba: &[u8], width: u32, opaque: bool) {
+fn assert_penguin(rgba: &[u8], width: u32, mark: usize) {
     let pixels = rgba.as_chunks::<4>().0;
     let w = width as usize;
-    let pixel = |x, y| pixels[(w * y / 16) * w + w * x / 16];
-    let [red, green, blue, alpha] = pixel(5, 4);
-    assert!(red > green && green > blue && alpha == 255, "диск {w}px");
-    let [red, _, blue, alpha] = pixel(12, 10);
-    assert!(blue > red && alpha == 255, "дуга {w}px");
-    // Даже при 16 px между диском и дугой остаётся просвет по обеим осям.
-    for gap in [pixel(8, 4), pixel(5, 7)] {
-        if opaque {
-            assert!(gap[..3].iter().all(|&channel| channel > 230));
-        } else {
-            assert!(gap[3] < 32, "просвет {w}px");
-        }
+    let at = |v: usize| ((w - mark) * 128 + mark * v) / 256;
+    let pixel = |x, y| pixels[at(y) * w + at(x)];
+    assert_eq!(pixel(222, 165), [255; 4], "белый глаз {w}px");
+    for (x, y) in [(176, 128), (108, 159)] {
+        let [red, _, blue, alpha] = pixel(x, y);
+        assert!(
+            blue > 155 && red < 100 && alpha == 255,
+            "спина и ласта {w}px"
+        );
     }
+    assert_eq!(pixel(44, 46), pixels[0], "просвет над хвостом {w}px");
 }
 
 #[test]
@@ -37,7 +35,7 @@ fn windows_has_small_dpi_steps_and_a_large_window_icon() {
             .expect("PNG в ICO")
             .into_raw();
         assert_eq!((size.width, size.height), (side, side));
-        assert_orbit(&rgba, side, false);
+        assert_penguin(&rgba, side, side as usize);
     }
     let (rgba, size) = icon::from_file_data(ico, None).expect("ICO").into_raw();
     assert_eq!((size.width, size.height), (256, 256));
@@ -46,13 +44,20 @@ fn windows_has_small_dpi_steps_and_a_large_window_icon() {
 
 #[test]
 fn macos_masks_its_own_corners_and_linux_preserves_alpha() {
-    let mac = include_bytes!("../../../assets/icon-macos.png");
-    let linux = include_bytes!("../../../assets/icon.png");
-    let (rgba, size) = icon::from_file_data(mac, None).expect("macOS").into_raw();
-    assert_eq!((size.width, size.height), (1024, 1024));
-    assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-    assert_orbit(&rgba, size.width, true);
+    let frames: [(u32, &[u8]); 4] = [
+        (16, include_bytes!("../../../assets/icon-macos-16.png")),
+        (32, include_bytes!("../../../assets/icon-macos-32.png")),
+        (64, include_bytes!("../../../assets/icon-macos-64.png")),
+        (1024, include_bytes!("../../../assets/icon-macos.png")),
+    ];
+    for (side, png) in frames {
+        let (rgba, size) = icon::from_file_data(png, None).expect("macOS").into_raw();
+        assert_eq!((size.width, size.height), (side, side));
+        assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        assert_penguin(&rgba, side, side as usize * 13 / 16);
+    }
 
+    let linux = include_bytes!("../../../assets/icon.png");
     let (rgba, size) = icon::from_file_data(linux, None).expect("Linux").into_raw();
     assert_eq!(size.width, size.height);
     assert!(size.width >= 512);
@@ -60,20 +65,20 @@ fn macos_masks_its_own_corners_and_linux_preserves_alpha() {
     assert_eq!(rgba[rgba.len() - 1], 0);
     let center = (size.width as usize / 2) * (size.width as usize + 1);
     assert_eq!(rgba[4 * center + 3], 255);
-    assert_orbit(&rgba, size.width, false);
+    assert_penguin(&rgba, size.width, size.width as usize);
 }
 
 #[test]
-fn tray_template_preserves_the_disc_and_crescent() {
+fn tray_template_preserves_the_flippers_and_eye() {
     let png = include_bytes!("../../../assets/tray.png");
     let (rgba, size) = icon::from_file_data(png, None).expect("tray").into_raw();
     assert_eq!((size.width, size.height), (64, 64));
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
     let alpha = |x: usize, y: usize| rgba[(y * 64 + x) * 4 + 3];
-    for (x, y) in [(20, 16), (48, 36), (32, 54)] {
+    for (x, y) in [(44, 18), (45, 33), (25, 40)] {
         assert_eq!(alpha(x, y), 255, "знак ({x}, {y})");
     }
-    for (x, y) in [(0, 0), (32, 16), (20, 28), (10, 58), (63, 63)] {
+    for (x, y) in [(0, 0), (26, 13), (55, 41), (32, 53), (63, 63)] {
         assert_eq!(alpha(x, y), 0, "просвет ({x}, {y})");
     }
 }

@@ -157,9 +157,12 @@ icns() {
     iconset="$(mktemp -d)/penguin.iconset"
     mkdir -p "$iconset" || return 1
 
-    # Набор размеров задан Apple. Чего в нём нет, то система дорисовывает сама
-    # и хуже, чем `sips`.
-    for size in 16 32 128 256 512; do
+    # На маленьких размерах глаз привязан к пикселю, при уменьшении он тускнеет.
+    cp assets/icon-macos-16.png "$iconset/icon_16x16.png" || return 1
+    cp assets/icon-macos-32.png "$iconset/icon_16x16@2x.png" || return 1
+    cp assets/icon-macos-32.png "$iconset/icon_32x32.png" || return 1
+    cp assets/icon-macos-64.png "$iconset/icon_32x32@2x.png" || return 1
+    for size in 128 256 512; do
         sips -z "$size" "$size" assets/icon-macos.png \
             --out "$iconset/icon_${size}x${size}.png" > /dev/null 2>&1 || return 1
         sips -z "$((size * 2))" "$((size * 2))" assets/icon-macos.png \

@@ -1,63 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
   <title>Penguin</title>
   <defs>
-    <linearGradient id="sun" x1=".26" y1=".04" x2=".71" y2=".97">
-      <stop stop-color="#ffe24c"/>
-      <stop offset=".52" stop-color="#fc9a2c"/>
-      <stop offset="1" stop-color="#f86114"/>
+    <linearGradient id="tail" x1=".94" y1=".17" x2=".19" y2=".97">
+      <stop stop-color="#71fffa"/>
+      <stop offset=".43" stop-color="#10bcff"/>
+      <stop offset=".84" stop-color="#1650ff"/>
+      <stop offset="1" stop-color="#3717da"/>
     </linearGradient>
-    <linearGradient id="base" gradientUnits="userSpaceOnUse" x1="84" y1="410" x2="473" y2="259">
-      <stop stop-color="#db20af"/>
-      <stop offset=".45" stop-color="#750ab2"/>
-      <stop offset=".79" stop-color="#210aaf"/>
-      <stop offset="1" stop-color="#2018d2"/>
+    <linearGradient id="deep" x1=".18" y1=".72" x2=".79" y2=".1">
+      <stop stop-color="#3010c5"/>
+      <stop offset=".49" stop-color="#1235de"/>
+      <stop offset="1" stop-color="#001f82"/>
     </linearGradient>
-    <linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="300" y1="413" x2="319" y2="518">
-      <stop stop-color="#3810eb" stop-opacity="0"/>
-      <stop offset="1" stop-color="#4015f3" stop-opacity=".48"/>
+    <linearGradient id="polar" x1=".03" y1=".1" x2=".86" y2=".94">
+      <stop stop-color="#92fff9"/>
+      <stop offset=".24" stop-color="#25dcff"/>
+      <stop offset=".62" stop-color="#008aff"/>
+      <stop offset="1" stop-color="#2540f2"/>
     </linearGradient>
-    <linearGradient id="outer" gradientUnits="userSpaceOnUse" x1="255" y1="422" x2="507" y2="203">
-      <stop stop-color="#b40993"/>
-      <stop offset=".43" stop-color="#d412e0"/>
-      <stop offset=".85" stop-color="#8012fc"/>
-      <stop offset="1" stop-color="#5010e8"/>
+    <linearGradient id="ice" x1=".7" y1=".27" x2=".12" y2=".9">
+      <stop stop-color="#cdfaff"/>
+      <stop offset=".53" stop-color="#7eeaff"/>
+      <stop offset="1" stop-color="#1aa8fa"/>
     </linearGradient>
-    <radialGradient id="inner" gradientUnits="userSpaceOnUse" cx="30" cy="228" r="418">
-      <stop stop-color="#ff8842"/>
-      <stop offset=".38" stop-color="#ef437f"/>
-      <stop offset=".66" stop-color="#bd16c1"/>
-      <stop offset="1" stop-color="#460aca"/>
-    </radialGradient>
-    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="270" y1="20" x2="235" y2="357">
-      <stop stop-color="#4209cd"/>
-      <stop offset=".56" stop-color="#510abd" stop-opacity="0"/>
-      <stop offset=".7" stop-color="#a6118a" stop-opacity="0"/>
-      <stop offset="1" stop-color="#570047" stop-opacity=".36"/>
+    <linearGradient id="flipper" x1=".18" y1="0" x2=".89" y2=".94">
+      <stop stop-color="#69fffc"/>
+      <stop offset=".4" stop-color="#00b6ff"/>
+      <stop offset="1" stop-color="#3033f4"/>
     </linearGradient>
-    <linearGradient id="front" gradientUnits="userSpaceOnUse" x1="43" y1="219" x2="223" y2="431">
-      <stop stop-color="#ffd151"/>
-      <stop offset=".36" stop-color="#fd923d"/>
-      <stop offset=".72" stop-color="#fa517f"/>
-      <stop offset="1" stop-color="#e506aa"/>
-    </linearGradient>
-    <path id="curl" d="M0 0H323C511 92 408 282 195 354L0 317Z"/>
-    <clipPath id="arc">
-      <path d="M222 4C234 2 245 1 257 1C396 1 508 116 508 257
-        C508 397 395 510 254 510C116 510 4 400 4 266
-        C4 240 10 216 21 194C37 254 82 283 143 283
-        C225 283 310 198 310 118C310 62 276 21 222 4Z"/>
-    </clipPath>
   </defs>
   <!-- Для macOS знак занимает 832 px по центру непрозрачного холста #f6f7fb. -->
-  <circle cx="151" cy="116" r="74" fill="url(#sun)"/>
-  <g clip-path="url(#arc)">
-    <rect width="512" height="512" fill="url(#base)"/>
-    <rect width="512" height="512" fill="url(#shade)"/>
-    <path fill="url(#outer)" d="M0 0H505C529 125 514 270 369 373
-      C265 428 144 374 0 304Z"/>
-    <use href="#curl" fill="url(#inner)"/>
-    <use href="#curl" fill="url(#fold)"/>
-    <path fill="url(#front)" d="M0 102Q10 162 21 194C57 308 234 399 369 373
-      C276 431 143 461 48 413H0Z"/>
+  <g transform="translate(135 148) rotate(63) scale(.93) translate(-128 -127)">
+    <path fill="url(#tail)" d="M46 163C68 109 78 53 53 6C97 19 120 73 111 125Z"/>
+    <path fill="url(#deep)" d="M11 202C40 185 50 162 63 123C84 67 110 26 162 26
+      C184 26 198 34 205 39C210 43 215 49 218 55L251 58L218 83C210 112 194 134 167 151
+      C134 172 76 189 11 202Z"/>
+    <path fill="url(#polar)" d="M11 202C35 187 47 161 59 122C77 64 108 23 162 23
+      C179 23 194 29 205 39C158 22 121 57 99 104C79 147 50 183 11 202Z"/>
+    <path fill="url(#ice)" d="M11 202C72 182 128 136 153 94C168 70 187 64 218 83
+      C207 143 163 178 96 190Q49 198 11 202Z"/>
+    <path fill="url(#flipper)" d="M148 103C148 158 130 207 61 244
+      C84 206 91 171 100 140C107 119 119 106 148 103Z"/>
+    <path fill="#045ac8" d="M218 55L251 58L203 72Z"/>
   </g>
+  <!-- Для ICO и малых кадров macOS глаз по центру пикселя, радиус не меньше 0,8 px. -->
+  <circle cx="222.06" cy="165.22" r="5.77" fill="#fff"/>
 </svg>
