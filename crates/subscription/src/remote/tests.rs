@@ -10,8 +10,8 @@ const URL: &str = "https://sub.example.org/secret?key=secret";
 const HWID: &str = "0123456789abcdef";
 const DEVICE: DeviceInfo<'_> = DeviceInfo {
     hwid: HWID,
-    model: "MacBookPro18,1 (M1 Pro)",
-    os_version: "15.1",
+    model: "Pingwin-Mac-YGFOZJ7Y",
+    os_version: "27.2.1",
 };
 
 #[test]
@@ -24,12 +24,18 @@ fn identity_is_optional_sensitive_and_sent_exactly_once() {
     assert!(headers["x-hwid"].is_sensitive());
     assert!(headers.contains_key("x-device-os"));
     assert_eq!(headers["x-device-model"], DEVICE.model);
+    assert!(headers["x-device-model"].is_sensitive());
     assert_eq!(headers["x-ver-os"], DEVICE.os_version);
     assert!(!headers.contains_key("cookie"));
     assert!(!format!("{headers:?}").contains(HWID));
+    assert!(!format!("{headers:?}").contains(DEVICE.model));
     let cookie = build(Client::KoalaClash, URL, Some(DEVICE), true).expect("cookie");
     assert_eq!(cookie.headers()["cookie"], HWID);
+    assert_eq!(cookie.headers()["x-device-model"], DEVICE.model);
     assert!(!cookie.headers().contains_key("x-hwid"));
+    let legacy = build(Client::Happ, URL, Some(DEVICE), false).expect("legacy");
+    assert_eq!(legacy.headers()["x-device-model"], DEVICE.model);
+    assert_eq!(legacy.headers()["x-hwid"], HWID);
     let anonymous = build(Client::Happ, URL, None, true).expect("anonymous");
     assert!(
         anonymous.headers()["user-agent"]
