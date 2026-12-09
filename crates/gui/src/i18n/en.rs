@@ -110,7 +110,6 @@ pub static STRINGS: Strings = Strings {
     import_conf_failed: ".conf not imported",
     protocol_unknown: "This build does not know the protocol: its fields live in the settings file.                        You can rename the profile here — the rest is kept as it is.",
     deploy_server: "Deploy server",
-    deploy: "Deploy",
     cancel: "Cancel",
     ssh_port: "SSH port",
     ssh_user: "SSH user",

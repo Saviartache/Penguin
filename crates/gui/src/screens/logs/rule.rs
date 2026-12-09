@@ -1,8 +1,8 @@
 //! Окно «Правило для соединения»: что ловить, в какую группу и куда.
 //!
 //! Сверху — соединение и нынешнее решение, под чертой — сетка: подписи одной
-//! колонкой слева, выбор справа, по строке на вопрос; под второй чертой —
-//! ответ. Группа стоит перед «куда»: у существующей группы действие своё и
+//! колонкой слева, выбор справа, по строке на вопрос.
+//! Группа стоит перед «куда»: у существующей группы действие своё и
 //! показано словом, выбирают его только новой.
 
 use iced::theme::Palette;
@@ -10,7 +10,7 @@ use iced::widget::{Space, text};
 use iced::{Alignment, Element, Length};
 use uikit::layout::{Flex, gap};
 use uikit::tokens::type_scale;
-use uikit::widgets::{ButtonVariant, Checkbox, Modal, Select, modal};
+use uikit::widgets::{ButtonVariant, Checkbox, Modal, Select};
 
 use crate::app::message::{LogsMessage, Message};
 use crate::app::state::State;
@@ -56,24 +56,22 @@ pub fn view<'a>(state: &'a State, window: &'a FlowRule) -> Element<'a, Message> 
         .gap(gap::SM)
         .build();
 
-    // Зазоры скромные: окно приложения в 600 точек, и выросшая панель сминала бы
-    // кнопки, как когда-то окно группы.
     let form = Flex::col()
         .push_auto(connection(state, window))
         .push_auto(table::divider(palette))
         .push_auto(grid)
-        .push_auto(table::divider(palette))
-        .push_auto(answer(window))
         .gap(gap::MD)
         .build();
 
-    Modal::new(form)
+    let mut modal = Modal::new(form)
         .title(strings.flow_rule)
         .max_width(WIDTH)
         .on_close(Message::Logs(LogsMessage::RuleClosed))
-        .on_backdrop(Message::Logs(LogsMessage::RuleClosed))
-        .build()
-        .into()
+        .on_backdrop(Message::Logs(LogsMessage::RuleClosed));
+    if !window.is_empty() {
+        modal = modal.on_enter(Message::Logs(LogsMessage::RuleSaved));
+    }
+    modal.into()
 }
 
 /// Соединение и нынешнее решение: что именно меняют.
@@ -246,21 +244,6 @@ fn actions<'a>(current: Action) -> Element<'a, Message> {
         );
     }
     row.gap(gap::SM).build()
-}
-
-/// Ответ окна; ловить нечего — кнопка не нажимается.
-fn answer<'a>(window: &FlowRule) -> Element<'a, Message> {
-    let mut add = ui::button(ButtonVariant::Primary, crate::i18n::s().add);
-    if !window.is_empty() {
-        add = add.on_press(Message::Logs(LogsMessage::RuleSaved));
-    }
-    Flex::row()
-        .push(ui::spring())
-        .push_auto(modal::line(">"))
-        .push_auto(add)
-        .gap(gap::SM)
-        .align(Alignment::Center)
-        .build()
 }
 
 #[cfg(test)]

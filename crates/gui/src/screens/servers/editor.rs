@@ -4,6 +4,7 @@
 //! есть только у протоколов со ссылками. Подсказки стоят внутри поля, не под ним.
 
 use iced::Element;
+use iced::keyboard::{Modifiers, key::Named};
 use uikit::layout::{Flex, gap};
 use uikit::tokens::type_scale;
 use uikit::widgets::{Checkbox, Modal, Select, TextInput};
@@ -60,23 +61,21 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     let mut modal = Modal::new(content)
         .title(title(draft))
         .max_width(WIDTH)
-        .action(
-            crate::i18n::s().save,
-            Message::Servers(ServersMessage::EditorSubmitted),
-        )
+        .on_enter(Message::Servers(ServersMessage::EditorSubmitted))
         .on_close(Message::Servers(ServersMessage::EditorClosed))
         .on_backdrop(Message::Servers(ServersMessage::EditorClosed));
 
     if crate::app::update::deploy::offers_deploy(draft) {
-        modal = modal.action(
-            crate::i18n::s().deploy_server,
+        modal = modal.shortcut(
+            Modifiers::ALT,
+            Named::F2,
             Message::Servers(ServersMessage::Deploy(DeployMessage::Opened)),
         );
     }
 
-    // Удаление — у существующего профиля и последним в ряду.
+    // Удаление без подтверждения оставляем явным нажатием.
     if let Some(id) = &draft.id {
-        modal = modal.action(
+        modal = modal.frame_action(
             crate::i18n::s().remove,
             Message::Servers(ServersMessage::Removed(id.clone())),
         );

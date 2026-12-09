@@ -31,7 +31,6 @@ pub fn view(state: &State) -> Element<'_, Message> {
                 .on_input(|value| {
                     Message::SplitTunnel(SplitTunnelMessage::ProbeDestinationChanged(value))
                 })
-                .on_submit(Message::SplitTunnel(SplitTunnelMessage::ProbeRequested))
                 .build(),
             grow(3),
         )
@@ -40,7 +39,6 @@ pub fn view(state: &State) -> Element<'_, Message> {
                 .on_input(|value| {
                     Message::SplitTunnel(SplitTunnelMessage::ProbeProcessChanged(value))
                 })
-                .on_submit(Message::SplitTunnel(SplitTunnelMessage::ProbeRequested))
                 .build(),
             grow(2),
         )
@@ -62,10 +60,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 
     // Пустой адрес — не запрос.
     if !probe.probe_destination.trim().is_empty() {
-        modal = modal.action(
-            crate::i18n::s().probe,
-            Message::SplitTunnel(SplitTunnelMessage::ProbeRequested),
-        );
+        modal = modal.on_enter(Message::SplitTunnel(SplitTunnelMessage::ProbeRequested));
     }
 
     modal.build().into()

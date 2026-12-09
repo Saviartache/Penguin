@@ -29,10 +29,9 @@ pub fn view<'a>(state: &'a State, deploy: &'a Deploy) -> Element<'a, Message> {
     let cancel = message(DeployMessage::Cancelled);
 
     let modal = match &deploy.progress {
-        Some(progress) => Modal::new(stages(state, progress)).action(strings.cancel, cancel),
+        Some(progress) => Modal::new(stages(state, progress)).frame_action(strings.cancel, cancel),
         None => Modal::new(form(state, deploy))
-            .action(strings.deploy, message(DeployMessage::Started))
-            .action(strings.cancel, cancel.clone())
+            .on_enter(message(DeployMessage::Started))
             .on_close(cancel.clone())
             .on_backdrop(cancel),
     };

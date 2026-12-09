@@ -1,4 +1,4 @@
-//! Модальное окно обновления: что найдено и кнопка установить.
+//! Модальное окно обновления: найденная версия и установка по Enter.
 //!
 //! Узкое, чтобы помещаться и в компактное окно: показывается поверх любого вида.
 
@@ -26,10 +26,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .on_backdrop(Message::Update(UpdateMessage::Dismissed));
 
     if matches!(status, UpdateStatus::Available(_)) {
-        modal = modal.action(
-            crate::i18n::s().update_install,
-            Message::Update(UpdateMessage::Install),
-        );
+        modal = modal.on_enter(Message::Update(UpdateMessage::Install));
     }
 
     modal.build().into()

@@ -110,7 +110,6 @@ pub static STRINGS: Strings = Strings {
     import_conf_failed: "Файл .conf не разобран",
     protocol_unknown: "Этой сборке протокол неизвестен: его поля правятся файлом настроек. Здесь можно                        сменить имя — остальное сохранится как есть.",
     deploy_server: "Развернуть сервер",
-    deploy: "Развернуть",
     cancel: "Отмена",
     ssh_port: "Порт SSH",
     ssh_user: "Пользователь SSH",

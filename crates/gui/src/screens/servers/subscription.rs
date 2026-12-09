@@ -123,14 +123,11 @@ pub(super) fn editor<'a>(state: &'a State, draft: &'a SubscriptionEditor) -> Ele
     let mut modal = Modal::new(content.build()).title(title).max_width(740.0);
     if !state.servers.subscription_busy {
         if state.connection.online && (!new || !state.servers.subscription_key.trim().is_empty()) {
-            modal = modal.action(strings.save, Message::Servers(Action::SubscriptionSubmit));
+            modal = modal.on_enter(Message::Servers(Action::SubscriptionSubmit));
         }
         modal = modal.on_backdrop(close.clone());
     }
-    modal
-        .action(strings.cancel, close.clone())
-        .on_close(close)
-        .into()
+    modal.on_close(close).into()
 }
 
 pub(super) fn confirm<'a>(state: &'a State, id: &str) -> Element<'a, Message> {
@@ -155,16 +152,9 @@ pub(super) fn confirm<'a>(state: &'a State, id: &str) -> Element<'a, Message> {
         .title(strings.remove)
         .tone(Tone::Danger);
     if state.connection.online && !state.servers.subscription_busy {
-        modal = modal.action(
-            strings.remove,
-            Message::Servers(Action::SubscriptionRemove(id.into())),
-        );
+        modal = modal.on_enter(Message::Servers(Action::SubscriptionRemove(id.into())));
     }
-    modal
-        .action(strings.cancel, cancel.clone())
-        .on_close(cancel.clone())
-        .on_backdrop(cancel)
-        .into()
+    modal.on_close(cancel.clone()).on_backdrop(cancel).into()
 }
 
 #[cfg(test)]

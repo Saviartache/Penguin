@@ -201,10 +201,8 @@ pub struct Strings {
     pub protocol_unknown: &'static str,
 
     // --- развёртывание сервера Pingwin ---
-    /// Кнопка редактора и заголовок окна развёртывания.
+    /// Заголовок окна развёртывания.
     pub deploy_server: &'static str,
-    /// Начать развёртывание.
-    pub deploy: &'static str,
     /// Отмена.
     pub cancel: &'static str,
     /// Порт SSH.
@@ -815,7 +813,6 @@ mod tests {
                 table.import_conf_failed,
                 table.protocol_unknown,
                 table.deploy_server,
-                table.deploy,
                 table.cancel,
                 table.ssh_port,
                 table.ssh_user,

@@ -15,7 +15,7 @@ use penguin_core::network::Network;
 use penguin_ipc::schema::AppInfo;
 use uikit::layout::{Flex, gap};
 use uikit::tokens::type_scale;
-use uikit::widgets::{Button, ButtonVariant, Checkbox, Modal, TextInput, modal};
+use uikit::widgets::{Button, ButtonVariant, Checkbox, Modal, TextInput};
 
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
@@ -68,13 +68,16 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     };
 
     // `Esc` и нажатие мимо панели — «Отмена».
-    Modal::new(form)
+    let mut modal = Modal::new(form)
         .title(title)
         .max_width(WIDTH)
         .on_close(Message::SplitTunnel(SplitTunnelMessage::EditorClosed))
-        .on_backdrop(Message::SplitTunnel(SplitTunnelMessage::EditorClosed))
-        .build()
-        .into()
+        .on_backdrop(Message::SplitTunnel(SplitTunnelMessage::EditorClosed));
+    // Без условий группа совпала бы со всем подряд.
+    if !draft.is_empty() {
+        modal = modal.on_enter(Message::SplitTunnel(SplitTunnelMessage::DraftSaved));
+    }
+    modal.into()
 }
 
 /// Подпись раздела над его полем.
@@ -143,10 +146,7 @@ fn traffic<'a>(draft: &Draft) -> Element<'a, Message> {
     row.gap(gap::SM).build()
 }
 
-/// Куда отправить: три кнопки, выбранная — акцентом; справа ответ окна.
-///
-/// Ответ не в подвале `Modal`: появляясь, подвал не влезал в окно и сминал
-/// форму. Здесь он стоит всегда, и высота формы от выбора не меняется.
+/// Куда отправить: три кнопки, выбранная — акцентом.
 fn actions<'a>(draft: &Draft) -> Element<'a, Message> {
     let mut row = Flex::row();
     for action in Action::ALL {
@@ -162,22 +162,7 @@ fn actions<'a>(draft: &Draft) -> Element<'a, Message> {
         );
     }
 
-    let strings = crate::i18n::s();
-    let label = match draft.index {
-        Some(_) => strings.save,
-        None => strings.add_rule,
-    };
-    // Без условий группа совпала бы со всем подряд — ответа нет.
-    let mut answer = ui::button(ButtonVariant::Primary, label);
-    if !draft.is_empty() {
-        answer = answer.on_press(Message::SplitTunnel(SplitTunnelMessage::DraftSaved));
-    }
-
-    row.push(ui::spring())
-        .push_auto(modal::line(">"))
-        .push_auto(answer)
-        .gap(gap::SM)
-        .build()
+    row.gap(gap::SM).build()
 }
 
 /// Список приложений с отметками и кнопкой выбора файла.
