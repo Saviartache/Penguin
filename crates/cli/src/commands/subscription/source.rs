@@ -30,7 +30,10 @@ fn parse_key(key: &str) -> Result<SubscriptionKey> {
 
 fn register(paths: &Paths, id: &str, key: &str) -> Result<Entry> {
     if key.starts_with("https://") {
-        return Ok(Entry::Https { url: key.into() });
+        return Ok(Entry::Https {
+            url: key.into(),
+            client: remote::Client::KoalaClash,
+        });
     }
     let _lock = lock_devices(paths)?;
     let mut store = load_devices(paths)?;
@@ -101,20 +104,25 @@ fn fetch(
                 .map_err(|_| anyhow::anyhow!("не удалось получить конфигурацию Amnezia"))?;
             (result.profiles, result.partial)
         }
-        Entry::Https { url } => {
+        Entry::Https { url, client } => {
             ensure!(feed::source_id(url) == id, "источник подписки изменился");
             ensure!(
                 !options.connect_event && options.country.is_none(),
                 "событие подключения и страна доступны только для Amnezia"
             );
-            let hwid = settings
+            let device = settings
                 .send_hwid
-                .then(penguin_platform::subscription_hwid)
+                .then(penguin_platform::subscription_device)
                 .transpose()
                 .map_err(|_| anyhow::anyhow!("не удалось определить HWID компьютера"))?;
             let response = remote::fetch(
+                *client,
                 url,
-                hwid.as_deref(),
+                device.as_ref().map(|device| remote::DeviceInfo {
+                    hwid: &device.hwid,
+                    model: &device.model,
+                    os_version: &device.os_version,
+                }),
                 settings.hwid_cookie && settings.send_hwid,
                 settings.timeout_secs,
             )?;

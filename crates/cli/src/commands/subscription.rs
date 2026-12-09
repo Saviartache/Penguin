@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use penguin_config::schema::profile::Profile;
 use penguin_config::{Paths, RootConfig};
-use penguin_subscription::{Device, Options};
+use penguin_subscription::{Device, Options, remote};
 use serde::{Deserialize, Serialize};
 
 use crate::args::SubscriptionCommand;
@@ -22,8 +22,15 @@ use crate::settings::Settings;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Entry {
-    Amnezia { device: Device, key: String },
-    Https { url: String },
+    Amnezia {
+        device: Device,
+        key: String,
+    },
+    Https {
+        url: String,
+        #[serde(default)]
+        client: remote::Client,
+    },
 }
 
 /// Файл-спутник: подписки по идентификатору.
@@ -216,6 +223,14 @@ mod tests {
         let mut profile = Profile::new(id, id, RawOutbound::new("wireguard", json!({})));
         profile.subscription = Some(sub.to_owned());
         profile
+    }
+
+    #[test]
+    fn existing_https_sources_keep_their_original_client_on_refresh() {
+        let legacy = json!({"url": "https://example.org/old"});
+        let entry: Entry = serde_json::from_value(legacy).expect("old subscription");
+        let saved = serde_json::to_value(entry).unwrap();
+        assert_eq!(saved["client"], "happ");
     }
 
     #[test]

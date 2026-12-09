@@ -72,7 +72,7 @@ impl Default for SubscriptionSettings {
             sort: SubscriptionSort::Original,
             send_hwid: true,
             hwid_cookie: false,
-            timeout_secs: 9,
+            timeout_secs: 20,
             updated_at: 0,
         }
     }

@@ -39,7 +39,7 @@ pub use build::stamp as build_stamp;
 pub use dns_settings::DnsOverride as DnsOverrideHandle;
 pub use elevate::run_elevated;
 pub use error::{PlatformError, PlatformResult};
-pub use hwid::subscription_hwid;
+pub use hwid::{SubscriptionDevice, subscription_device, subscription_hwid};
 pub use interface::default_route;
 pub use notification::notify_subscription_updated;
 pub use privilege::is_elevated;

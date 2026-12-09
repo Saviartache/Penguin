@@ -6,24 +6,58 @@ use ureq::http::{HeaderValue, Request, Uri};
 
 use super::{RemoteError, resolver};
 
-// Провайдеры выбирают Xray JSON по префиксу User-Agent.
-const USER_AGENT: &str = concat!("Happ/compatible Penguin/", env!("CARGO_PKG_VERSION"));
+/// По User-Agent поставщик выбирает формат и набор серверов.
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Client {
+    /// Подписки до появления поддержки Mihomo сохраняют прежний запрос Xray.
+    #[default]
+    Happ,
+    /// Заголовки Koala Clash из src/main/config/profile.ts и src/main/utils/userAgent.ts.
+    KoalaClash,
+}
+
+/// Данные устройства для одного запроса, включая его возможный повтор.
+#[derive(Clone, Copy)]
+pub struct DeviceInfo<'a> {
+    /// Стабильный идентификатор устройства.
+    pub hwid: &'a str,
+    /// Модель, которую пользователь увидит в панели поставщика.
+    pub model: &'a str,
+    /// Версия системы, если она доступна.
+    pub os_version: &'a str,
+}
 
 pub(super) fn build(
+    client: Client,
     url: &str,
-    hwid: Option<&str>,
+    device: Option<DeviceInfo<'_>>,
     cookie: bool,
 ) -> Result<Request<()>, RemoteError> {
+    let user_agent = match client {
+        Client::Happ => concat!("Happ/compatible Penguin/", env!("CARGO_PKG_VERSION")),
+        Client::KoalaClash => "koala-clash/1.6.1",
+    };
     let mut request = Request::get(https(url)?)
-        .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json, text/plain;q=0.9, */*;q=0.1")
-        .header("Accept-Encoding", "identity");
-    if let Some(id) = hwid {
+        .header("User-Agent", user_agent)
+        .header("Accept", "application/json, text/plain, */*")
+        .header("Accept-Encoding", "gzip, deflate");
+    if let Some(info) = device {
         let name = if cookie { "Cookie" } else { "x-hwid" };
         request = request
-            .header(name, device_id(id)?)
-            .header("x-device-os", device_os())
-            .header("x-device-model", std::env::consts::ARCH);
+            .header(name, device_id(info.hwid)?)
+            .header("x-device-os", device_os());
+        for (name, value) in [
+            ("x-ver-os", info.os_version),
+            ("x-device-model", info.model),
+        ] {
+            if !value.is_empty() {
+                let mut value =
+                    HeaderValue::from_str(value).map_err(|_| RemoteError::InvalidDevice)?;
+                value.set_sensitive(true);
+                request = request.header(name, value);
+            }
+        }
     }
     request.body(()).map_err(|_| RemoteError::Url)
 }

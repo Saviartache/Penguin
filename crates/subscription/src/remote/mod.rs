@@ -8,6 +8,7 @@ mod response;
 
 pub use client::fetch;
 pub use error::RemoteError;
+pub use request::{Client, DeviceInfo};
 pub use response::Response;
 
 #[cfg(test)]

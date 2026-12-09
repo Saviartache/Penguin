@@ -4,6 +4,9 @@ use std::io;
 
 use sha2::{Digest, Sha256};
 
+mod device;
+pub use device::{SubscriptionDevice, subscription_device};
+
 /// Возвращает HWID в формате Koala Clash. При сбое не занимает новый слот случайным ID.
 pub fn subscription_hwid() -> io::Result<String> {
     identifier(&machine_id()?)
@@ -30,21 +33,26 @@ fn identifier(raw: &str) -> io::Result<String> {
 }
 
 #[cfg(windows)]
-#[allow(unsafe_code, reason = "чтение системного MachineGuid через Win32")]
 fn machine_id() -> io::Result<String> {
+    registry_string(r"SOFTWARE\Microsoft\Cryptography", "MachineGuid").ok_or_else(unavailable)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code, reason = "чтение системных строк устройства через Win32")]
+fn registry_string(key: &str, name: &str) -> Option<String> {
     use windows::Win32::System::Registry::{
         HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW,
     };
-    use windows::core::w;
+    use windows::core::HSTRING;
 
-    let mut value = [0u16; 64];
+    let mut value = [0u16; 129];
     let mut size = size_of_val(&value) as u32;
     // SAFETY: размер указан в байтах, буфер выровнен под UTF-16, обе строки нуль-терминированы.
     let result = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
-            w!(r"SOFTWARE\Microsoft\Cryptography"),
-            w!("MachineGuid"),
+            &HSTRING::from(key),
+            &HSTRING::from(name),
             RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
             None,
             Some(value.as_mut_ptr().cast()),
@@ -52,13 +60,12 @@ fn machine_id() -> io::Result<String> {
         )
     };
     if !result.is_ok() {
-        return Err(unavailable());
+        return None;
     }
-    let end = value
-        .iter()
-        .position(|&unit| unit == 0)
-        .ok_or_else(unavailable)?;
-    String::from_utf16(&value[..end]).map_err(|_| unavailable())
+    let end = value.iter().position(|&unit| unit == 0)?;
+    String::from_utf16(&value[..end])
+        .ok()
+        .filter(|s| !s.is_empty())
 }
 
 #[cfg(target_os = "linux")]

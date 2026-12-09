@@ -1,5 +1,8 @@
 //! Доверяем только самому списку и подсказкам о названии и расписании.
 
+use std::io::Read;
+
+use flate2::read::{MultiGzDecoder, ZlibDecoder};
 use penguin_core::base64;
 use ureq::Body;
 use ureq::http::{HeaderMap, StatusCode};
@@ -24,17 +27,24 @@ pub(super) fn read(response: ureq::http::Response<Body>) -> Result<Response, Rem
     if parts.status != StatusCode::OK {
         return Err(RemoteError::Status(parts.status.as_u16()));
     }
-    let interval_hours = text(headers, "profile-update-interval")
+    if let Some(mime) = text(headers, "content-type").and_then(|v| v.split(';').next())
+        && ["text/html", "text/xml", "application/xml"]
+            .iter()
+            .any(|kind| mime.trim().eq_ignore_ascii_case(kind))
+    {
+        return Err(RemoteError::Html);
+    }
+    let interval_hours = metadata(headers, "profile-update-interval")
         .and_then(|value| value.parse().ok())
         .filter(|hours| (1..=168).contains(hours));
-    let title = text(headers, "profile-title").and_then(title);
-    // У ureq достижение самого лимита уже ошибка при следующем чтении EOF.
-    let body = body
-        .with_config()
-        .limit(MAX_BODY_BYTES as u64 + 1)
-        .read_to_vec()?;
-    if body.len() > MAX_BODY_BYTES {
-        return Err(RemoteError::TooLarge);
+    let title = metadata(headers, "profile-title").and_then(title);
+    let body = read_body(&mut body, text(headers, "content-encoding"))?;
+    let data = body.trim_ascii_start();
+    if data.is_empty() {
+        return Err(RemoteError::Empty);
+    }
+    if data.starts_with(b"<") {
+        return Err(RemoteError::Html);
     }
     Ok(Response {
         body,
@@ -43,10 +53,47 @@ pub(super) fn read(response: ureq::http::Response<Body>) -> Result<Response, Rem
     })
 }
 
+fn read_body(body: &mut Body, encoding: Option<&str>) -> Result<Vec<u8>, RemoteError> {
+    // Ограничиваем и сетевой поток, и результат распаковки.
+    let input = body.with_config().limit(MAX_BODY_BYTES as u64 + 1).reader();
+    match encoding {
+        Some(v) if v.eq_ignore_ascii_case("gzip") => bounded(MultiGzDecoder::new(input)),
+        Some(v) if v.eq_ignore_ascii_case("deflate") => bounded(ZlibDecoder::new(input)),
+        Some(v) if !v.eq_ignore_ascii_case("identity") => Err(RemoteError::Encoding),
+        _ => bounded(input),
+    }
+}
+
+fn bounded(input: impl Read) -> Result<Vec<u8>, RemoteError> {
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_BODY_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| match RemoteError::from(ureq::Error::from(err)) {
+            RemoteError::Timeout => RemoteError::BodyTimeout,
+            other => other,
+        })?;
+    if bytes.len() > MAX_BODY_BYTES {
+        return Err(RemoteError::TooLarge);
+    }
+    Ok(bytes)
+}
+
 fn text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     std::str::from_utf8(headers.get(name)?.as_bytes())
         .ok()
         .map(str::trim)
+}
+
+fn metadata<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    text(headers, name).or_else(|| {
+        let key = headers.keys().find(|key| {
+            key.as_str()
+                .strip_suffix(name)
+                .is_some_and(|prefix| prefix.ends_with('-'))
+        })?;
+        text(headers, key.as_str())
+    })
 }
 
 fn title(value: &str) -> Option<String> {
@@ -65,12 +112,13 @@ fn title(value: &str) -> Option<String> {
 }
 
 fn check_device(headers: &HeaderMap) -> Result<(), RemoteError> {
-    let set = |name| text(headers, name).is_some_and(|value| value.eq_ignore_ascii_case("true"));
-    if set("x-hwid-limit") || set("x-hwid-max-devices-reached") {
-        return Err(RemoteError::DeviceLimit);
-    }
+    let set = |name| metadata(headers, name).is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    // Remnawave также ставит общий x-hwid-limit при отказе принять HWID.
     if set("x-hwid-not-supported") {
         return Err(RemoteError::DeviceRequired);
+    }
+    if set("x-hwid-max-devices-reached") || set("x-hwid-limit") {
+        return Err(RemoteError::DeviceLimit);
     }
     Ok(())
 }

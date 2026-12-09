@@ -8,21 +8,41 @@ use crate::feed::MAX_BODY_BYTES;
 
 const URL: &str = "https://sub.example.org/secret?key=secret";
 const HWID: &str = "0123456789abcdef";
+const DEVICE: DeviceInfo<'_> = DeviceInfo {
+    hwid: HWID,
+    model: "MacBookPro18,1 (M1 Pro)",
+    os_version: "15.1",
+};
 
 #[test]
 fn identity_is_optional_sensitive_and_sent_exactly_once() {
-    let standard = build(URL, Some(HWID), false).expect("request");
+    let standard = build(Client::KoalaClash, URL, Some(DEVICE), false).expect("request");
     let headers = standard.headers();
+    assert_eq!(headers["user-agent"], "koala-clash/1.6.1");
+    assert_eq!(headers["accept"], "application/json, text/plain, */*");
     assert_eq!(headers["x-hwid"], HWID);
     assert!(headers["x-hwid"].is_sensitive());
     assert!(headers.contains_key("x-device-os"));
+    assert_eq!(headers["x-device-model"], DEVICE.model);
+    assert_eq!(headers["x-ver-os"], DEVICE.os_version);
     assert!(!headers.contains_key("cookie"));
     assert!(!format!("{headers:?}").contains(HWID));
-    let cookie = build(URL, Some(HWID), true).expect("cookie");
+    let cookie = build(Client::KoalaClash, URL, Some(DEVICE), true).expect("cookie");
     assert_eq!(cookie.headers()["cookie"], HWID);
     assert!(!cookie.headers().contains_key("x-hwid"));
-    let anonymous = build(URL, None, true).expect("anonymous");
-    for name in ["x-hwid", "x-device-os", "x-device-model", "cookie"] {
+    let anonymous = build(Client::Happ, URL, None, true).expect("anonymous");
+    assert!(
+        anonymous.headers()["user-agent"]
+            .as_bytes()
+            .starts_with(b"Happ/")
+    );
+    for name in [
+        "x-hwid",
+        "x-device-os",
+        "x-ver-os",
+        "x-device-model",
+        "cookie",
+    ] {
         assert!(!anonymous.headers().contains_key(name));
     }
 }
@@ -39,15 +59,19 @@ fn bad_requests_fail_before_network_and_redact_input() {
         "https://[::1]/secret",
         "https://example.org/secret\n",
     ] {
-        let err = build(url, None, false).expect_err("invalid");
+        let err = build(Client::KoalaClash, url, None, false).expect_err("invalid");
         assert!(!format!("{err:?} {err}").contains("secret"));
     }
     for bad in ["too-short", "0123456789\r\nInjected: true", &"1".repeat(65)] {
-        assert!(build(URL, Some(bad), false).is_err());
+        let device = DeviceInfo {
+            hwid: bad,
+            ..DEVICE
+        };
+        assert!(build(Client::KoalaClash, URL, Some(device), false).is_err());
     }
     for timeout in [0, 61] {
         assert!(matches!(
-            fetch(URL, None, false, timeout),
+            fetch(Client::KoalaClash, URL, None, false, timeout),
             Err(RemoteError::TimeoutRange)
         ));
     }
@@ -118,4 +142,77 @@ fn detects_device_limits_even_in_successful_http_responses() {
             .expect("response");
         assert!(matches!(read(response), Err(RemoteError::Status(n)) if n == status));
     }
+}
+
+#[test]
+fn specific_hwid_denial_takes_precedence_over_the_shared_flag() {
+    for status in [200, 403, 502] {
+        let response = HttpResponse::builder()
+            .status(status)
+            .header("x-hwid-active", "true")
+            .header("x-hwid-limit", "true")
+            .header("x-hwid-not-supported", "true")
+            .body(Body::builder().data("dummy profiles"))
+            .expect("response");
+        assert!(matches!(read(response), Err(RemoteError::DeviceRequired)));
+    }
+}
+
+#[test]
+fn gateway_failure_is_distinct_from_a_device_denial() {
+    let response = HttpResponse::builder()
+        .status(502)
+        .header("x-hwid-active", "true")
+        .header("x-hwid-max-devices-reached", "false")
+        .header("announce", URL)
+        .body(Body::builder().data("secret"))
+        .expect("response");
+    let Err(error) = read(response) else {
+        panic!("expected gateway error");
+    };
+    let message = error.to_string();
+    assert!(message.contains("502") && message.contains("шлюз"));
+    assert!(!message.contains("устройств"));
+    assert!(!format!("{error:?} {error}").contains("secret"));
+}
+
+#[test]
+fn koala_device_denial_beats_http_success_and_placeholder_yaml() {
+    for prefix in ["", "provider-"] {
+        let response = HttpResponse::builder()
+            .header("content-type", "text/yaml; charset=utf-8")
+            .header("x-hwid-active", "true")
+            .header(format!("{prefix}x-hwid-limit"), "true")
+            .header(format!("{prefix}x-hwid-max-devices-reached"), "true")
+            .body(Body::builder().data("proxies: []"))
+            .unwrap();
+        assert!(matches!(read(response), Err(RemoteError::DeviceLimit)));
+    }
+}
+
+#[test]
+fn compressed_feeds_are_bounded_after_decoding() {
+    use flate2::Compression;
+    use flate2::read::{GzEncoder, ZlibEncoder};
+
+    let data = b"proxies: []";
+    let compressed = GzEncoder::new(&data[..], Compression::fast());
+    let response = HttpResponse::builder()
+        .header("content-encoding", "gzip")
+        .header("prefix-profile-title", "Test")
+        .header("prefix-profile-update-interval", "4")
+        .body(Body::builder().reader(compressed))
+        .unwrap();
+    let feed = read(response).expect("gzip");
+    assert_eq!(feed.body, data);
+    assert_eq!(feed.title.as_deref(), Some("Test"));
+    assert_eq!(feed.interval_hours, Some(4));
+
+    let large = vec![0; MAX_BODY_BYTES + 1];
+    let compressed = ZlibEncoder::new(std::io::Cursor::new(large), Compression::fast());
+    let response = HttpResponse::builder()
+        .header("content-encoding", "deflate")
+        .body(Body::builder().reader(compressed))
+        .unwrap();
+    assert!(matches!(read(response), Err(RemoteError::TooLarge)));
 }
