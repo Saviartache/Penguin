@@ -8,6 +8,7 @@ pub mod probe_queue;
 pub(crate) mod schedule;
 pub mod state;
 mod status;
+pub mod subscription_list;
 #[cfg(windows)]
 mod taskbar;
 pub mod update;

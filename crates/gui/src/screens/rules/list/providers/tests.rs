@@ -6,8 +6,7 @@ use penguin_core::state::TunnelState;
 
 use super::*;
 
-#[test]
-fn provider_rows_are_searchable_without_manual_rules_or_expanding_data() {
+fn with_provider() -> State {
     let mut state = State::default();
     let rule = SubscriptionRule::new(
         "geosite:category-ru".into(),
@@ -25,6 +24,36 @@ fn provider_rows_are_searchable_without_manual_rules_or_expanding_data() {
         ..Default::default()
     };
     state.config.set_subscription("https-a".into(), settings);
+    state
+}
+
+#[test]
+fn collapsing_hides_the_default_and_only_search_temporarily_reopens_the_group() {
+    let mut state = with_provider();
+    let mut second = state.config.subscriptions["https-a"].clone();
+    second.title = "Other".into();
+    state.config.set_subscription("https-b".into(), second);
+    state.servers.collapsed.insert("https-b".into());
+    state.split_tunnel.collapsed.insert("https-a".into());
+    assert_eq!(rows(&state).len(), 4);
+    state.split_tunnel.search = "test vpn".into();
+    assert_eq!(rows(&state).len(), 3);
+    state.split_tunnel.search = "category-ru".into();
+    assert_eq!(rows(&state).len(), 4);
+    state.split_tunnel.search.clear();
+    assert_eq!(rows(&state).len(), 4);
+    state
+        .config
+        .subscriptions
+        .get_mut("https-a")
+        .unwrap()
+        .allow_collapse = false;
+    assert_eq!(rows(&state).len(), 6);
+}
+
+#[test]
+fn provider_rows_are_searchable_without_manual_rules_or_expanding_data() {
+    let mut state = with_provider();
     assert_eq!(rows(&state).len(), 3);
     for (query, count) in [
         ("test vpn", 3),

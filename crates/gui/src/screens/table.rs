@@ -9,6 +9,8 @@
 //! Значения выравниваются пробелами, поэтому только знаки, которые есть в
 //! ZedMono (см. [`crate::console`]): дефис в [`DASH`], тильда в [`clip`].
 
+pub(super) mod group;
+
 use std::sync::LazyLock;
 
 use iced::theme::Palette;
@@ -191,6 +193,20 @@ pub fn divider<'a, M: 'a>(palette: &Palette) -> Element<'a, M> {
     container(glyphs(&**RULE, ink::level(palette, ink::TERTIARY)))
         .width(Length::Fill)
         .clip(true)
+        .into()
+}
+
+/// Нажатие по всей строке, с общей подсветкой выбора и наведения.
+pub(super) fn selectable<'a, M: Clone + 'a>(
+    cells: Element<'a, M>,
+    selected: bool,
+    action: Option<M>,
+) -> Element<'a, M> {
+    button(cells)
+        .width(Length::Fill)
+        .padding(ROW_PADDING)
+        .style(row_style(selected))
+        .on_press_maybe(action)
         .into()
 }
 

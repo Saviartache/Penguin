@@ -13,7 +13,8 @@ mod subscription;
 mod subscription_form;
 pub mod wireguard;
 
-pub(super) use groups::{display_name, title as subscription_title};
+pub(super) use groups::display_name;
+pub(super) use subscription::dialog as subscription_dialog;
 
 use iced::Element;
 use penguin_config::schema::profile::Profile;
@@ -23,11 +24,8 @@ use crate::app::state::State;
 
 /// Собирает экран; модальное окно заменяет тело (наложений в `iced` нет).
 pub fn view(state: &State) -> Element<'_, Message> {
-    if let Some(id) = &state.servers.confirm_subscription {
-        return subscription::confirm(state, id);
-    }
-    if let Some(editor) = &state.servers.subscription_editor {
-        return subscription::editor(state, editor);
+    if let Some(dialog) = subscription_dialog(state) {
+        return dialog;
     }
     // Порядок — порядок шагов: выбор протокола, способ WireGuard, потом форма.
     if state.servers.picker {

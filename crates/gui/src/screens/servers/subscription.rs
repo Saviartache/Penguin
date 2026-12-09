@@ -1,74 +1,35 @@
-//! Управление группой прямо в списке серверов.
+//! Настройки и подтверждение удаления подписки из обеих таблиц.
 
-use iced::widget::{button, container, scrollable, text};
-use iced::{Alignment, Element, Length};
-use uikit::layout::{Flex, Sizable, Size, gap};
+use iced::widget::{container, scrollable, text};
+use iced::{Element, Length};
+use uikit::layout::{Flex, gap};
 use uikit::scrollbar;
 use uikit::tokens::type_scale;
 use uikit::widgets::Modal;
 use uikit::widgets::modal::Tone;
 
-use super::{groups, subscription_form};
+use super::subscription_form;
 use crate::app::message::{Message, ServersMessage as Action};
 use crate::app::state::State;
 use crate::forms::subscription::Draft;
-use crate::screens::table::{self, ROW_PADDING};
+use crate::screens::table::group;
 use crate::ui;
 
-pub(super) fn header<'a>(state: &'a State, id: &str, count: usize) -> Element<'a, Message> {
-    let strings = crate::i18n::s();
-    let provider = if state
-        .config
-        .subscriptions
-        .get(id)
-        .is_some_and(|s| s.xray_json)
-    {
-        "VLESS | TCP | Reality | JSON"
-    } else if id.starts_with("https-") {
-        "VLESS | TCP | Reality"
-    } else {
-        "Amnezia"
-    };
-    let name = table::clip(groups::title(state, id), 24);
-    let mut caption = format!("{name} · {provider} · {count}");
-    let toggle = groups::can_collapse(state, id);
-    if toggle {
-        let sign = if groups::collapsed(state, id) {
-            '+'
-        } else {
-            '-'
-        };
-        caption = format!("[{sign}] {caption}");
+pub(in crate::screens) fn dialog(state: &State) -> Option<Element<'_, Message>> {
+    if !state.servers.subscription_dialog_on(state.screen) {
+        return None;
     }
-
-    let mut title = button(table::glyphs(caption, state.palette.primary))
-        .width(Length::Fill)
-        .padding(ROW_PADDING)
-        .style(uikit::button::ghost);
-    if toggle {
-        title = title.on_press(Message::Servers(Action::SubscriptionToggle(id.into())));
+    if let Some(id) = &state.servers.confirm_subscription {
+        return Some(confirm(state, id));
     }
-    let mut line = Flex::row()
-        .w(Size::FILL)
-        .push(title)
-        .gap(gap::NONE)
-        .align(Alignment::Center);
-    if !state.servers.subscription_busy && state.connection.online {
-        for (label, action) in [
-            (
-                strings.subscription_refresh,
-                Action::SubscriptionUpdate(id.into()),
-            ),
-            (strings.edit, Action::SubscriptionOpen(Some(id.into()))),
-            (strings.remove, Action::SubscriptionConfirm(Some(id.into()))),
-        ] {
-            line = line.push_auto(table::action(label, 88.0, Message::Servers(action)));
-        }
-    }
-    line.build()
+    state
+        .servers
+        .subscription_editor
+        .as_ref()
+        .map(|draft| editor(state, draft))
 }
 
-pub(super) fn editor<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
+fn editor<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     let strings = crate::i18n::s();
     let new = draft.id.is_none();
     let title = if new {
@@ -102,11 +63,11 @@ pub(super) fn editor<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Mess
         .into()
 }
 
-pub(super) fn confirm<'a>(state: &'a State, id: &str) -> Element<'a, Message> {
+fn confirm<'a>(state: &'a State, id: &str) -> Element<'a, Message> {
     let strings = crate::i18n::s();
     let cancel = Message::Servers(Action::SubscriptionConfirm(None));
     let body = Flex::col()
-        .push_auto(text(groups::title(state, id).to_owned()).size(type_scale::LEAD))
+        .push_auto(text(group::title(state, id).to_owned()).size(type_scale::LEAD))
         .push_auto(ui::muted(
             &state.palette,
             strings.subscription_confirm,

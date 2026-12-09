@@ -35,10 +35,8 @@ pub(super) fn tick(app: &mut App) -> Task<Message> {
         || state.connection.stopping
         || state.connection.reload.is_some()
         || state.writing.is_some()
-        || servers.subscription_busy
+        || servers.subscription_locked()
         || servers.importing_conf
-        || servers.subscription_editor.is_some()
-        || servers.confirm_subscription.is_some()
         || servers.editor.is_some()
     {
         return Task::none();

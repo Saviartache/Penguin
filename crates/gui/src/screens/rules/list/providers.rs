@@ -1,18 +1,15 @@
 //! Только подписи категорий. Содержимое баз остаётся сжатым до сборки маршрутов.
 
-use iced::widget::{container, row};
-use iced::{Element, Length};
+use iced::Element;
 use penguin_config::schema::routing::TunnelMode;
 use penguin_config::schema::{SubscriptionRouting, SubscriptionRule};
-use uikit::layout::gap;
 use uikit::tokens::ink;
-use uikit::widgets::Checkbox;
 
 use super::{ACTION_WIDTH, NAME_WIDTH, columns, describe_action};
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
-use crate::screens::servers::subscription_title;
-use crate::screens::table::{self, CELL, ROW_PADDING, glyphs, lpad};
+use crate::app::subscription_list::SubscriptionList;
+use crate::screens::table::{self, glyphs, group, lpad};
 
 fn active_group(state: &State) -> Option<&str> {
     let config = &state.config;
@@ -27,17 +24,18 @@ pub(super) fn rows(state: &State) -> Vec<Element<'_, Message>> {
     let t = crate::i18n::s();
     let active = active_group(state);
     let blocked = state.config.routing.mode == TunnelMode::Block;
-    let query = &state.split_tunnel.search;
+    let query = state.split_tunnel.search.trim();
+    let list = SubscriptionList::Rules;
     let mut rows = Vec::new();
     for (id, settings) in &state.config.subscriptions {
         if !settings.use_routing {
             continue;
         }
-        let title = subscription_title(state, id);
+        let title = group::title(state, id);
         let all = table::matches(query, &[title, t.provider_rules]);
         let Some(routes) = &settings.routing else {
             if all || table::matches(query, &[t.provider_empty]) {
-                rows.push(header(state, title, t.provider_empty, false));
+                rows.push(group::header(state, list, id, t.provider_empty, 0));
             }
             continue;
         };
@@ -49,23 +47,23 @@ pub(super) fn rows(state: &State) -> Vec<Element<'_, Message>> {
         } else {
             t.provider_inactive
         };
-        let mut group = routes
-            .rules
-            .iter()
-            .enumerate()
-            .filter(|(_, rule)| {
-                all || table::matches(query, &[&rule.name, &describe_action(&rule.action)])
-            })
-            .peekable();
-        let fallback = fallback_label(routes, blocked);
-        let show_rest = all || table::matches(query, &[t.rest, fallback]);
-        if group.peek().is_none() && !show_rest {
+        if list.fold(state, id) == Some(true) {
+            rows.push(group::header(state, list, id, status, routes.rules.len()));
             continue;
         }
-        rows.push(header(state, title, status, selected));
-        for (index, rule) in group {
-            rows.push(rule_row(state, id, index, rule));
+        let start = rows.len();
+        for (index, rule) in routes.rules.iter().enumerate() {
+            if all || table::matches(query, &[&rule.name, &describe_action(&rule.action)]) {
+                rows.push(rule_row(state, id, index, rule));
+            }
         }
+        let count = rows.len() - start;
+        let fallback = fallback_label(routes, blocked);
+        let show_rest = all || table::matches(query, &[t.rest, fallback]);
+        if count == 0 && !show_rest {
+            continue;
+        }
+        rows.insert(start, group::header(state, list, id, status, count));
         if show_rest {
             rows.push(rest(state, fallback));
         }
@@ -92,24 +90,7 @@ fn rest<'a>(state: &State, fallback: &str) -> Element<'a, Message> {
         None,
         glyphs(lpad(fallback, ACTION_WIDTH), dim),
     );
-    container(line).padding(ROW_PADDING).into()
-}
-
-fn header<'a>(state: &State, title: &str, status: &str, selected: bool) -> Element<'a, Message> {
-    let color = if selected {
-        state.palette.primary
-    } else {
-        ink::level(&state.palette, ink::SECONDARY)
-    };
-    let label = crate::i18n::s().provider_rules;
-    let caption = container(glyphs(format!("{label} · {title}"), color))
-        .width(Length::Fill)
-        .clip(true);
-    container(row![caption, glyphs(status.to_owned(), color)].spacing(gap::SM))
-        .padding(ROW_PADDING.top(gap::MD))
-        .width(Length::Fill)
-        .clip(true)
-        .into()
+    table::selectable(line, false, None)
 }
 
 fn rule_row<'a>(
@@ -124,18 +105,14 @@ fn rule_row<'a>(
         Some(("geoip", category)) => ("GeoIP", category),
         _ => (t.provider_rules, rule.name.as_str()),
     };
-    let mut toggle =
-        Checkbox::new(kind, rule.enabled).width(Length::Fixed(CELL * NAME_WIDTH as f32));
-    if state.connection.online && !state.servers.subscription_busy && !state.connection.stopping {
-        toggle = toggle.on_toggle(move |enabled| {
-            Message::SplitTunnel(SplitTunnelMessage::ProviderRuleToggled {
-                subscription: subscription.to_owned(),
-                index,
-                name: rule.name.clone(),
-                enabled,
-            })
-        });
-    }
+    let toggle = state.can_edit_subscription().then(|| {
+        Message::SplitTunnel(SplitTunnelMessage::ProviderRuleToggled {
+            subscription: subscription.to_owned(),
+            index,
+            name: rule.name.clone(),
+            enabled: !rule.enabled,
+        })
+    });
     let dim = ink::level(&state.palette, ink::TERTIARY);
     let color = if rule.enabled {
         state.palette.text
@@ -143,15 +120,12 @@ fn rule_row<'a>(
         dim
     };
     let line = columns(
-        toggle.into(),
+        glyphs(table::cell(kind, NAME_WIDTH), color),
         glyphs(name, color),
         (!rule.enabled).then(|| glyphs(t.rule_off, dim)),
         glyphs(lpad(&describe_action(&rule.action), ACTION_WIDTH), color),
     );
-    container(line)
-        .padding(ROW_PADDING)
-        .width(Length::Fill)
-        .into()
+    table::selectable(line, rule.enabled, toggle)
 }
 
 #[cfg(test)]

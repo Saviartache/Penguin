@@ -3,6 +3,7 @@ use penguin_config::schema::profile::Profile;
 use penguin_core::state::TunnelState;
 
 use super::*;
+use crate::app::subscription_list::SubscriptionList;
 
 fn profile(id: &str, group: &str) -> Profile {
     let mut profile = Profile::new(id, id, RawOutbound::new("vless", serde_json::json!({})));
@@ -24,6 +25,86 @@ fn app() -> App {
         );
     }
     app
+}
+
+#[test]
+fn subscription_dialog_stays_on_the_tab_that_opened_it() {
+    use crate::app::Screen;
+    use crate::screens::rules;
+
+    let mut app = app();
+    app.state_mut().screen = Screen::SplitTunnel;
+    let _ = open(&mut app, Some("https-a".into()));
+    assert!(rules::mode::view(app.state()).is_none());
+    app.state_mut().screen = Screen::Servers;
+    assert!(!app.state().servers.subscription_dialog_on(Screen::Servers));
+    let _ = open(&mut app, Some("https-b".into()));
+    let draft = app.state().servers.subscription_editor.as_ref().unwrap();
+    assert_eq!(draft.id.as_deref(), Some("https-a"));
+    app.state_mut().screen = Screen::SplitTunnel;
+    let _ = close(&mut app);
+    assert!(rules::mode::view(app.state()).is_some());
+    let _ = profiles::handle(
+        &mut app,
+        ServersMessage::SubscriptionConfirm(Some("https-a".into())),
+    );
+    assert!(rules::mode::view(app.state()).is_none());
+    app.state_mut().screen = Screen::Servers;
+    assert!(!app.state().servers.subscription_dialog_on(Screen::Servers));
+    let _ = open(&mut app, None);
+    assert!(app.state().servers.subscription_editor.is_none());
+}
+
+#[test]
+fn filtering_keeps_the_original_group_fold_state() {
+    let mut app = app();
+    let id = "https-a";
+    let servers = SubscriptionList::Servers;
+    let rules = SubscriptionList::Rules;
+    let toggle = |app: &mut App, list| {
+        let _ = profiles::handle(app, ServersMessage::SubscriptionToggle(list, id.into()));
+    };
+    app.state_mut().servers.search = "de".into();
+    toggle(&mut app, servers);
+    assert!(app.state().servers.collapsed.is_empty());
+    toggle(&mut app, rules);
+    assert_eq!(rules.fold(app.state(), id), Some(true));
+    app.state_mut().split_tunnel.search = "ru".into();
+    assert_eq!(rules.fold(app.state(), id), None);
+    toggle(&mut app, rules);
+    app.state_mut().split_tunnel.search.clear();
+    app.state_mut().servers.search.clear();
+    assert_eq!(rules.fold(app.state(), id), Some(true));
+    assert_eq!(servers.fold(app.state(), id), Some(false));
+    toggle(&mut app, rules);
+    assert_eq!(rules.fold(app.state(), id), Some(false));
+    assert!(app.state().writing.is_none());
+}
+
+#[test]
+fn disallowing_collapse_reopens_both_tables() {
+    let mut app = app();
+    let id = "https-a";
+    app.state_mut().servers.collapsed.insert(id.into());
+    app.state_mut().split_tunnel.collapsed.insert(id.into());
+    let _ = open(&mut app, Some(id.into()));
+    let draft = app
+        .state_mut()
+        .servers
+        .subscription_editor
+        .as_mut()
+        .unwrap();
+    draft.settings.allow_collapse = false;
+    let _ = submit(&mut app);
+    for list in [SubscriptionList::Servers, SubscriptionList::Rules] {
+        assert_eq!(list.fold(app.state(), id), None);
+        let _ = profiles::handle(
+            &mut app,
+            ServersMessage::SubscriptionToggle(list, id.into()),
+        );
+    }
+    assert!(app.state().servers.collapsed.is_empty());
+    assert!(app.state().split_tunnel.collapsed.is_empty());
 }
 
 #[test]
@@ -109,6 +190,8 @@ fn removal_waits_for_service_confirmation_before_forgetting_the_key() {
     for accepted in [true, false] {
         let mut app = app();
         let id = String::from("https-a");
+        app.state_mut().split_tunnel.collapsed.insert(id.clone());
+        app.state_mut().servers.collapsed.insert(id.clone());
         assert_eq!(remove(&mut app, id.clone()).units(), 0);
         app.state_mut().servers.confirm_subscription = Some(id.clone());
         let _ = remove(&mut app, id.clone());
@@ -122,6 +205,8 @@ fn removal_waits_for_service_confirmation_before_forgetting_the_key() {
         };
         let _ = commands::saved(&mut app, result);
         assert_eq!(app.state().servers.sync.forgetting, accepted);
+        assert_eq!(app.state().split_tunnel.collapsed.contains(&id), !accepted);
+        assert_eq!(app.state().servers.collapsed.contains(&id), !accepted);
         if accepted {
             assert!(app.state().connection.log.is_empty());
             assert_eq!(forgotten(&mut app, Ok(())).units(), 0);

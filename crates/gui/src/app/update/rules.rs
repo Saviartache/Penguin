@@ -202,7 +202,7 @@ fn toggle_provider_rule(
     enabled: bool,
 ) -> Task<Message> {
     let state = app.state_mut();
-    if !state.connection.online || state.servers.subscription_busy || state.connection.stopping {
+    if !state.can_edit_subscription() {
         return Task::none();
     }
     let Some(rule) = state

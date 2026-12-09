@@ -26,6 +26,7 @@ pub fn view(state: &State) -> Option<Element<'_, Message>> {
     if state.screen != Screen::SplitTunnel
         || state.split_tunnel.editor.is_some()
         || state.split_tunnel.probe_open
+        || state.servers.subscription_dialog_on(state.screen)
     {
         return None;
     }

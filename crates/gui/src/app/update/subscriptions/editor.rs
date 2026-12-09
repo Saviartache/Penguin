@@ -8,7 +8,7 @@ use crate::forms::subscription::{Draft, Source};
 
 pub(in crate::app::update) fn open(app: &mut App, id: Option<String>) -> Task<Message> {
     let state = app.state_mut();
-    if state.servers.subscription_busy || id.as_ref().is_some_and(|id| !exists(state, id)) {
+    if state.servers.subscription_locked() || id.as_ref().is_some_and(|id| !exists(state, id)) {
         return Task::none();
     }
     let settings = id
@@ -19,6 +19,7 @@ pub(in crate::app::update) fn open(app: &mut App, id: Option<String>) -> Task<Me
     let servers = &mut state.servers;
     servers.picker = false;
     servers.wireguard = false;
+    servers.subscription_screen = state.screen;
     servers.subscription_editor = Some(Draft::new(id, settings));
     Task::none()
 }
@@ -72,6 +73,9 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
     }
     if !settings.allow_collapse {
         state.servers.collapsed.remove(&id);
+    }
+    if !settings.allow_collapse || !settings.use_routing {
+        state.split_tunnel.collapsed.remove(&id);
     }
     if settings.use_routing
         && !state

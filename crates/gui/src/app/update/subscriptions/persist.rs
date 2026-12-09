@@ -74,6 +74,7 @@ pub(in crate::app::update) fn saved(app: &mut App, ok: bool) -> Task<Message> {
         }
         Change::Remove(id) => {
             servers.collapsed.remove(&id);
+            state.split_tunnel.collapsed.remove(&id);
             servers.sync.attempted.remove(&id);
             servers.sync.opening.remove(&id);
             servers.sync.ping.remove(&id);

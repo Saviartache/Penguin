@@ -6,7 +6,9 @@ use penguin_config::schema::SubscriptionSort;
 use penguin_config::schema::profile::Profile;
 
 use crate::app::state::State;
+use crate::app::subscription_list::SubscriptionList;
 use crate::screens::table;
+use crate::screens::table::group::title;
 
 pub(super) type Pings<'a> = HashMap<&'a str, Option<u32>>;
 
@@ -40,27 +42,19 @@ pub(super) fn pings(state: &State) -> Pings<'_> {
         .collect()
 }
 
-pub(crate) fn title<'a>(state: &'a State, id: &'a str) -> &'a str {
-    state
+pub(super) fn provider(state: &State, id: &str) -> &'static str {
+    if state
         .config
         .subscriptions
         .get(id)
-        .map(|s| s.title.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(id)
-}
-
-pub(super) fn can_collapse(state: &State, id: &str) -> bool {
-    state.servers.search.trim().is_empty()
-        && state
-            .config
-            .subscriptions
-            .get(id)
-            .is_none_or(|s| s.allow_collapse)
-}
-
-pub(super) fn collapsed(state: &State, id: &str) -> bool {
-    can_collapse(state, id) && state.servers.collapsed.contains(id)
+        .is_some_and(|s| s.xray_json)
+    {
+        "VLESS | TCP | Reality | JSON"
+    } else if id.starts_with("https-") {
+        "VLESS | TCP | Reality"
+    } else {
+        "Amnezia"
+    }
 }
 
 pub(super) fn visible<'a>(
@@ -89,7 +83,7 @@ pub(super) fn visible<'a>(
             }
         }
         if let Some(s) = settings
-            && !id.is_some_and(|id| collapsed(state, id))
+            && !id.is_some_and(|id| SubscriptionList::Servers.fold(state, id) == Some(true))
         {
             sort(profiles, s.sort, pings);
         }
@@ -196,9 +190,9 @@ mod tests {
         group.hide_servers = true;
         group.title = "My group".into();
         state.servers.collapsed.insert("a".into());
-        assert!(collapsed(&state, "a"));
+        assert_eq!(SubscriptionList::Servers.fold(&state, "a"), Some(true));
         state.servers.search = "my GROUP".into();
-        assert!(!collapsed(&state, "a"));
+        assert_eq!(SubscriptionList::Servers.fold(&state, "a"), None);
         assert_eq!(visible(&state, &Pings::new())[&Some("a")].len(), 1);
         state.servers.search = "hidden.example".into();
         assert!(visible(&state, &Pings::new()).is_empty());

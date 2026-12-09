@@ -115,15 +115,16 @@ pub fn handle(app: &mut App, message: ServersMessage) -> Task<Message> {
         }
         ServersMessage::SubscriptionSubmit => super::subscriptions::submit(app),
         ServersMessage::SubscriptionUpdate(id) => super::subscriptions::update(app, id),
-        ServersMessage::SubscriptionToggle(id) => {
-            let groups = &mut app.state_mut().servers.collapsed;
-            if !groups.remove(&id) {
-                groups.insert(id);
-            }
+        ServersMessage::SubscriptionToggle(list, id) => {
+            list.toggle(app.state_mut(), id);
             Task::none()
         }
         ServersMessage::SubscriptionConfirm(id) => {
-            app.state_mut().servers.confirm_subscription = id;
+            let state = app.state_mut();
+            if id.is_none() || !state.servers.subscription_locked() {
+                state.servers.subscription_screen = state.screen;
+                state.servers.confirm_subscription = id;
+            }
             Task::none()
         }
         ServersMessage::SubscriptionRemove(id) => super::subscriptions::remove(app, id),

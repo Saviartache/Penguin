@@ -298,7 +298,7 @@ pub enum ServersMessage {
     /// Обновить одну группу.
     SubscriptionUpdate(String),
     /// Свернуть или развернуть группу.
-    SubscriptionToggle(String),
+    SubscriptionToggle(super::subscription_list::SubscriptionList, String),
     /// Показать или скрыть подтверждение удаления.
     SubscriptionConfirm(Option<String>),
     /// Удалить всю группу и источник.

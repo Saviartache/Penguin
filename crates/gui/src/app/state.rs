@@ -336,6 +336,8 @@ pub struct LogsState {
 pub struct SplitTunnelState {
     /// Поиск по списку правил.
     pub search: String,
+    /// Свёрнутые группы правил, независимо от списка серверов.
+    pub collapsed: std::collections::BTreeSet<String>,
     /// Черновик правила в модальном окне; `None` — закрыто.
     pub editor: Option<RuleDraft>,
     /// Открыто окно проверки; поля проверки переживают закрытие.
@@ -411,6 +413,8 @@ pub struct ServersState {
     pub importing_conf: bool,
     /// Форма добавления или настройки группы.
     pub subscription_editor: Option<SubscriptionDraft>,
+    /// Вкладка, в которой открыты настройки или подтверждение удаления подписки.
+    pub subscription_screen: Screen,
     /// Свёрнутые группы.
     pub collapsed: std::collections::BTreeSet<String>,
     /// Группа, для которой запрошено подтверждение удаления.
@@ -428,6 +432,26 @@ pub struct ServersState {
     pub deploy: Option<crate::forms::deploy::Deploy>,
     /// Идущее развёртывание; сброс обрывает поток и убивает процесс.
     pub deploy_task: Option<iced::task::Handle>,
+}
+
+impl State {
+    pub(crate) fn can_edit_subscription(&self) -> bool {
+        self.connection.online && !self.connection.stopping && !self.servers.subscription_locked()
+    }
+}
+
+impl ServersState {
+    fn has_subscription_dialog(&self) -> bool {
+        self.subscription_editor.is_some() || self.confirm_subscription.is_some()
+    }
+
+    pub(crate) fn subscription_dialog_on(&self, screen: Screen) -> bool {
+        self.subscription_screen == screen && self.has_subscription_dialog()
+    }
+
+    pub(crate) fn subscription_locked(&self) -> bool {
+        self.subscription_busy || self.has_subscription_dialog()
+    }
 }
 
 #[cfg(test)]

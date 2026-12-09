@@ -5,7 +5,7 @@
 //! бы строку (нет в шрифте кита, см. [`crate::console`]). Флаг страны — картинка
 //! ([`crate::flags`]); пока страна неизвестна, место под него пустое.
 
-use iced::widget::{Space, button, mouse_area};
+use iced::widget::{Space, mouse_area};
 use iced::{Alignment, Element, Length};
 use penguin_config::schema::profile::Profile;
 use penguin_core::id::ProfileId;
@@ -14,10 +14,10 @@ use uikit::tokens::ink;
 use uikit::widgets::ButtonVariant;
 
 use super::groups::{self, Pings};
-use super::subscription;
 use crate::app::TAB_GAP;
 use crate::app::message::{Message, ServersMessage};
 use crate::app::state::State;
+use crate::app::subscription_list::SubscriptionList;
 use crate::flags;
 use crate::screens::table::{
     self, BUTTON_HEIGHT, CELL, DASH, ROW_GAP, ROW_PADDING, cell, glyphs, lpad, pad,
@@ -67,7 +67,7 @@ fn toolbar(state: &State) -> Element<'_, Message> {
 
     let mut add =
         ui::button(ButtonVariant::Secondary, strings.subscription_add).h(px(BUTTON_HEIGHT));
-    if !state.servers.subscription_busy {
+    if !state.servers.subscription_locked() {
         add = add.on_press(Message::Servers(ServersMessage::SubscriptionOpen(None)));
     }
 
@@ -138,8 +138,15 @@ fn rows(state: &State) -> Element<'_, Message> {
     let mut list = Flex::col().w(Size::FILL).gap(ROW_GAP);
     for (id, profiles) in shown {
         if let Some(id) = id {
-            list = list.push_auto(subscription::header(state, id, profiles.len()));
-            if groups::collapsed(state, id) {
+            let source = SubscriptionList::Servers;
+            list = list.push_auto(table::group::header(
+                state,
+                source,
+                id,
+                groups::provider(state, id),
+                profiles.len(),
+            ));
+            if source.fold(state, id) == Some(true) {
                 continue;
             }
         }
@@ -197,14 +204,12 @@ fn row<'a>(
         ),
     );
 
-    let mut select = button(cells)
-        .width(Length::Fill)
-        .padding(ROW_PADDING)
-        .style(table::row_style(selected));
     // Нажатие без последствий читается как сломанное.
-    if !selected {
-        select = select.on_press(Message::Servers(ServersMessage::Select(id.clone())));
-    }
+    let select = table::selectable(
+        cells,
+        selected,
+        (!selected).then(|| Message::Servers(ServersMessage::Select(id.clone()))),
+    );
 
     let mut line = Flex::row()
         .push(select)

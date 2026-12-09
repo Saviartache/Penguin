@@ -22,6 +22,9 @@ pub fn view(state: &State) -> Element<'_, Message> {
     if state.split_tunnel.probe_open {
         return probe::view(state);
     }
+    if let Some(dialog) = super::servers::subscription_dialog(state) {
+        return dialog;
+    }
 
     list::view(state)
 }
