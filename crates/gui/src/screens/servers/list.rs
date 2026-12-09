@@ -186,7 +186,7 @@ fn row<'a>(
 
     let cells = columns(
         flags::slot(state.servers.countries.flag(profile)),
-        glyphs(cell(&profile.name, NAME_WIDTH), name_ink),
+        glyphs(cell(groups::display_name(profile), NAME_WIDTH), name_ink),
         glyphs(pad(&server, SERVER_WIDTH), server_ink),
         glyphs(
             cell(&profile.outbound.protocol, PROTOCOL_WIDTH),

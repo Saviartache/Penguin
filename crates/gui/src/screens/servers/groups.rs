@@ -10,6 +10,27 @@ use crate::screens::table;
 
 pub(super) type Pings<'a> = HashMap<&'a str, Option<u32>>;
 
+/// Номер из названия локации остаётся в исходном имени для привязки при обновлении.
+pub(crate) fn display_name(profile: &Profile) -> &str {
+    let name = profile.name.as_str();
+    let source = profile.subscription.as_deref().unwrap_or_default();
+    if !source.starts_with("https-") {
+        return name;
+    }
+    let Some((label, number)) = name.rsplit_once(char::is_whitespace) else {
+        return name;
+    };
+    let label = label.trim_end();
+    if !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+        && label != "VLESS"
+        && label.chars().any(char::is_alphabetic)
+    {
+        return label;
+    }
+    name
+}
+
 pub(super) fn pings(state: &State) -> Pings<'_> {
     state
         .servers
@@ -87,18 +108,18 @@ fn sort(profiles: &mut [&Profile], order: SubscriptionSort, pings: &Pings<'_>) {
                 .flatten()
                 .unwrap_or(u32::MAX)
         }),
-        SubscriptionSort::Name => profiles.sort_by_cached_key(|p| p.name.to_lowercase()),
+        SubscriptionSort::Name => profiles.sort_by_cached_key(|p| display_name(p).to_lowercase()),
     }
 }
 
 fn found(profile: &Profile, query: &str, hidden: bool) -> bool {
     if hidden {
-        return table::matches(query, &[&profile.name, &profile.outbound.protocol]);
+        return table::matches(query, &[display_name(profile), &profile.outbound.protocol]);
     }
     table::matches(
         query,
         &[
-            &profile.name,
+            display_name(profile),
             profile.id.as_str(),
             super::server_of(profile).unwrap_or_default(),
             &profile.outbound.protocol,
@@ -120,6 +141,25 @@ mod tests {
         );
         p.subscription = id.map(str::to_owned);
         p
+    }
+
+    #[test]
+    fn only_a_separate_subscription_number_is_hidden() {
+        for (name, expected) in [
+            ("Австрия 1", "Австрия"),
+            ("Южная Корея  12", "Южная Корея"),
+            ("Россия", "Россия"),
+            ("PL2", "PL2"),
+            ("Франция 1 VIP", "Франция 1 VIP"),
+            ("VLESS 1", "VLESS 1"),
+            ("1", "1"),
+        ] {
+            let server = profile(name, Some("https-test"));
+            assert_eq!(display_name(&server), expected);
+        }
+        for source in [None, Some("amnezia-test")] {
+            assert_eq!(display_name(&profile("Дом 2", source)), "Дом 2");
+        }
     }
 
     #[test]

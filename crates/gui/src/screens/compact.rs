@@ -19,6 +19,7 @@ use crate::app::message::{HomeMessage, Message};
 use crate::app::state::{State, UpdateStatus};
 use crate::console::{self, Choice, Line, Picker, Reveal};
 use crate::flags::Flag;
+use crate::screens::servers::display_name;
 use crate::screens::tunnel::{Tone, describe, describe_button, describe_service_button};
 
 /// Высота кнопки: единственное действие окна не должно быть легко промахнуть.
@@ -131,7 +132,7 @@ fn config(state: &State) -> Vec<Line> {
         head,
         Line::Pick(
             strings.profile.to_uppercase(),
-            profile.name.clone(),
+            display_name(profile).to_owned(),
             flag(state, profile),
         ),
     ];
@@ -171,7 +172,7 @@ fn choices(state: &State, top: f32) -> Vec<Line> {
             let profile = &config.profiles[at];
             let chosen = active == Some(&profile.id);
             Line::Choice(Choice {
-                name: profile.name.clone(),
+                name: display_name(profile).to_owned(),
                 note: latency(state, &profile.id),
                 chosen,
                 index: at,
@@ -338,6 +339,42 @@ mod tests {
             })
         ));
         let _ = view(&state);
+    }
+
+    #[test]
+    fn numbered_subscription_locations_share_a_label_but_keep_their_selection() {
+        let mut state = State::default();
+        let servers = [1, 2].map(|n| {
+            let mut profile = Profile::new(
+                format!("pl-{n}"),
+                format!("Польша {n}"),
+                RawOutbound::new("vless", json!({"server": format!("pl{n}.example:443")})),
+            );
+            profile.subscription = Some("https-test".into());
+            profile.country = Some("PL".into());
+            profile
+        });
+        state.config.profiles = servers.to_vec();
+        state.config.active_profile = Some(servers[1].id.clone());
+        state.profile_menu = Some(0.0);
+        let menu = config(&state);
+        assert!(matches!(&menu[1], Line::Pick(_, name, _) if name == "Польша"));
+        for (index, line) in menu[2..4].iter().enumerate() {
+            let Line::Choice(choice) = line else {
+                panic!("expected server");
+            };
+            assert_eq!(choice.name, "Польша");
+            assert_eq!(choice.index, index);
+            assert_eq!(choice.chosen, index == 1);
+        }
+        state
+            .config
+            .merge_subscription(servers.into_iter().rev().collect(), false);
+        let active = state.config.active().unwrap();
+        assert_eq!(
+            crate::screens::servers::server_of(active),
+            Some("pl2.example:443")
+        );
     }
 
     #[test]
