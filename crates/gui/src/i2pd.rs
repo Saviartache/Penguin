@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use penguin_config::schema::profile::Profile;
 use penguin_core::state::TunnelState;
-use penguin_ipc::schema::request::GEOIP_CHUNK;
-use penguin_ipc::schema::{Request, Response};
+
+use crate::ipc::upload::Upload;
 
 /// Протокол, которому нужен i2pd.
 const PROTOCOL: &str = "i2p";
@@ -29,32 +29,13 @@ pub(crate) fn probe_now(profile: &Profile, tunnel: &TunnelState) -> bool {
 
 /// Скачивает i2pd (если его нет) и передаёт службе.
 pub(crate) async fn send_to_service() -> Result<(), String> {
-    let binary = tokio::task::spawn_blocking(read_binary)
-        .await
-        .map_err(|err| err.to_string())??;
-    let total = binary.len() as u64;
-    let mut offset = 0;
-    for chunk in binary.chunks(GEOIP_CHUNK) {
-        let request = Request::PutI2pd {
-            offset,
-            total,
-            data: chunk.to_vec(),
-        };
-        let response = crate::ipc::client::send(request)
-            .await
-            .map_err(|err| err.to_string())?;
-        if let Response::Error { message, .. } = response {
-            return Err(message);
-        }
-        offset += chunk.len() as u64;
-    }
-    Ok(())
-}
-
-fn read_binary() -> Result<Vec<u8>, String> {
-    let output = crate::self_exec::run_self(&["i2pd", "install", "--json"])?;
-    let path = path_of(&output)?;
-    std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))
+    let path = tokio::task::spawn_blocking(|| {
+        let output = crate::self_exec::run_self(&["i2pd", "install", "--json"])?;
+        path_of(&output)
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    Upload::I2pd.send(&path).await
 }
 
 /// Путь из ответа `penguin i2pd install --json`: `{"path": "…", "version": "…"}`.

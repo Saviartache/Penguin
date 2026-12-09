@@ -25,7 +25,6 @@ pub const GRAPH_POINTS: usize = 60;
 const BOOT: Duration = Duration::from_millis(750);
 
 /// Всё состояние окна.
-#[derive(Debug)]
 pub struct State {
     /// Открытый экран раскрытой панели.
     pub screen: Screen,
@@ -37,9 +36,10 @@ pub struct State {
     pub connection: Connection,
     /// Настройки, какими их правит окно.
     pub config: RootConfig,
-    /// Настройки, как их принял демон. Несохранённое в окне — только правила,
-    /// остальное уезжает сразу и обязано уехать без них; `routing` берётся отсюда.
+    /// Последний снимок для службы, без черновика правил.
     pub saved: RootConfig,
+    /// Пока служба пишет снимок, следующие изменения объединяются.
+    pub writing: Option<PendingSave>,
     /// Есть несохранённые правила.
     pub dirty: bool,
     /// Экран раздельного тоннелирования.
@@ -57,6 +57,17 @@ pub struct State {
     pub profile_menu: Option<f32>,
 }
 
+/// Одна запись в работе и максимум одна ожидающая.
+#[derive(Default)]
+pub struct PendingSave {
+    /// Накопился новый снимок.
+    pub again: bool,
+    /// Отправлены изменённые правила.
+    pub rules: bool,
+    /// Подключиться после подтверждения последнего снимка.
+    pub connect: Option<penguin_core::id::ProfileId>,
+}
+
 /// Что окно знает об обновлении.
 #[derive(Debug, Default)]
 pub struct Updates {
@@ -66,6 +77,8 @@ pub struct Updates {
     pub startup_done: bool,
     /// Открыто окно с предложением обновиться.
     pub dialog: bool,
+    /// Обновление ждёт окончания записи настроек.
+    pub restart_after_save: Option<std::path::PathBuf>,
 }
 
 /// Ход обновления.
@@ -97,6 +110,7 @@ impl Default for State {
             connection: Connection::default(),
             config: RootConfig::default(),
             saved: RootConfig::default(),
+            writing: None,
             dirty: false,
             split_tunnel: SplitTunnelState::default(),
             logs: LogsState::default(),
@@ -157,7 +171,7 @@ pub struct Connection {
     pub tunnel: TunnelState,
     /// Перед подключением обновляется подписка: демон ещё не подключается,
     /// а окно уже показывает подключение. Сброс — отмена.
-    pub reloading: bool,
+    pub reload: Option<iced::task::Handle>,
     /// Автоподключение этого запуска уже сработало.
     pub autoconnected: bool,
     /// Шаг долгого подключения от службы; гаснет со сменой состояния.
@@ -190,6 +204,7 @@ impl Connection {
         self.error = None;
         self.set_tunnel(status.state.clone());
         self.traffic = status.traffic;
+        self.rate = status.rate;
         self.connections = status.connections;
     }
 
@@ -291,7 +306,7 @@ impl Connection {
 
     /// Профиль менять нельзя: тоннель поднят или поднимается.
     pub fn locks_profile(&self) -> bool {
-        self.reloading
+        self.reload.is_some()
             || !matches!(
                 self.tunnel,
                 TunnelState::Disconnected | TunnelState::Failed { .. }
@@ -301,6 +316,7 @@ impl Connection {
     /// Отмечает потерю связи; «подключено» без демона было бы враньём.
     pub fn mark_offline(&mut self, reason: impl Into<String>) {
         self.online = false;
+        self.reload = None;
         self.error = Some(reason.into());
         self.set_tunnel(TunnelState::Disconnected);
         self.rate = Throughput::default();
@@ -411,7 +427,7 @@ pub struct RuleClick {
 }
 
 /// Экран серверов.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct ServersState {
     /// Поиск по списку профилей.
     pub search: String,

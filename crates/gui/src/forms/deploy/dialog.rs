@@ -4,7 +4,7 @@ use super::form::Form;
 use super::progress::{self, Event, Progress};
 
 /// Состояние окна развёртывания.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Deploy {
     /// Набранное; при неудаче остаётся для повтора.
     pub form: Form,

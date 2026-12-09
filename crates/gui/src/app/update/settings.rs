@@ -17,11 +17,21 @@ use crate::app::update::save;
 
 /// Разбирает экран настроек.
 pub fn handle(app: &mut App, message: SettingsMessage) -> Task<Message> {
+    if !super::commands::can_save(app) {
+        return Task::none();
+    }
     let config = &mut app.state_mut().config;
     match message {
         SettingsMessage::Autostart(enabled) => {
+            if let Err(error) = apply_autostart(enabled) {
+                tracing::warn!(enabled, "автозапуск не изменён");
+                app.state_mut()
+                    .connection
+                    .push_log(penguin_ipc::schema::LogLevel::Error, error.to_string());
+                return Task::none();
+            }
+            tracing::info!(enabled, "автозапуск изменён");
             config.app.autostart = enabled;
-            apply_autostart(enabled);
         }
         SettingsMessage::Autoconnect(enabled) => config.app.autoconnect = enabled,
         SettingsMessage::KillSwitch(enabled) => config.network.kill_switch = enabled,
@@ -91,19 +101,12 @@ fn log_level(verbose: bool) -> LogLevel {
     }
 }
 
-/// Автозапуск — запись в ветку текущего пользователя, её делает сам интерфейс
-/// (у демона прав на неё нет). Неудача настройку не отменяет, только в журнал.
-fn apply_autostart(enabled: bool) {
-    let result = if enabled {
-        std::env::current_exe()
-            .map_err(|e| penguin_platform::PlatformError::Service(e.to_string()))
-            .and_then(|path| penguin_platform::autostart::enable(&path))
+/// ОС должна принять изменение до записи настройки.
+fn apply_autostart(enabled: bool) -> penguin_platform::PlatformResult<()> {
+    if enabled {
+        penguin_platform::autostart::enable(&std::env::current_exe()?)
     } else {
         penguin_platform::autostart::disable()
-    };
-
-    if let Err(err) = result {
-        tracing::warn!(%err, "автозапуск не изменён");
     }
 }
 
@@ -111,14 +114,9 @@ fn apply_autostart(enabled: bool) {
 mod tests {
     use super::*;
 
-    fn app() -> App {
-        let (app, _task) = App::new(uikit::ThemeType::Dark, false);
-        app
-    }
-
     #[test]
     fn toggles_reach_the_config_and_are_saved_at_once() {
-        let mut app = app();
+        let mut app = App::online_for_test();
 
         let _ = handle(&mut app, SettingsMessage::KillSwitch(false));
         assert!(!app.state().config.network.kill_switch);
@@ -153,7 +151,7 @@ mod tests {
 
     #[test]
     fn local_proxies_listen_on_loopback_and_pass_validation() {
-        let mut app = app();
+        let mut app = App::online_for_test();
 
         let _ = handle(&mut app, SettingsMessage::Socks(true));
         let _ = handle(&mut app, SettingsMessage::Http(true));
@@ -186,7 +184,7 @@ mod tests {
 
     #[test]
     fn a_toggle_does_not_save_rules_the_user_is_still_editing() {
-        let mut app = app();
+        let mut app = App::online_for_test();
         app.state_mut().config.routing.mode = penguin_config::schema::routing::TunnelMode::Direct;
         app.state_mut().dirty = true;
 

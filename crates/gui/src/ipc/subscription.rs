@@ -5,20 +5,22 @@ use std::time::Duration;
 
 use iced::Subscription;
 use iced::futures::stream;
-use penguin_ipc::Client;
+use penguin_ipc::client::{ANSWER_TIMEOUT, EventStream};
+use penguin_ipc::{IpcError, IpcResult};
 
 use crate::app::message::{IpcMessage, Message};
 
 /// Пауза перед повторной попыткой: чаще — шум в журнале, реже — задержка после запуска.
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
+const MAX_DELAY: Duration = Duration::from_secs(8);
 
 /// Подписка на события демона.
 pub fn events() -> Subscription<Message> {
     // Идентификатор берётся из указателя на функцию; замыкание без захвата.
     Subscription::run(|| {
-        stream::unfold(Stage::Disconnected, |stage| async move {
+        stream::unfold(Stage::Disconnected(Duration::ZERO), |stage| async move {
             match stage {
-                Stage::Disconnected => Some(connect().await),
+                Stage::Disconnected(delay) => Some(connect(delay).await),
                 Stage::Listening(mut stream) => match stream.next().await {
                     Ok(event) => Some((
                         Message::Ipc(IpcMessage::Event(Box::new(event))),
@@ -26,7 +28,7 @@ pub fn events() -> Subscription<Message> {
                     )),
                     Err(err) => Some((
                         Message::Ipc(IpcMessage::Disconnected(err.to_string())),
-                        Stage::Disconnected,
+                        Stage::Disconnected(RECONNECT_DELAY),
                     )),
                 },
             }
@@ -36,33 +38,38 @@ pub fn events() -> Subscription<Message> {
 
 enum Stage {
     /// Связи нет, надо подключиться.
-    Disconnected,
+    Disconnected(Duration),
     /// Слушаем события.
-    Listening(penguin_ipc::client::EventStream),
+    Listening(EventStream),
 }
 
-async fn connect() -> (Message, Stage) {
-    let result = tokio::time::timeout(penguin_ipc::client::ANSWER_TIMEOUT, async {
-        Client::connect_service().await?.subscribe().await
-    })
-    .await
-    .unwrap_or(Err(penguin_ipc::IpcError::NoAnswer));
+async fn connect(delay: Duration) -> (Message, Stage) {
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
+    let result = tokio::time::timeout(ANSWER_TIMEOUT * 2, initial_state())
+        .await
+        .unwrap_or(Err(IpcError::NoAnswer));
     match result {
-        Ok(stream) => (
-            Message::Ipc(IpcMessage::Disconnected(String::new())),
-            Stage::Listening(stream),
+        Ok((snapshot, stream)) => (Message::Ipc(snapshot), Stage::Listening(stream)),
+        Err(err) => (
+            Message::Ipc(IpcMessage::Disconnected(err.to_string())),
+            Stage::Disconnected(next_delay(delay)),
         ),
-        Err(err) => fail(err.to_string()).await,
     }
 }
 
-/// Сообщает о неудаче и выжидает: без паузы попытки крутились бы без передышки.
-async fn fail(reason: String) -> (Message, Stage) {
-    tokio::time::sleep(RECONNECT_DELAY).await;
-    (
-        Message::Ipc(IpcMessage::Disconnected(reason)),
-        Stage::Disconnected,
-    )
+fn next_delay(delay: Duration) -> Duration {
+    delay.saturating_mul(2).clamp(RECONNECT_DELAY, MAX_DELAY)
+}
+
+/// Сначала подписка, чтобы во время чтения состояния не потерять события.
+async fn initial_state() -> IpcResult<(IpcMessage, EventStream)> {
+    let stream = super::client::connect().await?.subscribe().await?;
+    let mut client = super::client::connect().await?;
+    let config = Box::new(client.config().await?);
+    let status = Box::new(client.status().await?);
+    Ok((IpcMessage::Connected { status, config }, stream))
 }
 
 #[cfg(test)]
@@ -75,13 +82,22 @@ mod tests {
         assert!(RECONNECT_DELAY <= Duration::from_secs(5));
     }
 
-    #[tokio::test]
-    async fn failing_to_connect_waits_before_retrying() {
-        let started = std::time::Instant::now();
-        let (message, stage) = fail("демон не запущен".to_owned()).await;
+    #[test]
+    fn failing_to_connect_backs_off_and_stays_bounded() {
+        let mut delay = Duration::ZERO;
+        for seconds in [1, 2, 4, 8, 8] {
+            delay = next_delay(delay);
+            assert_eq!(delay, Duration::from_secs(seconds));
+        }
+    }
 
-        assert!(matches!(message, Message::Ipc(IpcMessage::Disconnected(_))));
-        assert!(matches!(stage, Stage::Disconnected));
-        assert!(started.elapsed() >= RECONNECT_DELAY, "пауза не выдержана");
+    #[test]
+    fn old_version_and_stale_build_do_not_trigger_autoconnect() {
+        use penguin_ipc::client::matches_current as compatible;
+
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(compatible(version, "42", "42"));
+        assert!(!compatible("old", "42", "42"));
+        assert!(!compatible(version, "41", "42"));
     }
 }

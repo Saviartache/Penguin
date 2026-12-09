@@ -50,7 +50,7 @@ pub fn parse(raw: &str) -> Result<Draft, String> {
 }
 
 /// Ссылка, разобранная на части.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Link {
     /// Схема без `://`, в нижнем регистре: `hy2`.
     pub scheme: String,
@@ -65,6 +65,12 @@ pub struct Link {
     pub query: Query,
     /// Имя после `#`, раскодированное.
     pub name: Option<String>,
+}
+
+impl std::fmt::Debug for Link {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Link").finish_non_exhaustive()
+    }
 }
 
 impl Link {
@@ -189,7 +195,7 @@ fn split_host_port(raw: &str) -> Result<(&str, Option<String>), String> {
 }
 
 /// Параметры запроса.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Query(Vec<(String, String)>);
 
 impl Query {
@@ -273,6 +279,16 @@ mod tests {
         assert_eq!(draft.text("sni"), "example.net");
         assert_eq!(draft.name, "source");
         assert!(!draft.flag("insecure"), "`insecure=0` — это «проверять»");
+    }
+
+    #[test]
+    fn link_and_editor_diagnostics_hide_credentials() {
+        let link = split(SAMPLE).expect("ссылка");
+        let draft = parse(SAMPLE).expect("форма");
+        let debug = format!("{link:?} {draft:?}");
+        for secret in ["s3cret", "source", "example.net"] {
+            assert!(!debug.contains(secret));
+        }
     }
 
     #[test]

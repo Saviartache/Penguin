@@ -13,7 +13,7 @@ use penguin_update::CheckReport;
 use crate::app::App;
 use crate::app::message::{Message, UpdateMessage, WindowMessage};
 use crate::app::state::UpdateStatus;
-use crate::app::update::connection::shutdown_service;
+use crate::app::update::service::shutdown_service;
 
 /// Разбирает сообщения обновления.
 pub fn handle(app: &mut App, message: UpdateMessage) -> Task<Message> {
@@ -74,8 +74,8 @@ fn checked(app: &mut App, manual: bool, result: Result<CheckReport, String>) -> 
         }
         Ok(_) => state.updates.status = UpdateStatus::Latest,
         // Тихая проверка при запуске не должна пугать: нет сети — не новость.
-        Err(reason) if !manual => {
-            tracing::warn!(%reason, "обновления не проверены");
+        Err(_) if !manual => {
+            tracing::warn!("фоновая проверка обновлений не удалась");
             state.updates.status = UpdateStatus::Idle;
         }
         Err(reason) => state.updates.status = UpdateStatus::Failed(reason),
@@ -95,20 +95,31 @@ fn install(app: &mut App) -> Task<Message> {
 }
 
 fn installed(app: &mut App, result: Result<PathBuf, String>) -> Task<Message> {
-    let online = app.state().connection.online;
     let updates = &mut app.state_mut().updates;
     match result {
         Ok(executable) => {
             updates.status = UpdateStatus::Restarting;
-            Task::perform(restart(online, executable), |()| {
-                Message::Window(WindowMessage::Stopped)
-            })
+            app.state_mut().connection.stopping = true;
+            if app.state().writing.is_some() {
+                app.state_mut().updates.restart_after_save = Some(executable);
+                return Task::none();
+            }
+            restart_after_save(app, executable)
         }
         Err(reason) => {
             updates.status = UpdateStatus::Failed(reason);
+            app.state_mut().connection.stopping = false;
             Task::none()
         }
     }
+}
+
+pub(super) fn restart_after_save(app: &App, executable: PathBuf) -> Task<Message> {
+    let online = app.state().connection.online;
+    Task::perform(restart(online, executable), |result| match result {
+        Ok(()) => Message::Window(WindowMessage::Stopped),
+        Err(reason) => Message::Update(UpdateMessage::Installed(Err(reason))),
+    })
 }
 
 async fn check() -> Result<CheckReport, String> {
@@ -132,16 +143,19 @@ async fn run_install() -> Result<PathBuf, String> {
 }
 
 /// Опускает службу, запускает новую сборку и отдаёт окну команду закрыться.
-async fn restart(online: bool, executable: PathBuf) {
+async fn restart(online: bool, executable: PathBuf) -> Result<(), String> {
     if online {
         shutdown_service().await;
     }
     let spawn = move || Command::new(executable).env(crate::RESTARTED, "1").spawn();
-    match tokio::task::spawn_blocking(spawn).await {
-        Ok(Ok(_child)) => {}
-        Ok(Err(err)) => tracing::error!(%err, "новая сборка не запустилась"),
-        Err(err) => tracing::error!(%err, "новая сборка не запустилась"),
-    }
+    tokio::task::spawn_blocking(spawn)
+        .await
+        .map_err(|err| err.to_string())?
+        .map(drop)
+        .map_err(|err| {
+            tracing::error!(kind = ?err.kind(), "новая сборка не запустилась");
+            err.to_string()
+        })
 }
 
 fn parse_report(stdout: &[u8]) -> Result<CheckReport, String> {
@@ -278,6 +292,20 @@ mod tests {
             app.state().updates.status,
             UpdateStatus::Failed("SHA-256 не сошёлся".into())
         );
+    }
+
+    #[tokio::test]
+    async fn a_missing_new_executable_keeps_the_window_usable() {
+        let mut app = app();
+        app.state_mut().connection.stopping = true;
+        let failure = restart(false, PathBuf::new()).await.expect_err("no file");
+        let task = installed(&mut app, Err(failure));
+        assert_eq!(task.units(), 0);
+        assert!(!app.state().connection.stopping);
+        assert!(matches!(
+            app.state().updates.status,
+            UpdateStatus::Failed(_)
+        ));
     }
 
     #[test]

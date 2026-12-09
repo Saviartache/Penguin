@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::app::countries::Countries;
 use crate::app::message::{IpcMessage, Message, ServersMessage};
 use crate::app::probe_queue::ProbeQueue;
-use crate::app::update::{request, save};
+use crate::app::update::save;
 use crate::forms::server as editor;
 use crate::screens::servers::server_of;
 
@@ -294,7 +294,7 @@ fn subscription_refreshed(
     match result {
         Ok(profiles) => {
             let count = profiles.len();
-            merge_managed(app, profiles);
+            app.state_mut().config.merge_subscription(profiles, false);
             close_wireguard(app);
             let state = app.state_mut();
             state.servers.picker = false;
@@ -314,31 +314,6 @@ fn subscription_refreshed(
     }
 }
 
-/// Заменяет управляемые профили подписок свежим набором (по `subscription`).
-pub(crate) fn merge_managed(
-    app: &mut App,
-    profiles: Vec<penguin_config::schema::profile::Profile>,
-) {
-    let ids: std::collections::BTreeSet<String> = profiles
-        .iter()
-        .filter_map(|profile| profile.subscription.clone())
-        .collect();
-    let config = &mut app.state_mut().config;
-    config
-        .profiles
-        .retain(|profile| match &profile.subscription {
-            Some(id) => !ids.contains(id),
-            None => true,
-        });
-    config.profiles.extend(profiles);
-    if let Some(active) = config.active_profile.clone()
-        && config.profile(&active).is_none()
-    {
-        config.active_profile = None;
-    }
-}
-
-/// Выбор сохраняется сразу; поднятый тоннель переподключается на новый профиль.
 /// Просит проверить профиль, на котором стоит очередь.
 ///
 /// Ошибка уходит отдельным сообщением: чужая ошибка прогон не обрывает.
@@ -374,16 +349,8 @@ fn select(app: &mut App, id: &str) -> Task<Message> {
     let profile = ProfileId::new(id);
     app.state_mut().config.active_profile = Some(profile.clone());
 
-    Task::batch([
-        save(app),
-        if app.state().connection.tunnel.is_active() {
-            request(Request::Connect {
-                profile: Some(profile),
-            })
-        } else {
-            Task::none()
-        },
-    ])
+    let reconnect = app.state().connection.tunnel.is_active().then_some(profile);
+    super::commands::save_profile(app, reconnect)
 }
 
 fn choose_protocol(app: &mut App, id: &str) -> Task<Message> {
@@ -495,7 +462,7 @@ mod tests {
     use super::*;
 
     fn app_with_profiles(ids: &[&str]) -> App {
-        let (mut app, _task) = App::new(uikit::ThemeType::Dark, false);
+        let mut app = App::online_for_test();
         for id in ids {
             app.state_mut().config.profiles.push(Profile::new(
                 *id,

@@ -10,7 +10,7 @@ use crate::forms::deploy::{Event as DeployEvent, Field as DeployField};
 use crate::forms::rule::{Action as DraftAction, Section as DraftSection};
 
 /// Что произошло в интерфейсе.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum Message {
     /// Окно: перетаскивание, размер, закрытие.
     Window(WindowMessage),
@@ -18,6 +18,8 @@ pub enum Message {
     Screen(Screen),
     /// Смена темы.
     ThemeToggle,
+    /// Завершилась фоновая запись темы окна.
+    ThemeSaved(uikit::ThemeType),
     /// Раскрыть или свернуть панель настроек.
     PanelToggled,
     /// Кадр таймера, пока окно едет.
@@ -36,6 +38,27 @@ pub enum Message {
     Settings(SettingsMessage),
     /// Обновление программы.
     Update(UpdateMessage),
+}
+
+// Внутри сообщений бывают ключи подписок, пароли и конфигурация.
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Window(_) => "Window",
+            Self::Screen(_) => "Screen",
+            Self::ThemeToggle => "ThemeToggle",
+            Self::ThemeSaved(_) => "ThemeSaved",
+            Self::PanelToggled => "PanelToggled",
+            Self::Frame(_) => "Frame",
+            Self::Ipc(_) => "Ipc",
+            Self::Home(_) => "Home",
+            Self::Servers(_) => "Servers",
+            Self::SplitTunnel(_) => "SplitTunnel",
+            Self::Logs(_) => "Logs",
+            Self::Settings(_) => "Settings",
+            Self::Update(_) => "Update",
+        })
+    }
 }
 
 /// Обновление программы; сеть ходит в отдельном процессе (`penguin update`).
@@ -151,11 +174,22 @@ pub enum WindowMessage {
 /// Связь с демоном.
 #[derive(Debug, Clone)]
 pub enum IpcMessage {
+    /// Явный запрос подключения профиля завершился ошибкой.
+    ConnectFailed(penguin_core::id::ProfileId, String),
+    /// Служба завершила запись настроек.
+    Saved(Result<(), String>),
+    /// Подписка установлена, статус и настройки согласованы до автоподключения.
+    Connected {
+        /// Состояние до применения настроек.
+        status: Box<penguin_ipc::schema::StatusReport>,
+        /// Конфигурация этой службы.
+        config: Box<penguin_config::RootConfig>,
+    },
     /// Демон ответил.
     Response(Box<Response>),
     /// Пришло событие.
     Event(Box<Event>),
-    /// Связь потеряна; пустая причина означает, что подписка подключилась.
+    /// Связь потеряна.
     Disconnected(String),
 }
 
@@ -188,7 +222,7 @@ pub enum ServiceOutcome {
 }
 
 /// Серверы.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum ServersMessage {
     /// Изменён поиск по списку.
     SearchChanged(String),
@@ -250,7 +284,7 @@ pub enum ServersMessage {
 }
 
 /// Окно развёртывания сервера Pingwin.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum DeployMessage {
     /// Открыть окно из редактора нового профиля.
     Opened,
@@ -391,5 +425,20 @@ mod tests {
     fn servers_open_first() {
         assert_eq!(Screen::default(), Screen::Servers);
         assert_eq!(Screen::Servers.index(), 0);
+    }
+
+    #[test]
+    fn message_diagnostics_omit_private_input() {
+        for event in [
+            ServersMessage::SubscriptionKeyChanged("private".to_owned()),
+            ServersMessage::LinkChanged("private".to_owned()),
+            ServersMessage::EditorChanged(1, "private".to_owned()),
+            ServersMessage::Deploy(DeployMessage::Changed(
+                DeployField::Password,
+                "private".into(),
+            )),
+        ] {
+            assert!(!format!("{:?}", Message::Servers(event)).contains("private"));
+        }
     }
 }

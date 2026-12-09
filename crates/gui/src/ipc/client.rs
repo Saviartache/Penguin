@@ -2,23 +2,61 @@
 //! не нужно). Поток событий живёт в подписке ([`super::subscription`]).
 
 use penguin_ipc::schema::{Request, Response};
-use penguin_ipc::{Client, IpcResult};
+use penguin_ipc::{Client, IpcError, IpcResult};
 
 /// Сколько ждать запрос, который делает работу.
 const WORK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Проверяет сборку на том же канале, которым уйдут данные.
+pub(super) async fn connect() -> IpcResult<Client> {
+    // После обновления путь может уже указывать на другой образ.
+    static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let expected = BUILD.get_or_init(penguin_platform::build_stamp);
+    let mut client = Client::connect_service().await?;
+    let (version, build) = client.hello().await?;
+    if !penguin_ipc::client::matches_current(&version, &build, expected) {
+        return Err(IpcError::UnexpectedResponse(
+            crate::i18n::s().service_lost.to_owned(),
+        ));
+    }
+    Ok(client)
+}
 
 /// Отправляет запрос и возвращает ответ.
 ///
 /// Со сроком: зависший демон соединение принимает и молчит.
 pub async fn send(request: Request) -> IpcResult<Response> {
     let limit = limit_for(&request);
-
-    tokio::time::timeout(limit, async {
-        let mut client = Client::connect_service().await?;
+    let operation = request.name();
+    let started = std::time::Instant::now();
+    let result = tokio::time::timeout(limit, async {
+        let mut client = connect().await?;
         client.request(request).await
     })
     .await
-    .unwrap_or(Err(penguin_ipc::IpcError::NoAnswer))
+    .unwrap_or(Err(penguin_ipc::IpcError::NoAnswer));
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match &result {
+        Ok(Response::Error {
+            needs_user_action, ..
+        }) => {
+            tracing::warn!(
+                operation,
+                elapsed_ms,
+                needs_user_action,
+                "служба отклонила запрос"
+            );
+        }
+        Ok(_) => tracing::debug!(operation, elapsed_ms, "получен ответ IPC"),
+        Err(err) => tracing::warn!(
+            operation,
+            elapsed_ms,
+            timeout = matches!(err, penguin_ipc::IpcError::NoAnswer),
+            needs_user_action = err.needs_user_action(),
+            "ошибка канала управления"
+        ),
+    }
+    result
 }
 
 /// Срок ответа: работа (подъём, замер задержки, обход процессов) — долго, вопрос

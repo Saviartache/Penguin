@@ -61,9 +61,9 @@ pub struct Strings {
     pub service_starting: &'static str,
     /// Прав не дали.
     pub service_needs_rights: &'static str,
-    /// Служба поставлена, но на связь не вышла.
+    /// Истёк срок запуска.
     pub service_silent: &'static str,
-    /// Служба пропала после того, как права уже давали.
+    /// Сборка службы отличается.
     pub service_lost: &'static str,
     /// Служба останавливается вместе с окном.
     pub service_stopping: &'static str,
@@ -613,9 +613,10 @@ pub struct Strings {
 /// `true` — английский.
 static ENGLISH: AtomicBool = AtomicBool::new(false);
 
-/// Меняет язык; окно перерисуется на новом.
-pub fn set_language(language: Language) {
-    ENGLISH.store(language == Language::En, Ordering::Relaxed);
+/// Возвращает, нужно ли пересобрать меню.
+pub fn set_language(language: Language) -> bool {
+    let english = language == Language::En;
+    ENGLISH.swap(english, Ordering::Relaxed) != english
 }
 
 /// Подписи текущего языка; умолчание — русский.

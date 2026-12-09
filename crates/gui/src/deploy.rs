@@ -11,7 +11,7 @@ use std::process::Stdio;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use crate::app::message::{DeployMessage, Message, ServersMessage};
 use crate::forms::deploy::progress::parse_line;
@@ -41,17 +41,10 @@ async fn drive(
     request: &str,
     output: &mut Sender<Message>,
 ) -> Result<(), String> {
-    let mut command = Command::new(executable);
-    command
-        .args(args)
+    let mut child = crate::self_exec::child(executable, args)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(crate::self_exec::CREATE_NO_WINDOW);
-
-    let mut child = command.spawn().map_err(|err| err.to_string())?;
+        .spawn()
+        .map_err(|err| err.to_string())?;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {

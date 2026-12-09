@@ -139,7 +139,7 @@ mod tests {
     use crate::forms::rule::Action;
 
     fn app_with_flow() -> App {
-        let (mut app, _task) = App::new(uikit::ThemeType::Dark, false);
+        let mut app = App::online_for_test();
         app.state_mut().config.routing.rules = serde_json::from_value::<Vec<RuleConfig>>(json!([
             { "id": "rule-1", "name": "LAN", "when": { "dest_ip": ["10.0.0.0/8"] }, "action": "direct" }
         ]))

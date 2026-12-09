@@ -3,21 +3,25 @@
 //! Хранится в отдельном файле и читается до связи с демоном: окно открывается в
 //! последней теме на этой машине, даже если демона нет.
 
+use std::io::{ErrorKind, Read};
 use std::path::PathBuf;
 
 use uikit::ThemeType;
-
-/// Имя файла с темой.
-const THEME_FILE: &str = "theme.json";
 
 /// Читает сохранённую тему; любая неудача даёт умолчание, падать из-за темы нельзя.
 pub fn load() -> ThemeType {
     let Some(path) = theme_path() else {
         return ThemeType::default();
     };
-    let Ok(raw) = std::fs::read_to_string(path) else {
+    let mut raw = String::new();
+    if let Err(err) =
+        std::fs::File::open(path).and_then(|file| file.take(64).read_to_string(&mut raw))
+    {
+        if err.kind() != ErrorKind::NotFound {
+            tracing::warn!(kind = ?err.kind(), "тема окна не прочитана");
+        }
         return ThemeType::default();
-    };
+    }
     from_name(raw.trim().trim_matches('"'))
 }
 
@@ -25,12 +29,10 @@ pub fn load() -> ThemeType {
 pub fn save(theme: ThemeType) {
     let Some(path) = theme_path() else { return };
 
-    if let Some(parent) = path.parent()
-        && std::fs::create_dir_all(parent).is_err()
-    {
-        return;
+    match penguin_config::write_private(&path, to_name(theme).as_bytes()) {
+        Ok(()) => tracing::debug!("тема окна записана"),
+        Err(err) => tracing::warn!(kind = ?err.kind(), "тема окна не записана"),
     }
-    let _ = std::fs::write(path, to_name(theme));
 }
 
 /// Имя темы в файле: своё, не `Debug` — тот менялся бы вместе с вариантами кита.
@@ -57,9 +59,13 @@ pub fn from_name(name: &str) -> ThemeType {
 }
 
 fn theme_path() -> Option<PathBuf> {
-    penguin_config::Paths::user()
-        .ok()
-        .map(|paths| paths.config_dir().join(THEME_FILE))
+    match penguin_config::Paths::user() {
+        Ok(paths) => Some(paths.theme_file()),
+        Err(_) => {
+            tracing::warn!("каталог темы окна недоступен");
+            None
+        }
+    }
 }
 
 #[cfg(test)]

@@ -25,7 +25,7 @@ const STAGES: [(&str, Label); 11] = [
 ];
 
 /// Строка вывода CLI.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Event {
     /// Начался этап.
     Step(String),
@@ -33,6 +33,16 @@ pub enum Event {
     Text(String),
     /// Готовая ссылка-приглашение.
     Link(String),
+}
+
+impl std::fmt::Debug for Event {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Step(_) => "Step",
+            Self::Text(_) => "Text",
+            Self::Link(_) => "Link",
+        })
+    }
 }
 
 /// Разбирает строку `stdout`; чужое (не JSON, неизвестное событие) — `None`.
@@ -67,7 +77,7 @@ pub enum Mark {
 }
 
 /// Что известно о ходе развёртывания.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct Progress {
     /// Пришедшие этапы, которых нет в [`STAGES`].
     unknown: Vec<String>,

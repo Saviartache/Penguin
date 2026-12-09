@@ -11,7 +11,7 @@ use penguin_core::id::ProfileId;
 use crate::forms::protocol::{self, FieldSpec, ProtocolSpec};
 
 /// Значение одного поля.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Value {
     /// Строка.
     Text(String),
@@ -38,7 +38,7 @@ impl Value {
 }
 
 /// Чем заполнен черновик.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Body {
     /// Протокол известен.
     Known {
@@ -56,13 +56,21 @@ enum Body {
 }
 
 /// Что набрано в редакторе.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Draft {
     /// Какой профиль правится. `None` — новый.
     pub id: Option<String>,
     /// Имя профиля.
     pub name: String,
     body: Body,
+}
+
+impl std::fmt::Debug for Draft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Draft")
+            .field("protocol", &self.protocol())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Draft {

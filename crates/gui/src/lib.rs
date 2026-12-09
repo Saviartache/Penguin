@@ -63,6 +63,7 @@ pub fn run(hidden: bool) -> iced::Result {
         icon: window_icon(),
         // Не показывать и прятать потом: окно бы мигнуло.
         visible: !hidden,
+        exit_on_close_request: false,
         // Размером владеет `Morph`. На Linux `true`: у winit на Wayland
         // `false` фиксирует min = max и панель не раскрывается.
         resizable: cfg!(target_os = "linux"),

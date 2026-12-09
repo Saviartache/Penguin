@@ -8,8 +8,8 @@ use std::collections::HashMap;
 
 use penguin_config::Paths;
 use penguin_config::schema::rule::{Condition, Leaf, RuleConfig};
-use penguin_ipc::schema::request::GEOIP_CHUNK;
-use penguin_ipc::schema::{Request, Response};
+
+use crate::ipc::upload::Upload;
 
 /// Страны серверов `хост:порт`; ненайденных в ответе нет.
 pub(crate) async fn locate(servers: Vec<String>) -> Result<HashMap<String, String>, String> {
@@ -43,37 +43,15 @@ fn mentions_country(condition: &Condition) -> bool {
 
 /// Обновляет базу пользователя и передаёт её службе кусками.
 pub(crate) async fn send_to_service() -> Result<(), String> {
-    let database = tokio::task::spawn_blocking(read_database)
-        .await
-        .map_err(|err| err.to_string())??;
-    let total = database.len() as u64;
-    let mut offset = 0;
-    for chunk in database.chunks(GEOIP_CHUNK) {
-        let request = Request::PutGeoIp {
-            offset,
-            total,
-            data: chunk.to_vec(),
-        };
-        let response = crate::ipc::client::send(request)
-            .await
-            .map_err(|err| err.to_string())?;
-        if let Response::Error { message, .. } = response {
-            return Err(message);
-        }
-        offset += chunk.len() as u64;
-    }
-    Ok(())
-}
-
-fn read_database() -> Result<Vec<u8>, String> {
-    // Без серверов команда только качает базу, если она устарела.
-    crate::self_exec::run_self(&["geoip", "--json"])?;
-    let path = Paths::user().map_err(|err| err.to_string())?.geoip_file();
-    let database = std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
-    if database.is_empty() {
-        return Err(format!("{}: пустой файл", path.display()));
-    }
-    Ok(database)
+    let path = tokio::task::spawn_blocking(|| {
+        crate::self_exec::run_self(&["geoip", "--json"])?;
+        Paths::user()
+            .map(|paths| paths.geoip_file())
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    Upload::GeoIp.send(&path).await
 }
 
 #[cfg(test)]

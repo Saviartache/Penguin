@@ -41,6 +41,7 @@ tokio = { workspace = true, features = [
     "time",
     "process",
     "io-util",
+    "fs",
 ] }
 serde_json.workspace = true
 tracing.workspace = true

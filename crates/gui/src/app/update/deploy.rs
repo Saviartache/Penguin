@@ -94,7 +94,10 @@ fn finished(app: &mut App, result: Result<(), String>) {
             servers.link = link;
             servers.deploy = None;
         }
-        Err(reason) => deploy.error = Some(format!("{reason}: {link}")),
+        Err(reason) => {
+            tracing::warn!("ссылка развёртывания не разобрана");
+            deploy.error = Some(reason);
+        }
     }
 }
 

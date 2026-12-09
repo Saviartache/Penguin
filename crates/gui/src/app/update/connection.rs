@@ -1,51 +1,66 @@
 //! Подключение, отключение, смена профиля.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use iced::Task;
 use penguin_core::id::ProfileId;
 use penguin_core::state::TunnelState;
 use penguin_ipc::schema::{Event, LogLevel, Request, Response};
 
 use crate::app::App;
-use crate::app::message::{HomeMessage, IpcMessage, Message, ServersMessage, ServiceOutcome};
+use crate::app::message::{HomeMessage, IpcMessage, Message, ServersMessage};
 use crate::app::update::profiles::probe_current;
 use crate::app::update::request;
 use crate::forms::flow::Flow;
 use crate::screens::compact::menu;
 
-/// Сколько ждать, пока служба опустит тоннель и остановится.
-const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Сколько всего ждать, пока служба выйдет на связь (у попытки свой предел).
-const SERVICE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Пауза между попытками.
-const SERVICE_WAIT_STEP: std::time::Duration = std::time::Duration::from_millis(250);
-
 /// Разбирает всё, что пришло от демона.
 pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
     match message {
-        IpcMessage::Response(response) => {
-            // Настройки известны только после ответа демона: тогда и решается проверка.
-            let config_arrived = matches!(*response, Response::Config(_));
-            let task = handle_response(app, *response);
-            if config_arrived {
-                return Task::batch([task, crate::app::update::release::startup_check(app)]);
+        IpcMessage::Saved(result) => super::commands::saved(app, result),
+        IpcMessage::ConnectFailed(profile, reason) => {
+            let connection = &mut app.state_mut().connection;
+            if connection.reload.is_none()
+                && matches!(&connection.tunnel, TunnelState::Connecting { profile: id } if *id == profile)
+            {
+                connection.set_tunnel(TunnelState::Disconnected);
             }
-            task
+            connection.push_log(LogLevel::Error, reason);
+            Task::none()
         }
+        IpcMessage::Connected { status, config } => {
+            if app.state().connection.stopping {
+                return Task::none();
+            }
+            tracing::info!("подписка IPC и начальное состояние получены");
+            app.state_mut().connection.starting = false;
+            let status = handle_response(app, Response::Status(status));
+            let config = handle_response(app, Response::Config(config));
+            let autoconnect = if take_autoconnect(app.state_mut()) {
+                tracing::info!("автоподключение при запуске");
+                connect(app)
+            } else {
+                Task::none()
+            };
+            Task::batch([
+                status,
+                config,
+                autoconnect,
+                super::release::startup_check(app),
+            ])
+        }
+        IpcMessage::Response(response) => handle_response(app, *response),
         IpcMessage::Event(event) => handle_event(app, *event),
         IpcMessage::Disconnected(reason) => {
-            // Пустая причина — подписка подключилась.
-            if reason.is_empty() {
-                let connection = &mut app.state_mut().connection;
-                connection.online = true;
-                connection.starting = false;
-                connection.error = None;
-                return crate::app::update::request_initial_state();
+            let state = app.state_mut();
+            let connection = &mut state.connection;
+            if connection.online || connection.error.is_none() {
+                tracing::warn!(was_online = connection.online, "нет подписки IPC");
+                connection.push_log(LogLevel::Warning, reason.clone());
+                state.servers.probe.cancel();
+                if let Some(pending) = &mut state.writing {
+                    pending.connect = None;
+                }
+                connection.mark_offline(reason);
             }
-            app.state_mut().connection.mark_offline(reason);
             Task::none()
         }
     }
@@ -61,14 +76,25 @@ fn handle_response(app: &mut App, response: Response) -> Task<Message> {
             state.connection.apply_status(&status);
             return on_connect(app, &was, &status.state);
         }
+        Response::Config(_) if state.writing.is_some() => {}
         Response::Config(config) => {
-            state.config = *config;
-            state.saved = state.config.clone();
-            state.dirty = false;
-            let autoconnect = autoconnect(state);
+            let language = config.app.language;
+            let pending = state.dirty && state.config.routing != config.routing;
+            if pending {
+                state.saved = *config;
+                let draft = std::mem::take(&mut state.config.routing);
+                state.config = state.saved.clone();
+                state.config.routing = draft;
+            } else {
+                state.config = *config;
+                state.saved = state.config.clone();
+                state.dirty = false;
+            }
+            if crate::i18n::set_language(language) {
+                app.rebuild_tray();
+            }
             app.sync_dock();
             return Task::batch([
-                autoconnect,
                 crate::app::update::profiles::locate_countries(app),
                 crate::app::update::rules::send_geoip(app),
                 crate::app::update::profiles::send_i2pd(app),
@@ -92,19 +118,6 @@ fn handle_response(app: &mut App, response: Response) -> Task<Message> {
         Response::Error { message, .. } => state.connection.push_log(LogLevel::Error, message),
     }
     Task::none()
-}
-
-/// Подключается при запуске окна, если так настроено; один раз за запуск.
-///
-/// Решает окно, а не служба: служба стоит на автозапуске, и, подключаясь сама,
-/// она поднимала бы тоннель при загрузке системы — до того, как программу вообще
-/// запустили.
-fn autoconnect(state: &mut crate::app::state::State) -> Task<Message> {
-    if take_autoconnect(state) {
-        request(Request::Connect { profile: None })
-    } else {
-        Task::none()
-    }
 }
 
 /// Подключаться ли; отмечает автоподключение сработавшим, чтобы второй ответ
@@ -151,7 +164,10 @@ fn handle_event(app: &mut App, event: Event) -> Task<Message> {
             decision,
             rule,
         }),
-        Event::RulesReloaded { .. } => return request(Request::GetConfig),
+        Event::RulesReloaded { .. } if app.state().writing.is_none() => {
+            return request(Request::GetConfig);
+        }
+        Event::RulesReloaded { .. } => {}
     }
     Task::none()
 }
@@ -189,12 +205,7 @@ fn merge_latency(latencies: &mut Vec<(String, Option<u32>)>, profile: String, rt
 pub fn handle_home(app: &mut App, message: HomeMessage) -> Task<Message> {
     match message {
         HomeMessage::ToggleConnection => toggle_connection(app),
-        HomeMessage::ServiceChecked(outcome) => {
-            app.state_mut().connection.starting = false;
-            complain(app, &outcome);
-            // Спрашиваем в любом случае: подписка достучится, когда служба поднимется.
-            crate::app::update::request_initial_state()
-        }
+        HomeMessage::ServiceChecked(outcome) => super::service::checked(app, outcome),
         HomeMessage::ReloadedForConnect(result) => reloaded_for_connect(app, result),
         HomeMessage::ProfileMenu(open) => {
             if open && app.state().connection.locks_profile() {
@@ -236,7 +247,8 @@ pub fn handle_home(app: &mut App, message: HomeMessage) -> Task<Message> {
 
 fn toggle_connection(app: &mut App) -> Task<Message> {
     {
-        let connection = &mut app.state_mut().connection;
+        let state = app.state_mut();
+        let connection = &mut state.connection;
         if connection.is_busy_with_service() {
             return Task::none();
         }
@@ -244,13 +256,27 @@ fn toggle_connection(app: &mut App) -> Task<Message> {
         if !connection.online {
             connection.starting = true;
             connection.push_log(LogLevel::Info, crate::i18n::s().service_starting.to_owned());
-            return Task::perform(bring_up_service(), |ready| {
-                Message::Home(HomeMessage::ServiceChecked(ready))
-            });
+            return super::bootstrap();
+        }
+        if let Some(pending) = &mut state.writing {
+            if pending.connect.take().is_some() && !connection.tunnel.is_active() {
+                connection.set_tunnel(TunnelState::Disconnected);
+                return Task::none();
+            }
+            if !connection.tunnel.is_active()
+                && !connection.tunnel.is_busy()
+                && let Some(profile) = state.config.active().filter(|p| !p.is_managed())
+            {
+                pending.connect = Some(profile.id.clone());
+                connection.set_tunnel(TunnelState::Connecting {
+                    profile: profile.id.clone(),
+                });
+                return Task::none();
+            }
         }
         // Демон ещё не подключается: отмена — забыть ответ шлюза.
-        if connection.reloading {
-            connection.reloading = false;
+        if connection.reload.take().is_some() {
+            tracing::info!("обновление перед подключением отменено");
             connection.set_tunnel(TunnelState::Disconnected);
             return Task::none();
         }
@@ -274,24 +300,23 @@ fn connect(app: &mut App) -> Task<Message> {
             .as_str()
             .strip_prefix(&format!("{sub}-"))
             .map(str::to_owned);
-        Some((sub, country))
+        Some((profile.id.clone(), sub, country))
     });
 
     let state = app.state_mut();
     state.profile_menu = None;
     match managed {
-        Some((id, country)) => {
-            // Шлюз отвечает секундами: кнопка сразу становится отменой.
-            if let Some(active) = state.config.active_profile.clone() {
-                state
-                    .connection
-                    .set_tunnel(TunnelState::Connecting { profile: active });
-            }
-            state.connection.reloading = true;
-            Task::perform(
+        Some((profile, id, country)) => {
+            state
+                .connection
+                .set_tunnel(TunnelState::Connecting { profile });
+            let (task, handle) = Task::perform(
                 crate::subscription::refresh_subscription(id, country),
                 |result| Message::Home(HomeMessage::ReloadedForConnect(result)),
             )
+            .abortable();
+            state.connection.reload = Some(handle.abort_on_drop());
+            task
         }
         None => request(Request::Connect { profile: None }),
     }
@@ -305,163 +330,49 @@ fn reloaded_for_connect(
     app: &mut App,
     result: Result<Vec<penguin_config::schema::profile::Profile>, String>,
 ) -> Task<Message> {
-    // Отменили, пока ждали шлюз: свежий конфиг берём, подключение — нет.
-    let wanted = std::mem::take(&mut app.state_mut().connection.reloading);
-    let connect = if wanted {
-        request(Request::Connect { profile: None })
-    } else {
-        Task::none()
+    let state = app.state_mut();
+    if state.connection.reload.take().is_none() {
+        return Task::none();
+    }
+    let Some(active) = state.connection.tunnel.profile().cloned() else {
+        return Task::none();
+    };
+    let Some(selected) = state
+        .config
+        .active()
+        .filter(|p| p.id == active && p.is_managed())
+    else {
+        state.connection.set_tunnel(TunnelState::Disconnected);
+        return Task::none();
     };
     match result {
         Ok(profiles) => {
-            crate::app::update::profiles::merge_managed(app, profiles);
-            Task::batch([crate::app::update::save(app), connect])
+            // Обновление одной страны не удаляет остальные локации подписки.
+            if profiles
+                .iter()
+                .any(|p| p.id == active && p.subscription == selected.subscription)
+            {
+                state.config.merge_subscription(profiles, true);
+                tracing::info!("выбранная локация подписки обновлена");
+                return super::commands::save_profile(app, Some(active));
+            }
+            tracing::warn!("в ответе шлюза нет выбранной локации");
         }
         Err(reason) => {
-            app.state_mut().connection.push_log(
+            tracing::warn!("шлюз недоступен, подключение с сохранёнными настройками");
+            state.connection.push_log(
                 LogLevel::Error,
                 format!("{}: {reason}", crate::i18n::s().subscription_failed),
             );
-            connect
         }
     }
-}
-
-/// Пишет в журнал и в файл, почему службы нет; журнал окна живёт до закрытия.
-fn complain(app: &mut App, outcome: &ServiceOutcome) {
-    let message = match outcome {
-        ServiceOutcome::Ready => return,
-        ServiceOutcome::Refused => crate::i18n::s().service_needs_rights.to_owned(),
-        ServiceOutcome::Failed(reason) => reason.clone(),
-    };
-
-    tracing::error!(%message, "служба не поднялась");
-    app.state_mut()
-        .connection
-        .push_log(LogLevel::Error, message);
-}
-
-/// Опускает тоннель и останавливает службу перед закрытием окна.
-///
-/// Прав не просит: служба уже работает с нужными и выходит с нулевым кодом,
-/// поэтому launchd и systemd её не перезапускают. Ждёт не дольше `SHUTDOWN_WAIT`.
-pub async fn shutdown_service() {
-    let _ = tokio::time::timeout(
-        SHUTDOWN_WAIT,
-        crate::ipc::client::send(penguin_ipc::schema::Request::Shutdown),
-    )
-    .await;
-}
-
-/// Права, данные окну в этом процессе. Статик, потому что `bring_up_service` —
-/// свободная функция в `Task::perform`, доступа к `App` у неё нет.
-static RIGHTS_GRANTED: AtomicBool = AtomicBool::new(false);
-
-/// Просить ли права: пока человек их не давал, да; дал — больше никогда в этом сеансе.
-const fn may_ask(granted: bool) -> bool {
-    !granted
-}
-
-/// Проверяет службу и поднимает, если она молчит.
-///
-/// Пока права не давали, всегда идёт через `service ensure`: он сам решает, что
-/// поставить, починить или перезапустить. После согласия окно прав не просит, а
-/// молчащую службу объясняет ошибкой: окно UAC посреди работы приучает нажимать «Да», не читая.
-pub async fn bring_up_service() -> ServiceOutcome {
-    if may_ask(RIGHTS_GRANTED.load(Ordering::Acquire)) {
-        return elevated_service(&["service", "ensure"]).await;
+    if let Some(pending) = &mut state.writing {
+        pending.connect = Some(active);
+        return Task::none();
     }
-    check_without_rights().await
-}
-
-/// Служба потеряна после того, как права уже давали.
-fn service_lost() -> ServiceOutcome {
-    ServiceOutcome::Failed(crate::i18n::s().service_lost.to_owned())
-}
-
-/// Поднимает службу тем, что доступно без прав; чинить установку — не здесь.
-async fn check_without_rights() -> ServiceOutcome {
-    // Отвечать может служба от другой сборки.
-    let ours = tokio::task::spawn_blocking(penguin_platform::service::matches_current_executable)
-        .await
-        .unwrap_or(false);
-    if !ours {
-        return service_lost();
-    }
-
-    // Спрашивается ответ, а не соединение: зависший демон соединение принимает.
-    if let Some(running) = penguin_ipc::client::greet_service().await {
-        if !penguin_platform::build::is_stale(&running, &penguin_platform::build_stamp()) {
-            return ServiceOutcome::Ready;
-        }
-        tracing::warn!("служба работает прежней сборкой");
-        return service_lost();
-    }
-
-    match tokio::task::spawn_blocking(penguin_platform::service::user_start::request).await {
-        Ok(Ok(())) => match wait_for_service().await {
-            ServiceOutcome::Ready => ServiceOutcome::Ready,
-            _ => service_lost(),
-        },
-        Ok(Err(err)) if err.needs_privileges() => service_lost(),
-        Ok(Err(err)) => ServiceOutcome::Failed(err.to_string()),
-        Err(err) => ServiceOutcome::Failed(err.to_string()),
-    }
-}
-
-/// Выполняет команду службы с правами и ждёт ответа службы.
-///
-/// Единственное место, где окно просит права.
-async fn elevated_service(arguments: &'static [&'static str]) -> ServiceOutcome {
-    let asked = tokio::task::spawn_blocking(move || {
-        // Личность и конфиг берутся до смены пользователя в pkexec/osascript.
-        let mut arguments: Vec<String> = arguments.iter().map(|arg| (*arg).to_owned()).collect();
-        if let Some(uid) = penguin_ipc::current_user_id() {
-            arguments.extend(["--controller-uid".to_owned(), uid.to_string()]);
-        }
-        if let Ok(paths) = penguin_config::Paths::user()
-            && paths.config_file().is_file()
-            && let Ok(path) = std::path::absolute(paths.config_file())
-        {
-            arguments.extend(["--import-config".to_owned(), path.display().to_string()]);
-        }
-        let borrowed: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        penguin_platform::run_elevated(&borrowed)
+    request(Request::Connect {
+        profile: Some(active),
     })
-    .await;
-
-    match asked {
-        Ok(Ok(true)) => RIGHTS_GRANTED.store(true, Ordering::Release),
-        Ok(Ok(false)) => return ServiceOutcome::Refused,
-        Ok(Err(err)) => return late_service(err.to_string()).await,
-        Err(err) => return ServiceOutcome::Failed(err.to_string()),
-    }
-    wait_for_service().await
-}
-
-/// Команда с правами упала, но могла успеть запустить службу (та поднялась позже срока):
-/// отвечающая служба — не повод спрашивать пароль второй раз.
-async fn late_service(reason: String) -> ServiceOutcome {
-    match wait_for_service().await {
-        ServiceOutcome::Ready => {
-            tracing::warn!(%reason, "служба поднялась после ошибки команды");
-            RIGHTS_GRANTED.store(true, Ordering::Release);
-            ServiceOutcome::Ready
-        }
-        _ => ServiceOutcome::Failed(reason),
-    }
-}
-
-/// Ждёт ответа службы: канал открывается не мгновенно, а принятое соединение — ещё не ответ.
-async fn wait_for_service() -> ServiceOutcome {
-    let deadline = tokio::time::Instant::now() + SERVICE_WAIT;
-    while tokio::time::Instant::now() < deadline {
-        if penguin_ipc::client::answers_service().await {
-            return ServiceOutcome::Ready;
-        }
-        tokio::time::sleep(SERVICE_WAIT_STEP).await;
-    }
-    ServiceOutcome::Failed(crate::i18n::s().service_silent.to_owned())
 }
 
 #[cfg(test)]
@@ -470,6 +381,7 @@ mod tests {
     use penguin_ipc::schema::{LogLevel, StatusReport};
 
     use super::*;
+    use crate::app::message::ServiceOutcome;
 
     fn app() -> App {
         let (app, _task) = App::new(uikit::ThemeType::Dark, false);
@@ -477,9 +389,11 @@ mod tests {
     }
 
     #[test]
-    fn rights_are_asked_until_granted_then_never() {
-        assert!(may_ask(false));
-        assert!(!may_ask(true));
+    fn a_successful_ensure_does_not_launch_more_commands() {
+        let mut app = app();
+        let task = handle_home(&mut app, HomeMessage::ServiceChecked(ServiceOutcome::Ready));
+        assert_eq!(task.units(), 0);
+        assert!(!app.state().connection.starting);
     }
 
     fn managed(id: &str, sub: &str) -> penguin_config::schema::profile::Profile {
@@ -495,12 +409,8 @@ mod tests {
 
     #[test]
     fn a_successful_reload_merges_the_fresh_config() {
-        let mut app = app();
-        app.state_mut()
-            .config
-            .profiles
-            .push(managed("a-nl", "amnezia-1"));
-        app.state_mut().config.active_profile = Some(ProfileId::new("a-nl"));
+        let mut app = online_with_managed();
+        let _ = handle_home(&mut app, HomeMessage::ToggleConnection);
 
         let fresh = managed("a-nl", "amnezia-1");
         let _ = reloaded_for_connect(&mut app, Ok(vec![fresh]));
@@ -517,20 +427,66 @@ mod tests {
     }
 
     #[test]
+    fn refreshing_the_active_country_preserves_the_rest() {
+        let mut app = online_with_managed();
+        app.state_mut()
+            .config
+            .profiles
+            .push(managed("a-de", "amnezia-1"));
+        let _ = handle_home(&mut app, HomeMessage::ToggleConnection);
+        let mut fresh = managed("a-nl", "amnezia-1");
+        fresh.name = "fresh".to_owned();
+        let _ = reloaded_for_connect(&mut app, Ok(vec![fresh]));
+        let profiles = &app.state().config.profiles;
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[0].name, "fresh");
+        assert_eq!(profiles[1].id.as_str(), "a-de");
+        let pending = app.state().writing.as_ref().expect("ожидание записи");
+        assert_eq!(pending.connect.as_ref(), Some(&ProfileId::new("a-nl")));
+        assert_eq!(handle(&mut app, IpcMessage::Saved(Ok(()))).units(), 1);
+        assert!(app.state().writing.is_none());
+    }
+
+    #[test]
+    fn a_lost_service_cancels_an_inflight_refresh() {
+        let mut app = online_with_managed();
+        let _ = handle_home(&mut app, HomeMessage::ToggleConnection);
+        let _ = handle(&mut app, IpcMessage::Disconnected("offline".to_owned()));
+        assert!(app.state().connection.reload.is_none());
+        assert!(!app.state().connection.locks_profile());
+    }
+
+    #[test]
     fn a_failed_reload_still_connects_and_logs_why() {
-        let mut app = app();
+        let mut app = online_with_managed();
+        let _ = handle_home(&mut app, HomeMessage::ToggleConnection);
         let before = app.state().connection.log.len();
 
-        let _ = reloaded_for_connect(&mut app, Err("шлюз недоступен".to_owned()));
+        let task = reloaded_for_connect(&mut app, Err("шлюз недоступен".to_owned()));
 
+        assert!(task.units() > 0);
         assert_eq!(app.state().connection.log.len(), before + 1);
     }
 
+    #[test]
+    fn fallback_waits_for_the_save_and_a_rejection_unlocks_the_profile() {
+        let mut app = online_with_managed();
+        let _ = super::super::commands::save(&mut app);
+        let _ = handle_home(&mut app, HomeMessage::ToggleConnection);
+        assert_eq!(
+            reloaded_for_connect(&mut app, Err("offline".into())).units(),
+            0
+        );
+        assert_eq!(handle(&mut app, IpcMessage::Saved(Ok(()))).units(), 1);
+        assert!(app.state().connection.locks_profile());
+        let reject = IpcMessage::ConnectFailed(ProfileId::new("a-nl"), "отказ".into());
+        let _ = handle(&mut app, reject);
+        assert!(!app.state().connection.locks_profile());
+    }
+
     fn online_with_managed() -> App {
-        let mut app = app();
+        let mut app = App::online_for_test();
         let state = app.state_mut();
-        state.connection.online = true;
-        state.connection.starting = false;
         state.config.profiles.push(managed("a-nl", "amnezia-1"));
         state.config.active_profile = Some(ProfileId::new("a-nl"));
         app
@@ -542,17 +498,17 @@ mod tests {
 
         let _ = handle_home(&mut app, HomeMessage::ToggleConnection);
         let connection = &app.state().connection;
-        assert!(connection.reloading);
+        assert!(connection.reload.is_some());
         assert!(matches!(connection.tunnel, TunnelState::Connecting { .. }));
 
         let _ = handle_home(&mut app, HomeMessage::ToggleConnection);
         let connection = &app.state().connection;
-        assert!(!connection.reloading);
+        assert!(connection.reload.is_none());
         assert_eq!(connection.tunnel, TunnelState::Disconnected);
 
         // Запоздалый ответ шлюза не возвращает подключение.
         let _ = reloaded_for_connect(&mut app, Ok(vec![managed("a-nl", "amnezia-1")]));
-        assert!(!app.state().connection.reloading);
+        assert!(app.state().connection.reload.is_none());
         assert_eq!(app.state().connection.tunnel, TunnelState::Disconnected);
     }
 
@@ -588,10 +544,14 @@ mod tests {
 
     #[test]
     fn a_lost_service_is_explained_not_re_elevated() {
-        assert_eq!(
-            service_lost(),
-            ServiceOutcome::Failed(crate::i18n::s().service_lost.to_owned())
-        );
+        let mut app = online_with_managed();
+        for _ in 0..3 {
+            let task = handle(&mut app, IpcMessage::Disconnected("offline".to_owned()));
+            assert_eq!(task.units(), 0);
+            assert!(!app.state().connection.starting);
+        }
+        assert_eq!(app.state().connection.log.len(), 1);
+        assert_eq!(app.state().connection.error.as_deref(), Some("offline"));
     }
 
     #[test]
@@ -601,6 +561,21 @@ mod tests {
 
         let _ = handle_response(&mut app, Response::Config(Box::default()));
         assert!(!app.state().dirty);
+    }
+
+    #[test]
+    fn reconnecting_preserves_unsaved_rules_only() {
+        use penguin_config::schema::routing::TunnelMode;
+
+        let mut app = app();
+        app.state_mut().config.routing.mode = TunnelMode::Direct;
+        app.state_mut().dirty = true;
+        let _ = handle(&mut app, snapshot(TunnelState::Disconnected));
+        let state = app.state();
+        assert!(state.dirty);
+        assert_eq!(state.config.routing.mode, TunnelMode::Direct);
+        assert_eq!(state.saved.routing.mode, TunnelMode::default());
+        assert!(state.config.app.autoconnect);
     }
 
     #[test]
@@ -625,14 +600,41 @@ mod tests {
         assert_eq!(app.state().connection.tunnel, TunnelState::Disconnected);
     }
 
+    fn snapshot(state: TunnelState) -> IpcMessage {
+        let mut config = penguin_config::RootConfig::default();
+        config.app.autoconnect = true;
+        IpcMessage::Connected {
+            status: Box::new(StatusReport {
+                state,
+                traffic: Default::default(),
+                rate: Default::default(),
+                connections: 3,
+                rules: 0,
+                mode: "tunnel".to_owned(),
+                rtt: None,
+            }),
+            config: Box::new(config),
+        }
+    }
+
     #[test]
-    fn empty_reason_means_we_connected() {
+    fn initial_state_applies_status_before_autoconnect() {
         let mut app = app();
         app.state_mut().connection.mark_offline("была ошибка");
 
-        let _ = handle(&mut app, IpcMessage::Disconnected(String::new()));
+        let _ = handle(
+            &mut app,
+            snapshot(TunnelState::Connected {
+                profile: ProfileId::new("active"),
+                uptime_secs: 5,
+            }),
+        );
         assert!(app.state().connection.online);
         assert!(app.state().connection.error.is_none());
+        assert!(app.state().connection.tunnel.is_active());
+        assert!(app.state().config.app.autoconnect);
+        assert!(app.state().connection.autoconnected);
+        assert_eq!(app.state().connection.connections, 3);
     }
 
     #[test]
@@ -765,7 +767,7 @@ mod tests {
     #[test]
     fn connecting_clears_the_starting_flag() {
         let mut app = app();
-        let _ = handle(&mut app, IpcMessage::Disconnected(String::new()));
+        let _ = handle(&mut app, snapshot(TunnelState::Disconnected));
         assert!(!app.state().connection.starting);
     }
 
