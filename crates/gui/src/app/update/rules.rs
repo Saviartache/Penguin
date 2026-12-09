@@ -1,7 +1,6 @@
 //! Правка правил раздельного тоннелирования.
 //!
-//! Правки копятся в окне и уезжают демону только по «Сохранить»: иначе каждый
-//! щелчок перезаписывал бы файл и пересобирал набор.
+//! Личные правила сохраняются по «Сохранить», настройки подписки — сразу.
 
 use std::time::{Duration, Instant};
 
@@ -58,6 +57,12 @@ pub fn handle(app: &mut App, message: SplitTunnelMessage) -> Task<Message> {
             Task::none()
         }
         SplitTunnelMessage::RuleReleased(index) => released(app, index, Instant::now()),
+        SplitTunnelMessage::ProviderRuleToggled {
+            subscription,
+            index,
+            name,
+            enabled,
+        } => toggle_provider_rule(app, &subscription, index, &name, enabled),
         SplitTunnelMessage::SearchChanged(value) => {
             app.state_mut().split_tunnel.search = value;
             Task::none()
@@ -175,6 +180,33 @@ pub fn handle(app: &mut App, message: SplitTunnelMessage) -> Task<Message> {
             save_rules(app)
         }
     }
+}
+
+fn toggle_provider_rule(
+    app: &mut App,
+    id: &str,
+    index: usize,
+    name: &str,
+    enabled: bool,
+) -> Task<Message> {
+    let state = app.state_mut();
+    if !state.connection.online || state.servers.subscription_busy || state.connection.stopping {
+        return Task::none();
+    }
+    let Some(rule) = state
+        .config
+        .subscriptions
+        .get_mut(id)
+        .filter(|s| s.use_routing)
+        .and_then(|s| s.routing.as_mut())
+        .and_then(|r| r.rules.get_mut(index))
+        .filter(|rule| rule.name == name && rule.enabled != enabled)
+    else {
+        return Task::none();
+    };
+    rule.enabled = enabled;
+    // Сохраняются настройки подписки. Личные правила остаются в черновике.
+    super::commands::save(app)
 }
 
 /// Передаёт службе базу GeoIP, если правилам она нужна; раз за запуск.
@@ -559,6 +591,54 @@ mod tests {
         app.state_mut().config.routing.rules =
             serde_json::from_value::<Vec<RuleConfig>>(rules).expect("правила разбираются");
         app
+    }
+
+    #[test]
+    fn provider_toggle_rejects_stale_events_and_keeps_personal_rules_unsaved() {
+        use penguin_config::schema::rule::{Condition, Leaf, RuleAction};
+        use penguin_config::schema::{SubscriptionRouting, SubscriptionRule, SubscriptionSettings};
+
+        let mut app = app_with_rules(json!([
+            { "id": "manual", "when": { "dest_port": [443] }, "action": "block" }
+        ]));
+        let rule = SubscriptionRule::new(
+            "geosite:ru".into(),
+            RuleAction::Direct,
+            &Condition::Leaf(Leaf::DomainSuffix(vec!["example.org".into()])),
+        )
+        .unwrap();
+        let settings = SubscriptionSettings {
+            use_routing: true,
+            routing: Some(SubscriptionRouting {
+                rules: vec![rule],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let state = app.state_mut();
+        state.dirty = true;
+        state.config.set_subscription("https-a".into(), settings);
+        let change = |name: &str| SplitTunnelMessage::ProviderRuleToggled {
+            subscription: "https-a".into(),
+            index: 0,
+            name: name.into(),
+            enabled: false,
+        };
+        let _ = handle(&mut app, change("geosite:old"));
+        assert!(app.state().writing.is_none());
+        app.state_mut().servers.subscription_busy = true;
+        let _ = handle(&mut app, change("geosite:ru"));
+        assert!(app.state().writing.is_none());
+        app.state_mut().servers.subscription_busy = false;
+        let _ = handle(&mut app, change("geosite:ru"));
+        let state = app.state();
+        assert!(state.dirty);
+        assert!(state.saved.routing.rules.is_empty());
+        let routes = state.saved.subscriptions["https-a"]
+            .routing
+            .as_ref()
+            .unwrap();
+        assert!(!routes.rules[0].enabled);
     }
 
     #[test]

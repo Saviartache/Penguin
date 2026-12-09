@@ -13,7 +13,7 @@ use penguin_router::context::FlowContext;
 /// Объясняет, что случится с таким соединением.
 ///
 /// Соединение не открывается: правила применяются тем же кодом к выдуманному.
-pub(super) fn explain(
+pub(super) async fn explain(
     engine: &Arc<Engine>,
     destination: &str,
     process: Option<&str>,
@@ -38,6 +38,7 @@ pub(super) fn explain(
         flow = flow.with_process(ProcessIdentity::new(0, path));
     }
 
+    engine.resolve_for_rules(&mut flow).await;
     let inner = penguin_router::explain::explain(engine.router(), &flow);
 
     Response::Explanation(Box::new(Explanation {
@@ -70,8 +71,8 @@ mod tests {
         Engine::new(config).expect("движок собирается")
     }
 
-    #[test]
-    fn explains_a_matching_rule() {
+    #[tokio::test]
+    async fn explains_a_matching_rule() {
         let engine = engine_with_rules(json!([
             { "id": "игры", "name": "Игры мимо", "when": { "process_name": ["steam.exe"] }, "action": "direct" }
         ]));
@@ -81,7 +82,9 @@ mod tests {
             "example.com:443",
             Some("c:/steam/steam.exe"),
             false,
-        ) else {
+        )
+        .await
+        else {
             panic!("не тот ответ");
         };
 
@@ -90,51 +93,55 @@ mod tests {
         assert!(explanation.rules.iter().any(|rule| rule.decisive));
     }
 
-    #[test]
-    fn bad_address_is_reported() {
+    #[tokio::test]
+    async fn bad_address_is_reported() {
         let engine = engine_with_rules(json!([]));
-        assert!(explain(&engine, "без-порта", None, false).is_error());
+        assert!(explain(&engine, "без-порта", None, false).await.is_error());
     }
 
-    #[test]
-    fn ipv6_destination_needs_brackets_and_matches_a_v6_rule() {
+    #[tokio::test]
+    async fn ipv6_destination_needs_brackets_and_matches_a_v6_rule() {
         let engine = engine_with_rules(json!([
             { "id": "v6", "name": "Документация", "when": { "dest_ip": ["2001:db8::/32"] }, "action": "block" }
         ]));
 
-        let Response::Explanation(explanation) = explain(&engine, "[2001:db8::1]:443", None, false)
+        let Response::Explanation(explanation) =
+            explain(&engine, "[2001:db8::1]:443", None, false).await
         else {
             panic!("не тот ответ");
         };
         assert_eq!(explanation.decision, "block");
 
-        let Response::Error { message, .. } = explain(&engine, "2001:db8::1", None, false) else {
+        let Response::Error { message, .. } = explain(&engine, "2001:db8::1", None, false).await
+        else {
             panic!("голый IPv6 без порта не разбирается");
         };
         assert!(message.contains("[2001:db8::1]:443"));
     }
 
-    #[test]
-    fn udp_flag_reaches_the_router() {
+    #[tokio::test]
+    async fn udp_flag_reaches_the_router() {
         let engine = engine_with_rules(json!([
             { "id": "udp", "name": "Только UDP", "when": { "network": ["udp"] }, "action": "block" }
         ]));
 
-        let Response::Explanation(over_udp) = explain(&engine, "1.2.3.4:53", None, true) else {
+        let Response::Explanation(over_udp) = explain(&engine, "1.2.3.4:53", None, true).await
+        else {
             panic!("не тот ответ");
         };
         assert_eq!(over_udp.decision, "block");
 
-        let Response::Explanation(over_tcp) = explain(&engine, "1.2.3.4:53", None, false) else {
+        let Response::Explanation(over_tcp) = explain(&engine, "1.2.3.4:53", None, false).await
+        else {
             panic!("не тот ответ");
         };
         assert_ne!(over_tcp.decision, "block");
     }
 
-    #[test]
-    fn explaining_does_not_pollute_the_decision_cache() {
+    #[tokio::test]
+    async fn explaining_does_not_pollute_the_decision_cache() {
         let engine = engine_with_rules(json!([]));
-        explain(&engine, "example.com:443", None, false);
+        explain(&engine, "example.com:443", None, false).await;
         assert!(engine.router().cache_is_empty());
     }
 }

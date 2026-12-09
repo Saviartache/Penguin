@@ -27,6 +27,41 @@ fn app() -> App {
 }
 
 #[test]
+fn enabling_provider_routing_in_an_existing_group_fetches_before_saving() {
+    let mut app = app();
+    let _ = open(&mut app, Some("https-a".into()));
+    let state = app.state_mut();
+    let draft = state.servers.subscription_editor.as_mut().expect("group");
+    draft.settings.use_routing = true;
+    let _ = submit(&mut app);
+    assert!(app.state().servers.subscription_busy);
+    assert!(app.state().writing.is_none());
+    assert!(!app.state().config.subscriptions["https-a"].use_routing);
+    let _ = refreshed(&mut app, 1, Err("offline".into()));
+    assert!(!app.state().config.subscriptions["https-a"].use_routing);
+    assert!(app.state().servers.subscription_editor.is_some());
+}
+
+#[test]
+fn disabling_provider_routing_needs_no_download() {
+    let mut app = app();
+    let config = &mut app.state_mut().config;
+    let settings = config.subscriptions.get_mut("https-a").unwrap();
+    settings.use_routing = true;
+    settings.routing = Some(Default::default());
+    let _ = open(&mut app, Some("https-a".into()));
+    let state = app.state_mut();
+    let draft = state.servers.subscription_editor.as_mut().expect("group");
+    draft.settings.use_routing = false;
+    let _ = submit(&mut app);
+    let state = app.state();
+    assert!(state.writing.is_some());
+    assert!(!state.servers.subscription_busy);
+    assert!(!state.config.subscriptions["https-a"].use_routing);
+    assert!(state.config.subscriptions["https-a"].routing.is_none());
+}
+
+#[test]
 fn global_autoconnect_waits_for_the_opening_refresh_and_uses_cache_on_error() {
     let mut app = app();
     let config = &mut app.state_mut().config;

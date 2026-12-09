@@ -84,6 +84,17 @@ fn bad_requests_fail_before_network_and_redact_input() {
 }
 
 #[test]
+fn routing_header_is_separate_from_server_data() {
+    let response = HttpResponse::builder()
+        .header("Routing", "happ://routing/off")
+        .body(Body::builder().data("ok"))
+        .unwrap();
+    let result = read(response).unwrap();
+    assert_eq!(result.routing.as_deref(), Some("happ://routing/off"));
+    assert_eq!(result.body, b"ok");
+}
+
+#[test]
 fn reads_plain_and_base64_metadata_with_bounds() {
     for (value, wanted) in [
         ("base64:0KLQtdGB0YI=", Some("Тест")),

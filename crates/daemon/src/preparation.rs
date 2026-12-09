@@ -108,7 +108,7 @@ fn prepare_config(
         anyhow::anyhow!("imported configuration is invalid or unsupported")
     };
     let config = ConfigStore::parse(&raw, source).map_err(|err| reject(err.stage()))?;
-    penguin_router::ruleset::RuleSet::compile(&config.routing, &Default::default())
+    penguin_router::ruleset::RuleSet::from_config(&config, &Default::default())
         .map_err(|_| reject("config.rules"))?;
     let changed = ConfigStore::new(paths.clone()).init_if_missing(&config)?;
     tracing::info!(changed, "импорт настроек службы завершён");

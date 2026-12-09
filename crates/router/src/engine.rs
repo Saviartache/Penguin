@@ -1,9 +1,11 @@
 //! `Router`: кэш, затем правила по порядку, затем умолчание режима. Состояние
 //! в [`arc_swap::ArcSwap`] — замена целиком без блокировок на чтении.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
+use penguin_config::RootConfig;
 use penguin_config::schema::routing::{RoutingConfig, TunnelMode};
 use penguin_core::id::OutboundId;
 
@@ -37,7 +39,12 @@ impl Snapshot {
     }
 
     fn evaluate(&self, flow: &FlowContext) -> Verdict {
-        if let Some(rule) = self.rules.first_match(&flow.as_match_target()) {
+        let target = flow.as_match_target();
+        if let Some(rule) = self
+            .rules
+            .for_profile(&self.active)
+            .find(|r| r.matches(&target))
+        {
             return Verdict::by_rule(
                 rule.action.resolve(&self.active),
                 rule.id.clone(),
@@ -59,6 +66,16 @@ impl std::fmt::Debug for Router {
 }
 
 impl Router {
+    /// Собирает ручные правила и маршруты, привязанные к профилям подписок.
+    pub fn from_config(
+        config: &RootConfig,
+        active: OutboundId,
+        ctx: &CompileContext,
+    ) -> RouterResult<Self> {
+        let rules = RuleSet::from_config(config, ctx)?;
+        Ok(Self::from_rules(rules, config.routing.mode, active))
+    }
+
     /// Собирает маршрутизатор из настроек.
     pub fn new(
         config: &RoutingConfig,
@@ -112,7 +129,38 @@ impl Router {
 
     /// Сколько правил в наборе.
     pub fn rule_count(&self) -> usize {
-        self.current.load().rules.len()
+        let current = self.current.load();
+        current.rules.for_profile(&current.active).count()
+    }
+
+    /// Нужна ли дополнительная проверка IP по стратегии текущей подписки.
+    pub fn needs_ip(&self, flow: &FlowContext) -> bool {
+        if flow.destination_ip().is_some() || flow.domain().is_none() {
+            return false;
+        }
+        let current = self.current.load();
+        current
+            .rules
+            .needs_ip(&current.active, &flow.as_match_target())
+    }
+
+    /// Выбирает адрес первого подходящего правила, сохраняя порядок DNS внутри правила.
+    pub fn choose_ip(&self, flow: &FlowContext, addresses: &[IpAddr]) -> Option<IpAddr> {
+        let first = *addresses.first()?;
+        if addresses.len() == 1 {
+            return Some(first);
+        }
+        let current = self.current.load();
+        let mut target = flow.as_match_target();
+        for rule in current.rules.for_profile(&current.active) {
+            for &address in addresses {
+                target.destination_ip = Some(address);
+                if rule.matches(&target) {
+                    return Some(address);
+                }
+            }
+        }
+        Some(first)
     }
 
     /// Снимок текущего набора правил.

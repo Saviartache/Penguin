@@ -40,6 +40,7 @@ const METRICS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 pub struct Engine {
     config: ArcSwap<RootConfig>,
     router: Arc<Router>,
+    routing_dns: Arc<crate::routing::RoutingDns>,
     outbounds: Arc<OutboundPool>,
     /// Набиратель из пула: его сокеты защищаются физическим интерфейсом
     /// ([`SystemDialer::protect_with`]).
@@ -87,7 +88,7 @@ impl Engine {
             .unwrap_or_else(OutboundId::direct);
 
         let router = Arc::new(
-            Router::new(&config.routing, active, &CompileContext::default())
+            Router::from_config(&config, active, &CompileContext::default())
                 .map_err(EngineError::Router)?,
         );
 
@@ -98,6 +99,7 @@ impl Engine {
         };
 
         Ok(Arc::new(Self {
+            routing_dns: Arc::new(crate::routing::RoutingDns::new(&config)),
             config: ArcSwap::from_pointee(config),
             router,
             outbounds,
@@ -133,6 +135,11 @@ impl Engine {
     /// Маршрутизатор.
     pub fn router(&self) -> &Arc<Router> {
         &self.router
+    }
+
+    /// Дополняет пробное соединение тем же DNS, что используют TCP и UDP.
+    pub async fn resolve_for_rules(&self, flow: &mut penguin_router::FlowContext) {
+        self.routing_dns.resolve(&self.router, flow).await;
     }
 
     /// Пул направлений.
@@ -193,6 +200,7 @@ impl Engine {
                 Arc::clone(&self.metrics),
             )
             .with_process_lookup(config.routing.resolve_process)
+            .with_routing_dns(Arc::clone(&self.routing_dns))
             .with_events(self.events.clone())
             .with_flows(Arc::clone(&self.flows)),
         )
@@ -414,6 +422,61 @@ mod tests {
         let config = engine.config();
         let profile = engine.pick_profile(&config, None).expect("профиль есть");
         assert_eq!(profile.id.as_str(), "home");
+    }
+
+    #[tokio::test]
+    async fn subscription_dns_tracks_the_selected_profile_across_reload() {
+        use penguin_config::schema::rule::{Condition, Leaf, RuleAction};
+        use penguin_config::schema::{
+            DomainStrategy, SubscriptionRouting, SubscriptionRule, SubscriptionSettings,
+        };
+        use penguin_core::network::Network;
+        use penguin_router::{FlowContext, ResolvedDecision};
+
+        let mut config = config_with_profiles(&["home", "office"]);
+        config.profiles[0].subscription = Some("group".into());
+        let ip = "192.0.2.1".parse().unwrap();
+        config.dns.hosts.insert("routing.example".into(), ip);
+        let rule = SubscriptionRule::new(
+            "geoip:test".into(),
+            RuleAction::Direct,
+            &Condition::Leaf(Leaf::DestIp(vec!["192.0.2.0/24".into()])),
+        )
+        .unwrap();
+        config.set_subscription(
+            "group".into(),
+            SubscriptionSettings {
+                use_routing: true,
+                routing: Some(SubscriptionRouting {
+                    strategy: DomainStrategy::IpOnDemand,
+                    rules: vec![rule],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let engine = Engine::new(config.clone()).unwrap();
+        let mut flow = FlowContext::to_target(
+            Network::Udp,
+            "127.0.0.1:1234".parse().unwrap(),
+            "routing.example:443".parse().unwrap(),
+        );
+        engine.resolve_for_rules(&mut flow).await;
+        assert_eq!(flow.resolved_ip, Some(ip));
+        assert_eq!(
+            engine.router.resolve(&flow).decision,
+            ResolvedDecision::Direct
+        );
+
+        config.active_profile = Some("office".into());
+        engine.reload(config).unwrap();
+        flow.resolved_ip = None;
+        engine.resolve_for_rules(&mut flow).await;
+        assert_eq!(flow.resolved_ip, None);
+        assert_eq!(
+            engine.router.resolve(&flow).decision,
+            ResolvedDecision::Tunnel("office".into())
+        );
     }
 
     #[test]

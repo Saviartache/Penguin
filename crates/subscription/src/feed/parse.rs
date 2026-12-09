@@ -32,7 +32,7 @@ pub fn source_id(url: &str) -> String {
     format!("https-{:032x}", hash(url))
 }
 
-fn hash(text: &str) -> u128 {
+pub(crate) fn hash(text: &str) -> u128 {
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&Sha256::digest(text)[..16]);
     u128::from_be_bytes(bytes)

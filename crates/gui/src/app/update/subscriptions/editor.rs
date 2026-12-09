@@ -3,7 +3,7 @@
 use iced::Task;
 
 use super::{App, Change, Message, commands, exists, failed, persist, start};
-use crate::forms::subscription::Draft;
+use crate::forms::subscription::{Draft, Source};
 
 pub(in crate::app::update) fn open(app: &mut App, id: Option<String>) -> Task<Message> {
     let state = app.state_mut();
@@ -51,6 +51,10 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
     }
     let mut settings = draft.settings.clone();
     settings.title = settings.title.trim().to_owned();
+    settings.use_routing &= draft.source() == Source::Https;
+    if !settings.use_routing {
+        settings.routing = None;
+    }
     if !settings.valid() {
         return failed(app, crate::i18n::s().subscription_invalid.into());
     }
@@ -68,6 +72,15 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
     }
     if !settings.allow_collapse {
         state.servers.collapsed.remove(&id);
+    }
+    if settings.use_routing
+        && !state
+            .config
+            .subscriptions
+            .get(&id)
+            .is_some_and(|s| s.use_routing)
+    {
+        return start(app, Some(id), String::new(), settings);
     }
     state.config.set_subscription(id, settings);
     let _ = close(app);

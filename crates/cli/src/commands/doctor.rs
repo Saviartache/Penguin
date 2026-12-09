@@ -164,9 +164,12 @@ fn check_rules(config: &RootConfig) -> Check {
     use penguin_router::engine::Router;
     use penguin_router::ruleset::CompileContext;
 
-    match Router::new(
-        &config.routing,
-        OutboundId::direct(),
+    match Router::from_config(
+        config,
+        config
+            .active()
+            .map(|p| p.id.clone().into())
+            .unwrap_or_else(OutboundId::direct),
         &CompileContext::default(),
     ) {
         Ok(router) => Check::pass(

@@ -40,7 +40,7 @@ pub fn explain(router: &Router, flow: &FlowContext) -> Explanation {
     let mut decisive_found = false;
     let mut rules = Vec::new();
 
-    for rule in router.rule_set().rules() {
+    for rule in router.rule_set().for_profile(&router.active()) {
         let matched = rule.matches(&target);
         let decisive = matched && !decisive_found;
         if decisive {

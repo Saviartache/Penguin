@@ -40,7 +40,7 @@ pub(super) fn pings(state: &State) -> Pings<'_> {
         .collect()
 }
 
-pub(super) fn title<'a>(state: &'a State, id: &'a str) -> &'a str {
+pub(crate) fn title<'a>(state: &'a State, id: &'a str) -> &'a str {
     state
         .config
         .subscriptions

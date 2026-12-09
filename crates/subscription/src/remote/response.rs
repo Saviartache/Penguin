@@ -1,4 +1,4 @@
-//! Доверяем только самому списку и подсказкам о названии и расписании.
+//! Метаданные подписки. Инструкция маршрутизации применяется отдельно по выбору пользователя.
 
 use std::io::Read;
 
@@ -12,6 +12,8 @@ use crate::feed::MAX_BODY_BYTES;
 
 /// Результат одного запроса. Тело содержит секреты подключения.
 pub struct Response {
+    /// Непроверенная инструкция Happ, не выводится в журнал.
+    pub(super) routing: Option<String>,
     /// Список серверов для разбора через [`crate::feed::parse`].
     pub body: Vec<u8>,
     /// Название от поставщика.
@@ -38,7 +40,8 @@ pub(super) fn read(response: ureq::http::Response<Body>) -> Result<Response, Rem
         .and_then(|value| value.parse().ok())
         .filter(|hours| (1..=168).contains(hours));
     let title = metadata(headers, "profile-title").and_then(title);
-    let body = read_body(&mut body, text(headers, "content-encoding"))?;
+    let routing = metadata(headers, "routing").map(str::to_owned);
+    let body = read_body(&mut body, text(headers, "content-encoding"), MAX_BODY_BYTES)?;
     let data = body.trim_ascii_start();
     if data.is_empty() {
         return Err(RemoteError::Empty);
@@ -47,33 +50,50 @@ pub(super) fn read(response: ureq::http::Response<Body>) -> Result<Response, Rem
         return Err(RemoteError::Html);
     }
     Ok(Response {
+        routing,
         body,
         title,
         interval_hours,
     })
 }
 
-fn read_body(body: &mut Body, encoding: Option<&str>) -> Result<Vec<u8>, RemoteError> {
+pub(super) fn geofile(response: ureq::http::Response<Body>) -> Result<Vec<u8>, RemoteError> {
+    let (parts, mut body) = response.into_parts();
+    if parts.status != StatusCode::OK {
+        return Err(RemoteError::Status(parts.status.as_u16()));
+    }
+    read_body(
+        &mut body,
+        text(&parts.headers, "content-encoding"),
+        crate::geodata::MAX_DAT_BYTES,
+    )
+}
+
+fn read_body(
+    body: &mut Body,
+    encoding: Option<&str>,
+    limit: usize,
+) -> Result<Vec<u8>, RemoteError> {
     // Ограничиваем и сетевой поток, и результат распаковки.
-    let input = body.with_config().limit(MAX_BODY_BYTES as u64 + 1).reader();
+    let input = body.with_config().limit(limit as u64 + 1).reader();
     match encoding {
-        Some(v) if v.eq_ignore_ascii_case("gzip") => bounded(MultiGzDecoder::new(input)),
-        Some(v) if v.eq_ignore_ascii_case("deflate") => bounded(ZlibDecoder::new(input)),
+        Some(v) if v.eq_ignore_ascii_case("gzip") => bounded(MultiGzDecoder::new(input), limit),
+        Some(v) if v.eq_ignore_ascii_case("deflate") => bounded(ZlibDecoder::new(input), limit),
         Some(v) if !v.eq_ignore_ascii_case("identity") => Err(RemoteError::Encoding),
-        _ => bounded(input),
+        _ => bounded(input, limit),
     }
 }
 
-fn bounded(input: impl Read) -> Result<Vec<u8>, RemoteError> {
+fn bounded(input: impl Read, limit: usize) -> Result<Vec<u8>, RemoteError> {
     let mut bytes = Vec::new();
     input
-        .take(MAX_BODY_BYTES as u64 + 1)
+        .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|err| match RemoteError::from(ureq::Error::from(err)) {
             RemoteError::Timeout => RemoteError::BodyTimeout,
             other => other,
         })?;
-    if bytes.len() > MAX_BODY_BYTES {
+    if bytes.len() > limit {
         return Err(RemoteError::TooLarge);
     }
     Ok(bytes)

@@ -54,7 +54,7 @@ pub async fn run(config: &RootConfig, args: &SocksArgs, kind: Kind) -> Result<()
         Arc::new(Router::passthrough(TunnelMode::Tunnel, active.clone()))
     } else {
         Arc::new(
-            Router::new(&config.routing, active.clone(), &CompileContext::default())
+            Router::from_config(config, active.clone(), &CompileContext::default())
                 .context("не удалось собрать правила")?,
         )
     };
@@ -75,7 +75,8 @@ pub async fn run(config: &RootConfig, args: &SocksArgs, kind: Kind) -> Result<()
             processes,
             Arc::clone(&metrics),
         )
-        .with_process_lookup(config.routing.resolve_process && !args.no_rules),
+        .with_process_lookup(config.routing.resolve_process && !args.no_rules)
+        .with_routing_dns(Arc::new(penguin_engine::routing::RoutingDns::new(config))),
     );
 
     let credentials = credentials_for(config, kind);

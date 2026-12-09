@@ -24,6 +24,7 @@ pub mod packet_dns;
 pub mod packet_tunnel;
 pub mod pipeline;
 mod retry;
+pub mod routing;
 pub mod sniff;
 pub mod state;
 pub mod supervisor;

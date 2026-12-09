@@ -37,7 +37,7 @@ pub fn run(config: &RootConfig, command: &RulesCommand, format: Format) -> Resul
         .map(|p| OutboundId::from(p.id.clone()))
         .unwrap_or_else(OutboundId::direct);
 
-    let router = Router::new(&config.routing, active, &CompileContext::default())
+    let router = Router::from_config(config, active, &CompileContext::default())
         .context("не удалось собрать правила")?;
 
     match command {
@@ -46,15 +46,21 @@ pub fn run(config: &RootConfig, command: &RulesCommand, format: Format) -> Resul
             destination,
             process,
             udp,
-        } => explain_flow(&router, destination, process.as_deref(), *udp, format),
+        } => explain_flow(
+            config,
+            &router,
+            destination,
+            process.as_deref(),
+            *udp,
+            format,
+        ),
     }
 }
 
 fn list(router: &Router, format: Format) -> Result<()> {
     let rows: Vec<RuleRow> = router
         .rule_set()
-        .rules()
-        .iter()
+        .for_profile(&router.active())
         .map(|rule| RuleRow {
             id: rule.id.to_string(),
             name: rule.name.clone(),
@@ -92,6 +98,7 @@ fn list(router: &Router, format: Format) -> Result<()> {
 }
 
 fn explain_flow(
+    config: &RootConfig,
     router: &Router,
     destination: &str,
     process: Option<&str>,
@@ -117,6 +124,13 @@ fn explain_flow(
         flow = flow.with_process(ProcessIdentity::new(0, path));
     }
 
+    if router.needs_ip(&flow) {
+        let dns = penguin_engine::routing::RoutingDns::new(config);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(dns.resolve(router, &mut flow));
+    }
     let explanation = explain(router, &flow);
     emit(format, &explanation, render_explanation);
     Ok(())
@@ -221,7 +235,7 @@ mod tests {
     fn bad_destination_is_reported_clearly() {
         let config = config(json!([]));
         let router = router_of(&config);
-        let err = explain_flow(&router, "без-порта", None, false, Format::Text)
+        let err = explain_flow(&config, &router, "без-порта", None, false, Format::Text)
             .expect_err("адрес не разбирается");
         assert!(err.to_string().contains("без-порта"));
     }

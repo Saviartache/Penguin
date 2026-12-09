@@ -62,6 +62,14 @@ pub(super) fn build(
     request.body(()).map_err(|_| RemoteError::Url)
 }
 
+pub(super) fn geofile(url: &str) -> Result<Request<()>, RemoteError> {
+    Request::get(https(url)?)
+        .header("Accept", "application/octet-stream, */*")
+        .header("Accept-Encoding", "gzip, deflate")
+        .body(())
+        .map_err(|_| RemoteError::Url)
+}
+
 fn https(url: &str) -> Result<Uri, RemoteError> {
     if url.len() > 8192 || url.contains(['#', '\\']) || url.contains(char::is_whitespace) {
         return Err(RemoteError::Url);

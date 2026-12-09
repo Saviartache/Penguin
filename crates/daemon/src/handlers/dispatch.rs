@@ -104,7 +104,7 @@ impl Handler for DaemonHandler {
                 destination,
                 process,
                 udp,
-            } => rules::explain(&self.engine, &destination, process.as_deref(), udp),
+            } => rules::explain(&self.engine, &destination, process.as_deref(), udp).await,
 
             Request::ListProcesses => tokio::task::spawn_blocking(processes::list)
                 .await

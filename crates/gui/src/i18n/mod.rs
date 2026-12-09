@@ -151,6 +151,20 @@ pub struct Strings {
     pub subscription_cookie: &'static str,
     /// Тайм-аут в секундах.
     pub subscription_seconds: &'static str,
+    /// Раздел настройки маршрутов подписки.
+    pub subscription_routing: &'static str,
+    /// Разрешение поставщику назначать в том числе прямые маршруты.
+    pub subscription_use_rules: &'static str,
+    /// Источник управляемых правил в таблице.
+    pub provider_rules: &'static str,
+    /// Набор правил выбранного сервера.
+    pub provider_active: &'static str,
+    /// Набор правил другого сервера.
+    pub provider_inactive: &'static str,
+    /// Глобальная блокировка имеет приоритет над правилами поставщика.
+    pub provider_blocked: &'static str,
+    /// У подписки нет собственного набора правил.
+    pub provider_empty: &'static str,
     /// Обновление по таймеру.
     pub subscription_auto: &'static str,
     /// Интервал в часах.
@@ -419,6 +433,8 @@ pub struct Strings {
     pub rest: &'static str,
     /// Подпись выбора маршрута для трафика, не попавшего ни в одну группу.
     pub unmatched_traffic: &'static str,
+    /// Общий режим, если у подписок есть собственный маршрут по умолчанию.
+    pub global_mode: &'static str,
     /// Правил нет.
     pub no_rules: &'static str,
     /// Заголовок столбца с именем правила.
@@ -776,6 +792,13 @@ mod tests {
                 table.subscription_device,
                 table.subscription_cookie,
                 table.subscription_seconds,
+                table.subscription_routing,
+                table.subscription_use_rules,
+                table.provider_rules,
+                table.provider_active,
+                table.provider_inactive,
+                table.provider_blocked,
+                table.provider_empty,
                 table.subscription_auto,
                 table.subscription_hours,
                 table.subscription_provider_interval,
@@ -901,6 +924,7 @@ mod tests {
                 table.mode,
                 table.rest,
                 table.unmatched_traffic,
+                table.global_mode,
                 table.no_rules,
                 table.rule,
                 table.condition,

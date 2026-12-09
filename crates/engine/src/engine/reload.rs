@@ -18,6 +18,7 @@ pub struct PreparedReload<'a> {
     engine: &'a Engine,
     config: Arc<RootConfig>,
     rules: RuleSet,
+    routing_dns: Option<Arc<penguin_dns::DnsHijacker>>,
     dpi: Option<Arc<Plan>>,
     database: Option<GeoIpDatabase>,
 }
@@ -54,10 +55,11 @@ impl Engine {
         let context = CompileContext {
             geoip: database.clone().or_else(|| self.geoip.lock().clone()),
         };
-        let rules = RuleSet::compile(&config.routing, &context)?;
+        let rules = RuleSet::from_config(&config, &context)?;
         let dpi = Plan::prepare(&config.network.dpi)?;
         Ok(PreparedReload {
             engine: self,
+            routing_dns: crate::routing::RoutingDns::prepare(&config),
             config,
             rules,
             dpi,
@@ -78,10 +80,19 @@ impl PreparedReload<'_> {
         if let Some(database) = self.database {
             *engine.geoip.lock() = Some(database);
         }
-        let count = self.rules.len();
+        engine.routing_dns.install(self.routing_dns);
         engine
             .router
             .install_rules(self.rules, self.config.routing.mode);
+        if engine.state().profile().is_none() {
+            let active = self
+                .config
+                .active()
+                .map(|p| p.id.clone().into())
+                .unwrap_or_else(penguin_core::id::OutboundId::direct);
+            engine.router.set_active(active);
+        }
+        let count = engine.router.rule_count();
         engine.outbounds.dpi.install(self.dpi);
         engine.config.store(self.config);
         let revoked = engine

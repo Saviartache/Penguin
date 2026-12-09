@@ -5,6 +5,10 @@ use std::process::{Command, Stdio};
 
 use penguin_config::schema::outbound::RawOutbound;
 use penguin_config::schema::profile::Profile;
+use penguin_config::schema::rule::{Condition, Leaf, RuleAction};
+use penguin_config::schema::{
+    DomainStrategy, SubscriptionRouting, SubscriptionRule, SubscriptionSettings,
+};
 use penguin_config::{ConfigStore, Paths, RootConfig};
 use serde_json::{Value, json};
 
@@ -79,5 +83,57 @@ fn deleting_one_group_preserves_legacy_devices() -> Result<(), Box<dyn std::erro
     let data: Value = serde_json::from_slice(&std::fs::read(file)?)?;
     assert_eq!(data, json!({"subscriptions":{"amnezia-b":device}}));
     assert_eq!(store.load()?.active().expect("active").id.as_str(), "nl");
+    Ok(())
+}
+
+#[test]
+fn cli_explains_only_the_active_groups_routes() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let store = ConfigStore::new(Paths::rooted(dir.path()));
+    let mut config = RootConfig::default();
+    for id in ["first", "second"] {
+        let mut profile = Profile::new(id, id, RawOutbound::new("vless", json!({})));
+        profile.subscription = Some(format!("https-{id}"));
+        config.profiles.push(profile);
+    }
+    config
+        .dns
+        .hosts
+        .insert("site.example".into(), "192.0.2.1".parse()?);
+    let rule = SubscriptionRule::new(
+        "geoip:test".into(),
+        RuleAction::Direct,
+        &Condition::Leaf(Leaf::DestIp(vec!["192.0.2.0/24".into()])),
+    )?;
+    config.set_subscription(
+        "https-first".into(),
+        SubscriptionSettings {
+            use_routing: true,
+            routing: Some(SubscriptionRouting {
+                strategy: DomainStrategy::IpOnDemand,
+                rules: vec![rule],
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    for (id, decision) in [("first", "direct"), ("second", "proxy[second]")] {
+        config.active_profile = Some(id.into());
+        store.save(&config)?;
+        let result = Command::new(env!("CARGO_BIN_EXE_penguin"))
+            .arg("--config-dir")
+            .arg(store.paths().config_dir())
+            .args(["rules", "explain", "--udp", "site.example:443", "--json"])
+            .output()?;
+        assert!(result.status.success());
+        let trace: Value = serde_json::from_slice(&result.stdout)?;
+        assert_eq!(trace["decision"], decision);
+        if id == "first" {
+            assert_eq!(trace["rules"][0]["condition"], "geoip:test");
+            assert_eq!(trace["rules"][0]["decisive"], true);
+        } else {
+            assert_eq!(trace["rules"], json!([]));
+        }
+    }
     Ok(())
 }

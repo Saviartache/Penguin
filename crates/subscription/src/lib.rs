@@ -17,6 +17,7 @@ pub mod device;
 pub mod envelope;
 pub mod error;
 pub mod feed;
+pub mod geodata;
 pub mod key;
 pub mod translate;
 

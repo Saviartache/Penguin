@@ -13,7 +13,7 @@ mod subscription;
 mod subscription_form;
 pub mod wireguard;
 
-pub(super) use groups::display_name;
+pub(super) use groups::{display_name, title as subscription_title};
 
 use iced::Element;
 use penguin_config::schema::profile::Profile;

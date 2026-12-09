@@ -32,12 +32,17 @@ pub(super) fn form<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Messag
     let bottom = grid()
         .push(section(state, t.startup, startup(s)))
         .push(section(state, t.subscription_view, display(s)));
-    Flex::col()
+    let mut form = Flex::col()
         .gap(gap::XL)
         .push_auto(source(draft))
-        .push_auto(middle)
-        .push_auto(bottom)
-        .build()
+        .push_auto(middle);
+    if https {
+        let rules = toggle(s, t.subscription_use_rules, s.use_routing, |next, value| {
+            next.use_routing = value;
+        });
+        form = form.push_auto(section(state, t.subscription_routing, rules));
+    }
+    form.push_auto(bottom).build()
 }
 
 fn grid<'a>() -> Grid<'a, Message> {

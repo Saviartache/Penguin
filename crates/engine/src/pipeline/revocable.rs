@@ -84,12 +84,22 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for RevocableStream<S> {
 pub struct RevocableDatagram {
     inner: Box<dyn ProxyDatagram>,
     lease: Lease,
+    pin: Option<(SocketAddress, SocketAddress)>,
 }
 
 impl RevocableDatagram {
     /// Оборачивает канал записью соединения.
     pub fn new(inner: Box<dyn ProxyDatagram>, lease: Lease) -> Self {
-        Self { inner, lease }
+        Self {
+            inner,
+            lease,
+            pin: None,
+        }
+    }
+
+    pub(super) fn with_pin(mut self, pin: Option<(SocketAddress, SocketAddress)>) -> Self {
+        self.pin = pin;
+        self
     }
 }
 
@@ -99,7 +109,12 @@ impl ProxyDatagram for RevocableDatagram {
         if self.lease.revoked().is_cancelled() {
             return Err(ProtocolError::Disconnected(REASON.to_owned()));
         }
-        self.inner.send_to(payload, target).await
+        let to = self
+            .pin
+            .as_ref()
+            .filter(|(name, _)| name == target)
+            .map_or(target, |(_, address)| address);
+        self.inner.send_to(payload, to).await
     }
 
     async fn recv_from(&self) -> Result<(Bytes, SocketAddress), ProtocolError> {

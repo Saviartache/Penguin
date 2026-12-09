@@ -3,6 +3,7 @@
 pub mod compile;
 pub mod order;
 pub mod rule;
+mod subscriptions;
 
 use penguin_config::schema::routing::RoutingConfig;
 use penguin_match::target::MatchTarget;
@@ -15,6 +16,7 @@ use crate::error::RouterResult;
 #[derive(Default)]
 pub struct RuleSet {
     rules: Vec<Rule>,
+    subscriptions: subscriptions::Groups,
 }
 
 impl std::fmt::Debug for RuleSet {
@@ -41,7 +43,10 @@ impl RuleSet {
             .collect::<RouterResult<Vec<_>>>()?;
 
         order::sort(&mut rules);
-        Ok(Self { rules })
+        Ok(Self {
+            rules,
+            ..Self::default()
+        })
     }
 
     /// Первое подходящее правило.

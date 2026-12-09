@@ -40,7 +40,8 @@ fn sync_request(
     let deadline = match source {
         Source::Https => {
             body["dns"] = json!({"fake_ip_range": dns.fake_ip_range, "upstreams": dns.upstreams});
-            u64::from(settings.timeout_secs) + 10
+            // Две базы по 30 секунд и запас на запуск процесса и сборку условий.
+            u64::from(settings.timeout_secs) + if settings.use_routing { 70 } else { 10 }
         }
         Source::Amnezia => 300,
     };
@@ -101,6 +102,30 @@ fn parse(output: &[u8]) -> Result<Vec<Profile>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_enabled_https_routing_extends_the_deadline() {
+        for (id, routing, deadline) in [
+            ("https-test", false, 30),
+            ("https-test", true, 90),
+            ("amnezia-test", false, 300),
+        ] {
+            let settings = SubscriptionSettings {
+                use_routing: routing,
+                timeout_secs: 20,
+                ..Default::default()
+            };
+            let (request, seconds) = sync_request(
+                Some(id.into()),
+                String::new(),
+                settings,
+                &DnsConfig::default(),
+            )
+            .unwrap();
+            assert_eq!(seconds, deadline);
+            assert_eq!(request["update"]["settings"]["use_routing"], routing);
+        }
+    }
 
     #[tokio::test]
     async fn multiline_key_is_rejected_before_launch() {

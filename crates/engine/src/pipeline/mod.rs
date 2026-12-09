@@ -47,6 +47,7 @@ use crate::pipeline::revocable::{RevocableDatagram, RevocableStream};
 /// Сборка клиента: маршрутизатор, направления, учёт.
 pub struct Pipeline {
     router: Arc<Router>,
+    routing_dns: Option<Arc<crate::routing::RoutingDns>>,
     outbounds: Arc<OutboundPool>,
     processes: Arc<dyn FlowOwnerResolver>,
     metrics: Arc<Metrics>,
@@ -77,6 +78,7 @@ impl Pipeline {
     ) -> Self {
         Self {
             router,
+            routing_dns: None,
             outbounds,
             processes,
             metrics,
@@ -90,6 +92,22 @@ impl Pipeline {
     pub fn with_flows(mut self, flows: Arc<LiveFlows>) -> Self {
         self.flows = flows;
         self
+    }
+
+    /// Подключает кэш DNS для маршрутов подписки.
+    pub fn with_routing_dns(mut self, dns: Arc<crate::routing::RoutingDns>) -> Self {
+        self.routing_dns = Some(dns);
+        self
+    }
+
+    async fn route(&self, request: &InboundRequest) -> (FlowContext, Verdict) {
+        let mut flow = self.context_of(request);
+        if let Some(dns) = &self.routing_dns {
+            dns.resolve(&self.router, &mut flow).await;
+        }
+        let verdict = self.router.resolve(&flow);
+        self.announce(&flow, &verdict);
+        (flow, verdict)
     }
 
     /// Куда сообщать о решениях по соединениям.
@@ -196,9 +214,7 @@ impl InboundHandler for Pipeline {
         &self,
         request: &InboundRequest,
     ) -> Result<Box<dyn ProxyStream>, ProtocolError> {
-        let flow = self.context_of(request);
-        let verdict = self.router.resolve(&flow);
-        self.announce(&flow, &verdict);
+        let (flow, verdict) = self.route(request).await;
 
         let Some(outbound) = self.outbound_for(&verdict.decision) else {
             return Err(ProtocolError::Unreachable(format!(
@@ -208,7 +224,10 @@ impl InboundHandler for Pipeline {
         };
 
         let outbound = self.outbounds.revive(outbound).await?;
-        let stream = outbound.connect_tcp(&request.target).await?;
+        let target = pinned_target(request, &flow, &verdict);
+        let stream = outbound
+            .connect_tcp(target.as_ref().unwrap_or(&request.target))
+            .await?;
         let id = Self::outbound_id(&verdict.decision);
         let metered = Metered::new(stream, Arc::clone(&self.metrics), id);
         let lease = self.flows.register(flow, verdict.decision);
@@ -219,9 +238,7 @@ impl InboundHandler for Pipeline {
         &self,
         request: &InboundRequest,
     ) -> Result<Box<dyn ProxyDatagram>, ProtocolError> {
-        let flow = self.context_of(request);
-        let verdict = self.router.resolve(&flow);
-        self.announce(&flow, &verdict);
+        let (flow, verdict) = self.route(request).await;
 
         let Some(outbound) = self.outbound_for(&verdict.decision) else {
             return Err(ProtocolError::Unreachable(format!(
@@ -240,9 +257,25 @@ impl InboundHandler for Pipeline {
         let channel = outbound.bind_udp().await?;
         let id = Self::outbound_id(&verdict.decision);
         let metered = MeteredDatagram::new(channel, Arc::clone(&self.metrics), &id);
+        let pin =
+            pinned_target(request, &flow, &verdict).map(|target| (request.target.clone(), target));
         let lease = self.flows.register(flow, verdict.decision);
-        Ok(Box::new(RevocableDatagram::new(Box::new(metered), lease)))
+        Ok(Box::new(
+            RevocableDatagram::new(Box::new(metered), lease).with_pin(pin),
+        ))
     }
+}
+
+// Прямое соединение должно использовать проверенный адрес без повторного DNS.
+fn pinned_target(
+    request: &InboundRequest,
+    flow: &FlowContext,
+    verdict: &Verdict,
+) -> Option<penguin_core::address::SocketAddress> {
+    if verdict.decision != ResolvedDecision::Direct || !request.target.host.is_domain() {
+        return None;
+    }
+    Some(std::net::SocketAddr::new(flow.resolved_ip?, request.target.port).into())
 }
 
 #[cfg(test)]
@@ -430,6 +463,7 @@ mod tests {
         ));
         let blocked = Pipeline {
             router,
+            routing_dns: None,
             outbounds: Arc::clone(&pipeline.outbounds),
             processes: Arc::new(NoResolver),
             metrics: Metrics::new(),

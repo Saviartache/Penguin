@@ -46,7 +46,7 @@ pub struct RuleConfig {
 /// action = "tunnel"                        # в активный профиль
 /// action = { tunnel = { profile = "office" } }   # в конкретный
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "ActionRepr", into = "ActionRepr")]
 pub enum RuleAction {
     /// В тоннель. Без указания профиля — в активный.

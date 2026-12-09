@@ -85,6 +85,16 @@ fn send(
     resolver: PublicResolver,
 ) -> Result<HttpResponse<Body>, RemoteError> {
     let request = request::build(client, url, device, cookie)?;
+    Ok(agent(timeout, resolver).run(request)?)
+}
+
+pub(super) fn geofile(url: &str, resolver: PublicResolver) -> Result<Vec<u8>, RemoteError> {
+    let request = request::geofile(url)?;
+    let response = agent(Duration::from_secs(30), resolver).run(request)?;
+    response::geofile(response)
+}
+
+fn agent(timeout: Duration, resolver: PublicResolver) -> Agent {
     let config = Agent::config_builder()
         .https_only(true)
         .proxy(None)
@@ -92,8 +102,7 @@ fn send(
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
         .build();
-    let agent = Agent::with_parts(config, DefaultConnector::new(), resolver);
-    Ok(agent.run(request)?)
+    Agent::with_parts(config, DefaultConnector::new(), resolver)
 }
 
 #[cfg(test)]

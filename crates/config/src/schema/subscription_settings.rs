@@ -49,6 +49,11 @@ pub struct SubscriptionSettings {
     pub send_hwid: bool,
     /// Использовать Cookie для HWID.
     pub hwid_cookie: bool,
+    /// Применять правила поставщика только при выборе сервера этой группы.
+    pub use_routing: bool,
+    /// Последний полностью проверенный набор маршрутов без ссылок на базы.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routing: Option<super::SubscriptionRouting>,
     /// Срок запроса HTTPS в секундах.
     pub timeout_secs: u16,
     /// Unix-время последней полной синхронизации.
@@ -72,6 +77,8 @@ impl Default for SubscriptionSettings {
             sort: SubscriptionSort::Original,
             send_hwid: true,
             hwid_cookie: false,
+            use_routing: false,
+            routing: None,
             timeout_secs: 20,
             updated_at: 0,
         }
@@ -86,6 +93,7 @@ impl SubscriptionSettings {
             && self.title.chars().count() <= 128
             && !self.title.contains(char::is_control)
             && self.updated_at <= i64::MAX as u64
+            && self.routing.as_ref().is_none_or(|routing| routing.valid())
     }
 
     /// Срок наступил. Перевод часов назад не откладывает обновление навсегда.

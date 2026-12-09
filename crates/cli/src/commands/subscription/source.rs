@@ -119,6 +119,7 @@ fn fetch(
                 .then(penguin_platform::subscription_device)
                 .transpose()
                 .map_err(|_| anyhow::anyhow!("не удалось определить HWID компьютера"))?;
+            let resolver = super::dns::resolver(dns);
             let response = remote::fetch(
                 *client,
                 url,
@@ -129,7 +130,7 @@ fn fetch(
                 }),
                 settings.hwid_cookie && settings.send_hwid,
                 settings.timeout_secs,
-                super::dns::resolver(dns),
+                resolver.clone(),
             )?;
             let (profiles, json) = feed::parse_with_format(&response.body, &id)?;
             settings.xray_json = json;
@@ -140,6 +141,8 @@ fn fetch(
                     .all(|profile| pool.validate(profile).is_ok()),
                 "сборка не поддерживает конфигурацию VLESS Reality"
             );
+            let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+            response.update_routing(&mut settings, now, resolver)?;
             if settings.title.is_empty() {
                 settings.title = response.title.unwrap_or_default();
             }

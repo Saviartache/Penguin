@@ -112,6 +112,7 @@ impl Request {
                 | Self::SetConfig { .. }
                 | Self::Shutdown
                 | Self::Probe { .. }
+                | Self::Explain { .. }
                 | Self::ListProcesses
                 | Self::PutGeoIp { .. }
                 | Self::PutI2pd { .. }
@@ -146,6 +147,17 @@ mod tests {
     fn an_explanation_requires_the_transport() {
         let incomplete = r#"{"request":"explain","destination":"example.com:443"}"#;
         assert!(serde_json::from_str::<Request>(incomplete).is_err());
+    }
+
+    #[test]
+    fn explaining_provider_rules_allows_time_for_dns() {
+        let explain = Request::Explain {
+            destination: "example.com:443".to_owned(),
+            process: None,
+            udp: false,
+        };
+        assert!(explain.does_work());
+        assert!(!explain.is_mutating());
     }
 
     #[test]

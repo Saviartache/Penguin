@@ -25,6 +25,8 @@ use crate::screens::table::{
 };
 use crate::ui;
 
+mod providers;
+
 /// Ширина столбца имени в знаках: имя и есть то, по чему группу узнают.
 /// Длинное режется, а не двигает условие. Условие — резиновое: забирает всё
 /// место между именем и действием.
@@ -157,29 +159,24 @@ fn head(state: &State) -> Element<'_, Message> {
 /// Прокручиваемое тело таблицы.
 fn rows(state: &State) -> Element<'_, Message> {
     let rules = &state.config.routing.rules;
-    if rules.is_empty() {
-        return table::empty(&state.palette, crate::i18n::s().no_rules);
-    }
-
     // Номер берётся до отбора: он уезжает в сообщение об удалении.
-    let shown: Vec<(usize, &RuleConfig)> = rules
+    let mut shown = rules
         .iter()
         .enumerate()
         .filter(|(_, rule)| found(rule, &state.split_tunnel.search))
-        .collect();
-    if shown.is_empty() {
-        return table::empty(&state.palette, crate::i18n::s().nothing_found);
+        .map(|(index, rule)| row(state, index, rule))
+        .chain(providers::rows(state))
+        .peekable();
+    if shown.peek().is_none() {
+        let t = crate::i18n::s();
+        let reason = if state.split_tunnel.search.trim().is_empty() {
+            t.no_rules
+        } else {
+            t.nothing_found
+        };
+        return table::empty(&state.palette, reason);
     }
-
-    let list = Flex::col()
-        .w(Size::FILL)
-        .extend(
-            shown
-                .into_iter()
-                .map(|(index, rule)| row(state, index, rule)),
-        )
-        .gap(ROW_GAP)
-        .build();
+    let list = Flex::col().w(Size::FILL).extend(shown).gap(ROW_GAP).build();
 
     table::scroll_named(list, SCROLL)
 }
