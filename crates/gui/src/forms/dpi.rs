@@ -1,5 +1,7 @@
 //! Наборы точек разреза в порядке переключения.
 
+use super::step::Step;
+
 // Пустой набор использует midsld. Сложные наборы показываем в той же записи,
 // что и в настройках, без сборки строк при каждой перерисовке.
 const PRESETS: [&str; 12] = [
@@ -37,9 +39,9 @@ pub(crate) fn split_index(positions: &[String]) -> Option<usize> {
     })
 }
 
-/// После ручного и последнего наборов выбирается первый.
-pub(crate) fn next_split(positions: &[String]) -> Vec<String> {
-    let index = split_index(positions).map_or(0, |i| (i + 1) % PRESETS.len());
+/// Переключает набор в указанном направлении.
+pub(crate) fn cycle_split(positions: &[String], step: Step) -> Vec<String> {
+    let index = step.index(split_index(positions), PRESETS.len());
     PRESETS[index]
         .split_terminator(',')
         .map(str::to_owned)
@@ -59,11 +61,17 @@ mod tests {
             assert_eq!(split_index(&settings.split_pos), Some(index));
             assert!(label.chars().count() <= 26);
             assert!(names.insert(label));
-            settings.split_pos = next_split(&settings.split_pos);
+            let next = cycle_split(&settings.split_pos, Step::Next);
+            assert_eq!(cycle_split(&next, Step::Previous), settings.split_pos);
+            settings.split_pos = next;
         }
         assert!(settings.split_pos.is_empty());
         assert_eq!(split_index(&["midsld".into()]), Some(0));
         assert_eq!(split_index(&["endhost-2".into()]), None);
-        assert_eq!(next_split(&["midsld".into()]), ["1"]);
+        assert_eq!(cycle_split(&["midsld".into()], Step::Next), ["1"]);
+        assert_eq!(
+            cycle_split(&["endhost-2".into()], Step::Previous),
+            cycle_split(&[], Step::Previous)
+        );
     }
 }

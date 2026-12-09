@@ -1,6 +1,7 @@
 //! Обход DPI — те же строки-переключатели, что у языка и DNS.
 
 use iced::Element;
+use iced::mouse::ScrollDelta;
 use penguin_core::dpi::{DpiStrategy, HttpCase};
 
 use super::{choice, section, switch};
@@ -38,21 +39,21 @@ fn rows(state: &State) -> Vec<Element<'_, Message>> {
         strings.dpi_strategy,
         strategy_label(dpi.strategy),
         &strings.dpi_strategies,
-        SettingsMessage::NextDpiStrategy,
+        SettingsMessage::DpiStrategy,
     ));
     rows.push(choice(
         state,
         strings.dpi_split,
         split,
         &labels,
-        SettingsMessage::NextDpiSplit,
+        SettingsMessage::DpiSplit,
     ));
     rows.push(choice(
         state,
         strings.dpi_delay,
         &dpi.delay_ms.to_string(),
         &["0", "100"],
-        SettingsMessage::NextDpiDelay,
+        SettingsMessage::DpiDelay,
     ));
     if dpi.strategy == DpiStrategy::Disorder {
         rows.push(choice(
@@ -60,7 +61,7 @@ fn rows(state: &State) -> Vec<Element<'_, Message>> {
             strings.dpi_ttl,
             &dpi.ttl.to_string(),
             &["1", "255"],
-            SettingsMessage::NextDpiTtl,
+            SettingsMessage::DpiTtl,
         ));
     }
     rows.push(choice(
@@ -68,9 +69,17 @@ fn rows(state: &State) -> Vec<Element<'_, Message>> {
         strings.dpi_http_case,
         case_label(dpi.http_case),
         &strings.dpi_http_cases,
-        SettingsMessage::NextDpiHttpCase,
+        SettingsMessage::DpiHttpCase,
     ));
     rows
+}
+
+pub(super) fn scroll_ttl(delta: ScrollDelta) -> Message {
+    let steps = match delta {
+        ScrollDelta::Lines { y, .. } => y * 5.0,
+        ScrollDelta::Pixels { y, .. } => y / 8.0,
+    };
+    Message::Settings(SettingsMessage::ScrollDpiTtl(steps))
 }
 
 fn strategy_label(strategy: DpiStrategy) -> &'static str {
@@ -98,6 +107,21 @@ mod tests {
     use penguin_core::state::TunnelState;
 
     use super::*;
+
+    #[test]
+    fn ttl_wheel_uses_vertical_motion_and_keeps_trackpad_fractions() {
+        for (delta, expected) in [
+            (ScrollDelta::Lines { x: 0.0, y: 1.0 }, 5.0),
+            (ScrollDelta::Lines { x: 0.0, y: -2.0 }, -10.0),
+            (ScrollDelta::Pixels { x: 0.0, y: 4.0 }, 0.5),
+            (ScrollDelta::Pixels { x: 40.0, y: 0.0 }, 0.0),
+        ] {
+            let Message::Settings(SettingsMessage::ScrollDpiTtl(steps)) = scroll_ttl(delta) else {
+                panic!("прокрутка должна менять TTL");
+            };
+            assert_eq!(steps, expected);
+        }
+    }
 
     #[test]
     fn only_full_width_controls_are_shown_and_only_disorder_has_ttl() {

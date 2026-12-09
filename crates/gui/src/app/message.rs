@@ -8,6 +8,7 @@ use penguin_ipc::schema::{Event, Response};
 
 use crate::forms::deploy::{Event as DeployEvent, Field as DeployField};
 use crate::forms::rule::{Action as DraftAction, Section as DraftSection};
+use crate::forms::step::Step;
 
 /// Что произошло в интерфейсе.
 #[derive(Clone)]
@@ -412,27 +413,29 @@ pub enum SettingsMessage {
     /// Ограничить обход DPI прямыми профилями.
     DpiDirectOnly(bool),
     /// Изменить способ разделения первой посылки.
-    NextDpiStrategy,
+    DpiStrategy(Step),
     /// Выбрать набор точек.
-    NextDpiSplit,
+    DpiSplit(Step),
     /// Выбрать задержку в миллисекундах.
-    NextDpiDelay,
+    DpiDelay(Step),
     /// Выбрать TTL первой части.
-    NextDpiTtl,
+    DpiTtl(Step),
+    /// Смещение TTL колесом или трекпадом в единицах TTL.
+    ScrollDpiTtl(f32),
     /// Регистр заголовка Host в открытом HTTP профиля Direct.
-    NextDpiHttpCase,
+    DpiHttpCase(Step),
     /// Перехват запросов имён.
     DnsHijack(bool),
     /// Подробность журнала службы.
     VerboseLog(bool),
     /// Проверять обновления при запуске.
     CheckUpdates(bool),
-    /// Следующий язык.
-    NextLanguage,
+    /// Переключить язык.
+    Language(Step),
     /// IPv6 через тоннель.
     Ipv6(bool),
-    /// Следующий режим DNS.
-    NextDnsMode,
+    /// Переключить режим DNS.
+    DnsMode(Step),
     /// Локальный SOCKS5.
     Socks(bool),
     /// Локальный HTTP-прокси.

@@ -12,18 +12,17 @@
 
 use std::net::SocketAddr;
 
-use iced::widget::button;
 use iced::widget::text::IntoFragment;
+use iced::widget::{button, mouse_area};
 use iced::{Alignment, Element, Length};
-use penguin_config::schema::app::Language;
-use penguin_config::schema::dns::DnsMode;
 use penguin_config::schema::network::InboundConfig;
 use uikit::layout::{Flex, Sizable, Size, gap};
 use uikit::tokens::ink;
 
 use crate::app::message::{Message, SettingsMessage, UpdateMessage};
 use crate::app::state::{State, UpdateStatus};
-use crate::app::update::settings::{HTTP_LISTEN, SOCKS_LISTEN};
+use crate::app::update::settings::{DNS_MODES, HTTP_LISTEN, LANGUAGES, SOCKS_LISTEN};
+use crate::forms::step::Step;
 use crate::screens::table::{self, CELL, ROW_GAP, ROW_PADDING, glyphs, pad};
 use crate::ui;
 
@@ -56,8 +55,8 @@ fn panel(state: &State) -> Element<'_, Message> {
             state,
             strings.language,
             crate::i18n::language_name(config.app.language),
-            &[Language::Ru, Language::En].map(crate::i18n::language_name),
-            SettingsMessage::NextLanguage,
+            &LANGUAGES.map(crate::i18n::language_name),
+            SettingsMessage::Language,
         ),
     ];
     #[cfg(target_os = "macos")]
@@ -114,9 +113,8 @@ fn panel(state: &State) -> Element<'_, Message> {
                 state,
                 strings.dns_mode,
                 crate::i18n::dns_mode_label(config.dns.mode),
-                &[DnsMode::FakeIp, DnsMode::Resolve, DnsMode::System]
-                    .map(crate::i18n::dns_mode_label),
-                SettingsMessage::NextDnsMode,
+                &DNS_MODES.map(crate::i18n::dns_mode_label),
+                SettingsMessage::DnsMode,
             ),
         ],
     );
@@ -229,19 +227,33 @@ fn switch<'a>(
     enabled: bool,
     message: fn(bool) -> SettingsMessage,
 ) -> Element<'a, Message> {
-    row(state, label, value(enabled), enabled, message(!enabled))
+    let toggle = message(!enabled);
+    row(
+        state,
+        label,
+        value(enabled),
+        enabled,
+        toggle.clone(),
+        toggle,
+    )
 }
 
-/// Строка выбора из нескольких: щелчок ставит следующее значение. Яркая всегда:
-/// выключенного положения у неё нет.
+/// Левый щелчок выбирает следующий пункт, правый — предыдущий.
 fn choice<'a>(
     state: &'a State,
     label: &'a str,
     current: &str,
     options: &[&str],
-    message: SettingsMessage,
+    message: fn(Step) -> SettingsMessage,
 ) -> Element<'a, Message> {
-    row(state, label, choice_value(current, options), true, message)
+    row(
+        state,
+        label,
+        choice_value(current, options),
+        true,
+        message(Step::Next),
+        message(Step::Previous),
+    )
 }
 
 /// Значение выбора шириной в самое длинное из возможных.
@@ -256,7 +268,8 @@ fn row<'a>(
     label: impl IntoFragment<'a>,
     value: String,
     bright: bool,
-    message: SettingsMessage,
+    next: SettingsMessage,
+    previous: SettingsMessage,
 ) -> Element<'a, Message> {
     let palette = &state.palette;
 
@@ -270,20 +283,28 @@ fn row<'a>(
         )
     };
 
+    let value = glyphs(value, value_ink);
+    let value = if matches!(next, SettingsMessage::DpiTtl(_)) {
+        mouse_area(value).on_scroll(dpi::scroll_ttl).into()
+    } else {
+        value
+    };
     let line = Flex::row()
         .w(Size::FILL)
         .push_auto(glyphs(label, label_ink))
         .push(ui::spring())
-        .push_auto(glyphs(value, value_ink))
+        .push_auto(value)
         .gap(CELL)
         .align(Alignment::Center)
         .build();
 
-    button(line)
+    let button = button(line)
         .width(Length::Fill)
         .padding(ROW_PADDING)
         .style(table::row_style(bright))
-        .on_press(Message::Settings(message))
+        .on_press(Message::Settings(next));
+    mouse_area(button)
+        .on_right_press(Message::Settings(previous))
         .into()
 }
 
@@ -520,7 +541,7 @@ mod tests {
     #[test]
     fn every_dns_mode_renders() {
         let mut state = State::default();
-        for mode in [DnsMode::FakeIp, DnsMode::Resolve, DnsMode::System] {
+        for mode in DNS_MODES {
             state.config.dns.mode = mode;
             let _ = view(&state);
         }

@@ -56,6 +56,8 @@ pub struct State {
     /// Открыт список профилей на компактном экране: первая видимая строка,
     /// дробная — трекпад листает долями строки.
     pub profile_menu: Option<f32>,
+    /// Дробная часть шага трекпада над значением TTL.
+    pub ttl_scroll: f32,
 }
 
 /// Одна запись в работе и максимум одна ожидающая.
@@ -119,6 +121,7 @@ impl Default for State {
             boot: Boot::idle(),
             updates: Updates::default(),
             profile_menu: None,
+            ttl_scroll: 0.0,
         }
     }
 }
