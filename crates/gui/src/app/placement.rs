@@ -26,7 +26,7 @@ pub(super) fn refresh(id: window::Id) -> Task<Message> {
 }
 
 #[cfg(windows)]
-fn work_area(window: &dyn window::Window, scale: f32) -> Option<iced::Rectangle> {
+pub(super) fn hwnd(window: &dyn window::Window) -> Option<isize> {
     use iced::window::raw_window_handle::RawWindowHandle;
 
     let handle = match window.window_handle() {
@@ -39,7 +39,12 @@ fn work_area(window: &dyn window::Window, scale: f32) -> Option<iced::Rectangle>
     let RawWindowHandle::Win32(handle) = handle.as_raw() else {
         return None;
     };
-    match penguin_platform::window::work_area(handle.hwnd.get()) {
+    Some(handle.hwnd.get())
+}
+
+#[cfg(windows)]
+fn work_area(window: &dyn window::Window, scale: f32) -> Option<iced::Rectangle> {
+    match penguin_platform::window::work_area(hwnd(window)?) {
         Ok((x, y, width, height)) => Some(iced::Rectangle {
             x: x as f32 / scale,
             y: y as f32 / scale,

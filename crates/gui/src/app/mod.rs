@@ -7,6 +7,8 @@ mod placement;
 pub mod probe_queue;
 pub(crate) mod schedule;
 pub mod state;
+#[cfg(windows)]
+mod taskbar;
 pub mod update;
 
 #[cfg(test)]

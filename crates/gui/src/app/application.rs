@@ -223,13 +223,30 @@ impl App {
     ) -> Task<Message> {
         self.window = id;
         self.morph.on_opened(position, size);
-        self.tray = crate::tray::create();
+        #[cfg(windows)]
+        let light = penguin_platform::appearance::light_taskbar();
+        self.tray = crate::tray::create(
+            #[cfg(windows)]
+            light,
+        );
 
         if self.hidden && self.tray.is_none() {
             return self.show();
         }
         self.sync_dock();
+        #[cfg(windows)]
+        if self.tray.is_some() {
+            return Task::batch([self.refresh_work_area(), super::taskbar::watch(id, light)]);
+        }
         self.refresh_work_area()
+    }
+
+    /// Меняет только картинку, сохраняя значок и его меню.
+    #[cfg(windows)]
+    pub(super) fn refresh_tray(&self) {
+        if let Some(tray) = &self.tray {
+            crate::tray::refresh(tray);
+        }
     }
 
     /// Пересобирает значок лотка, например на новом языке.
@@ -237,7 +254,10 @@ impl App {
         if self.tray.is_some() {
             // Сначала убрать прежний: два значка рядом мигнут.
             self.tray = None;
-            self.tray = crate::tray::create();
+            self.tray = crate::tray::create(
+                #[cfg(windows)]
+                penguin_platform::appearance::light_taskbar(),
+            );
         }
     }
 

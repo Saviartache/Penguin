@@ -64,25 +64,38 @@ fn macos_masks_its_own_corners_and_linux_preserves_alpha() {
 }
 
 #[test]
-fn tray_is_a_black_template_with_an_open_counter_and_a_tapered_stem() {
+fn tray_template_preserves_the_disc_and_crescent() {
     let png = include_bytes!("../../../assets/tray.png");
     let (rgba, size) = icon::from_file_data(png, None).expect("tray").into_raw();
     assert_eq!((size.width, size.height), (64, 64));
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
     let alpha = |x: usize, y: usize| rgba[(y * 64 + x) * 4 + 3];
-    assert_eq!(alpha(32, 24), 0);
-    assert_eq!(alpha(10, 58), 255);
-    assert_eq!(alpha(18, 58), 0);
-    assert_eq!(alpha(54, 26), 255);
+    for (x, y) in [(20, 16), (48, 36), (32, 54)] {
+        assert_eq!(alpha(x, y), 255, "знак ({x}, {y})");
+    }
+    for (x, y) in [(0, 0), (32, 16), (20, 28), (10, 58), (63, 63)] {
+        assert_eq!(alpha(x, y), 0, "просвет ({x}, {y})");
+    }
 }
 
 #[test]
-fn linux_tray_has_contrast_on_both_light_and_dark_panels() {
+fn linux_tray_keeps_the_same_silhouette_with_a_contrasting_edge() {
     let png = include_bytes!("../../../assets/tray-linux.png");
-    let (rgba, _) = icon::from_file_data(png, None)
+    let (rgba, size) = icon::from_file_data(png, None)
         .expect("Linux tray")
         .into_raw();
-    let mut visible = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] >= 180);
-    assert!(visible.clone().any(|p| p[0] < 50));
-    assert!(visible.any(|p| p[0] > 220));
+    let (mask, _) = icon::from_file_data(include_bytes!("../../../assets/tray.png"), None)
+        .unwrap()
+        .into_raw();
+    assert_eq!((size.width, size.height), (64, 64));
+    let mut edge = false;
+    for (pixel, template) in rgba.as_chunks::<4>().0.iter().zip(mask.as_chunks::<4>().0) {
+        if template[3] == 255 {
+            assert_eq!(pixel, &[0, 0, 0, 255]);
+        } else if template[3] == 0 && pixel[3] > 128 {
+            edge = true;
+            assert!(pixel[0] > 220);
+        }
+    }
+    assert!(edge);
 }

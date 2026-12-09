@@ -153,6 +153,9 @@ pub enum WindowMessage {
     Show,
     /// Щелчок по значку: спрятать или показать.
     Toggle,
+    /// Панель задач Windows стала светлой или тёмной.
+    #[cfg(windows)]
+    TaskbarChanged,
     /// Закрыть программу: сначала службе уходит `Request::Shutdown`, иначе
     /// остались бы TUN и маршруты; потом [`Self::Stopped`].
     Close,

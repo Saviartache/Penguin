@@ -61,6 +61,11 @@ fn handle_window(app: &mut App, message: WindowMessage) -> Task<Message> {
         WindowMessage::Minimize => app.hide(),
         WindowMessage::Show => app.show(),
         WindowMessage::Toggle => app.toggle_visibility(),
+        #[cfg(windows)]
+        WindowMessage::TaskbarChanged => {
+            app.refresh_tray();
+            Task::none()
+        }
         WindowMessage::Close => service::close(app),
         WindowMessage::Stopped => window::close(app.window()),
         WindowMessage::Moved(x, y) => {
