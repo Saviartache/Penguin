@@ -2,7 +2,7 @@
 
 use iced::Task;
 use penguin_core::id::ProfileId;
-use penguin_ipc::schema::{LogLevel, Request, Response};
+use penguin_ipc::schema::{LogLevel, Request};
 
 use crate::app::App;
 use crate::app::countries::Countries;
@@ -60,7 +60,6 @@ pub fn handle(app: &mut App, message: ServersMessage) -> Task<Message> {
             app.state_mut().servers.probe.cancel();
             Task::none()
         }
-        ServersMessage::ProbeFailed(profile, message) => probe_failed(app, &profile, message),
         ServersMessage::PickerOpened => {
             app.state_mut().servers.picker = true;
             app.state_mut().servers.link.clear();
@@ -135,13 +134,6 @@ pub fn handle(app: &mut App, message: ServersMessage) -> Task<Message> {
         ServersMessage::SubscriptionForgotten(result) => {
             super::subscriptions::forgotten(app, result)
         }
-        ServersMessage::SubscriptionDismiss(serial) => {
-            let servers = &mut app.state_mut().servers;
-            if servers.sync.notice == serial {
-                servers.subscription_notice = None;
-            }
-            Task::none()
-        }
         ServersMessage::CountriesLocated(asked, result) => countries_located(app, &asked, result),
         ServersMessage::I2pdSent(result) => {
             let state = app.state_mut();
@@ -172,7 +164,6 @@ fn edit_subscription(
     let servers = &mut app.state_mut().servers;
     if let Some(draft) = &mut servers.subscription_editor {
         draft.submit_on_connect = false;
-        servers.subscription_error = None;
         edit(draft);
     }
     Task::none()
@@ -202,6 +193,7 @@ pub(crate) fn locate_countries(app: &mut App) -> Task<Message> {
     if asked.is_empty() {
         return Task::none();
     }
+    state.servers.locating += 1;
     Task::perform(crate::geoip::locate(asked.clone()), move |result| {
         Message::Servers(ServersMessage::CountriesLocated(asked.clone(), result))
     })
@@ -213,12 +205,13 @@ fn countries_located(
     result: Result<std::collections::HashMap<String, String>, String>,
 ) -> Task<Message> {
     let state = app.state_mut();
+    state.servers.locating = state.servers.locating.saturating_sub(1);
     match result {
         Ok(found) => state.servers.countries.located(found),
         Err(reason) => {
             state.servers.countries.failed(asked);
             state.connection.push_log(
-                LogLevel::Warning,
+                LogLevel::Error,
                 format!("{}: {reason}", crate::i18n::s().countries_failed),
             );
         }
@@ -315,33 +308,18 @@ async fn read_conf() -> Result<Option<penguin_config::schema::profile::Profile>,
 
 /// Просит проверить профиль, на котором стоит очередь.
 ///
-/// Ошибка уходит отдельным сообщением: чужая ошибка прогон не обрывает.
+/// Номер прогона позволяет отбросить ответ после отмены и повторного запуска.
 pub fn probe_current(queue: &ProbeQueue) -> Task<Message> {
-    let Some(id) = queue.current().map(str::to_owned) else {
+    let Some(id) = queue.current() else {
         return Task::none();
     };
+    let serial = queue.serial();
     let probe = Request::Probe {
-        profile: Some(ProfileId::new(&id)),
+        profile: Some(ProfileId::new(id)),
     };
-    Task::perform(
-        crate::ipc::client::send_or_error(probe),
-        move |response| match response {
-            Response::Error { message, .. } => {
-                Message::Servers(ServersMessage::ProbeFailed(id.clone(), message))
-            }
-            other => Message::Ipc(IpcMessage::Response(Box::new(other))),
-        },
-    )
-}
-
-/// Ошибка своего прогона останавливает его: дальше по очереди будет та же.
-fn probe_failed(app: &mut App, profile: &str, message: String) -> Task<Message> {
-    let state = app.state_mut();
-    if state.servers.probe.current() == Some(profile) {
-        state.servers.probe.cancel();
-    }
-    state.connection.push_log(LogLevel::Error, message);
-    Task::none()
+    Task::perform(crate::ipc::client::send_or_error(probe), move |response| {
+        Message::Ipc(IpcMessage::ProbeResponse(serial, Box::new(response)))
+    })
 }
 
 fn select(app: &mut App, id: &str) -> Task<Message> {
@@ -539,16 +517,27 @@ mod tests {
 
     #[test]
     fn only_an_error_of_the_current_probe_stops_the_run() {
+        use penguin_ipc::schema::Response;
+
         let mut app = app_with_profiles(&["home", "work"]);
         let _ = handle(&mut app, ServersMessage::Probe);
-
-        let stale = ServersMessage::ProbeFailed("work".to_owned(), "старый".to_owned());
-        let _ = handle(&mut app, stale);
+        let serial = app.state().servers.probe.serial();
+        let failure = |run| {
+            Message::Ipc(IpcMessage::ProbeResponse(
+                run,
+                Box::new(Response::error("нет связи", false)),
+            ))
+        };
+        let _ = handle(&mut app, ServersMessage::ProbeStopped);
+        let _ = app.update(failure(serial));
+        let _ = handle(&mut app, ServersMessage::Probe);
+        let _ = app.update(failure(serial));
         assert_eq!(app.state().servers.probe.current(), Some("home"));
+        assert!(app.state().connection.log.is_empty());
 
-        let own = ServersMessage::ProbeFailed("home".to_owned(), "нет связи".to_owned());
-        let _ = handle(&mut app, own);
+        let _ = app.update(failure(app.state().servers.probe.serial()));
         assert!(!app.state().servers.probe.is_running());
+        assert_eq!(app.state().connection.log[0].level, LogLevel::Error);
     }
 
     #[test]

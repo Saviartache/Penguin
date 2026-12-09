@@ -111,7 +111,7 @@ pub(super) fn saved(app: &mut App, result: Result<(), String>) -> Task<Message> 
                 .connection
                 .set_tunnel(penguin_core::state::TunnelState::Disconnected);
         }
-        return request(Request::GetConfig);
+        return request(app, Request::GetConfig);
     }
     if let Some(profile) = pending.connect
         && state.connection.online
@@ -122,9 +122,12 @@ pub(super) fn saved(app: &mut App, result: Result<(), String>) -> Task<Message> 
     {
         return Task::batch([
             subscription,
-            request(Request::Connect {
-                profile: Some(profile),
-            }),
+            request(
+                app,
+                Request::Connect {
+                    profile: Some(profile),
+                },
+            ),
         ]);
     }
     subscription
@@ -143,7 +146,8 @@ pub fn save_rules(app: &mut App) -> Task<Message> {
 }
 
 /// Отправляет запрос; ошибка связи становится ответом об ошибке.
-pub fn request(request: Request) -> Task<Message> {
+pub fn request(app: &mut App, request: Request) -> Task<Message> {
+    app.state_mut().connection.pending_requests += 1;
     let profile = match &request {
         Request::Connect { profile } => profile.clone(),
         _ => None,

@@ -25,14 +25,8 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .hold_scroll(state.connection.appended, strings.to_tail)
         .on_line_press(|index, button| Message::Logs(LogsMessage::LinePressed(index, button)));
 
-    // Одна плашка в верхнем углу: «скопировано» встаёт на место подсказки, и
-    // журнал под ней не сдвигается. Пустому журналу подсказка ни к чему.
-    let plate = match state.logs.copied.as_ref() {
-        Some((_, text)) => Some(Status::success(format!("{} · {text}", strings.copied))),
-        None => (!state.connection.lines.is_empty()).then(|| Status::info(strings.log_hint)),
-    };
-    if let Some(plate) = plate {
-        console = console.status(plate.at(StatusCorner::TopRight));
+    if !state.connection.lines.is_empty() {
+        console = console.status(Status::info(strings.log_hint).at(StatusCorner::TopRight));
     }
     console.build()
 }

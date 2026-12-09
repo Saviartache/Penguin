@@ -1,6 +1,7 @@
 //! Изменение настроек и удаление группы.
 
 use iced::Task;
+use penguin_ipc::schema::LogLevel;
 
 use super::{App, Change, Message, commands, exists, failed, persist, start};
 use crate::forms::subscription::{Draft, Source};
@@ -18,8 +19,6 @@ pub(in crate::app::update) fn open(app: &mut App, id: Option<String>) -> Task<Me
     let servers = &mut state.servers;
     servers.picker = false;
     servers.wireguard = false;
-    servers.subscription_error = None;
-    servers.subscription_notice = None;
     servers.subscription_editor = Some(Draft::new(id, settings));
     Task::none()
 }
@@ -29,7 +28,6 @@ pub(in crate::app::update) fn close(app: &mut App) -> Task<Message> {
     if servers.subscription_editor.take().is_some() {
         servers.sync.running = None;
         servers.subscription_busy = false;
-        servers.subscription_error = None;
     }
     Task::none()
 }
@@ -46,7 +44,10 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     if draft.id.is_none() && draft.key().trim().is_empty() {
-        state.servers.subscription_error = Some(crate::i18n::s().subscription_required.into());
+        state.connection.push_log(
+            LogLevel::Error,
+            crate::i18n::s().subscription_required.into(),
+        );
         return Task::none();
     }
     let mut settings = draft.settings.clone();
@@ -60,7 +61,6 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
     }
     if !state.connection.online {
         draft.submit_on_connect = true;
-        state.servers.subscription_error = None;
         return super::super::service::retry(app);
     }
     let Some(id) = draft.id.clone() else {
@@ -118,7 +118,6 @@ pub(in crate::app::update) fn remove(app: &mut App, id: String) -> Task<Message>
     }
     state.config = next;
     state.servers.subscription_busy = true;
-    state.servers.subscription_error = None;
     state.servers.sync.pending = Some(Change::Remove(id));
     commands::save(app)
 }

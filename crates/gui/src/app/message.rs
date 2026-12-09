@@ -20,7 +20,7 @@ pub enum Message {
     /// Смена темы.
     ThemeToggle,
     /// Завершилась фоновая запись темы окна.
-    ThemeSaved(uikit::ThemeType),
+    ThemeSaved(uikit::ThemeType, bool),
     /// Раскрыть или свернуть панель настроек.
     PanelToggled,
     /// Кадр таймера, пока окно едет.
@@ -48,7 +48,7 @@ impl std::fmt::Debug for Message {
             Self::Window(_) => "Window",
             Self::Screen(_) => "Screen",
             Self::ThemeToggle => "ThemeToggle",
-            Self::ThemeSaved(_) => "ThemeSaved",
+            Self::ThemeSaved(..) => "ThemeSaved",
             Self::PanelToggled => "PanelToggled",
             Self::Frame(_) => "Frame",
             Self::Ipc(_) => "Ipc",
@@ -87,8 +87,6 @@ pub enum UpdateMessage {
 pub enum LogsMessage {
     /// Нажата запись: номер и кнопка мыши.
     LinePressed(usize, iced::mouse::Button),
-    /// Плашка «скопировано» отстояла своё; номер — чьё ожидание кончилось.
-    CopiedShown(u64),
     /// Ловить адрес.
     CatchHost(bool),
     /// Ширина адреса — номер варианта.
@@ -191,6 +189,8 @@ pub enum IpcMessage {
     },
     /// Демон ответил.
     Response(Box<Response>),
+    /// Ответ очереди замеров, которая ведёт свой учёт отмены и завершения.
+    ProbeResponse(u64, Box<Response>),
     /// Пришло событие.
     Event(Box<Event>),
     /// Связь потеряна.
@@ -225,6 +225,23 @@ pub enum ServiceOutcome {
     Failed(String),
 }
 
+/// Безопасная для журнала причина отказа без пути и содержимого файла.
+#[derive(Debug, Clone, Copy)]
+pub enum FileFailure {
+    /// Системное окно не открылось.
+    Dialog,
+    /// Чтение или запись завершились ошибкой.
+    Io(std::io::ErrorKind),
+    /// Фоновая задача завершилась без ответа.
+    Interrupted,
+}
+
+impl From<std::io::Error> for FileFailure {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error.kind())
+    }
+}
+
 /// Серверы.
 #[derive(Clone)]
 pub enum ServersMessage {
@@ -238,8 +255,6 @@ pub enum ServersMessage {
     ProbeOne(String),
     /// Остановить проверку.
     ProbeStopped,
-    /// Демон не смог проверить профиль: (профиль, текст ошибки).
-    ProbeFailed(String, String),
     /// Показать список протоколов: поля формы приносит протокол.
     PickerOpened,
     /// Закрыть список протоколов.
@@ -297,8 +312,6 @@ pub enum ServersMessage {
     ),
     /// Завершилась очистка данных устройства.
     SubscriptionForgotten(Result<(), String>),
-    /// Время показа уведомления истекло.
-    SubscriptionDismiss(u64),
     /// Пришли страны серверов: о каких спрашивали и ответ.
     CountriesLocated(
         Vec<String>,
@@ -322,7 +335,7 @@ pub enum DeployMessage {
     /// Строка вывода CLI.
     Event(DeployEvent),
     /// Процесс завершился: успех или причина.
-    Finished(Result<(), String>),
+    Finished(Result<(), crate::forms::deploy::Failure>),
     /// «Отмена»: идущее развёртывание убивается, иначе окно закрывается.
     Cancelled,
 }
@@ -378,7 +391,7 @@ pub enum SplitTunnelMessage {
     /// Показать системное окно выбора файла (список службы — только запущенное).
     AppPickRequested,
     /// Ответ окна выбора; `Ok(None)` — закрыто без выбора, не ошибка.
-    AppPicked(Result<Option<String>, String>),
+    AppPicked(Result<Option<String>, FileFailure>),
     /// Изменено имя нового правила.
     DraftNameChanged(String),
     /// Открыт раздел группы.
@@ -400,11 +413,11 @@ pub enum SplitTunnelMessage {
     /// Показать окно выбора списка правил.
     ImportRequested,
     /// Разобранный список; `Ok(None)` — окно закрыто без выбора.
-    Imported(Result<Option<Imported>, String>),
+    Imported(Result<Option<Imported>, FileFailure>),
     /// Показать окно сохранения списка правил.
     ExportRequested,
     /// Итог выгрузки строкой для человека; `Ok(None)` — окно закрыто без выбора.
-    Exported(Result<Option<String>, String>),
+    Exported(Result<Option<String>, FileFailure>),
     /// Сохранить правила.
     Save,
 }

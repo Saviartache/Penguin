@@ -30,8 +30,6 @@ pub struct Strings {
     pub protocol: &'static str,
     /// Задержка до сервера.
     pub latency: &'static str,
-    /// Состояние тоннеля — строкой консоли.
-    pub status: &'static str,
 
     /// Раздел трафика.
     pub traffic: &'static str,
@@ -40,23 +38,11 @@ pub struct Strings {
     /// Раздел событий журнала.
     pub events: &'static str,
 
-    // --- состояние тоннеля ---
-    /// Тоннель работает.
-    pub connected: &'static str,
-    /// Тоннель поднимается.
-    pub connecting: &'static str,
-    /// Соединение потеряно, идёт переподключение.
-    pub reconnecting: &'static str,
-    /// Тоннель опускается.
-    pub disconnecting: &'static str,
-    /// Тоннель выключен.
-    pub disconnected: &'static str,
-    /// Тоннель не поднялся; причина в журнале.
-    pub failed: &'static str,
+    // --- журнал ---
+    /// Ошибка сохранения темы.
+    pub theme_failed: &'static str,
     /// Демон не отвечает.
     pub daemon_offline: &'static str,
-    /// Службу гасят вместе с окном.
-    pub daemon_stopping: &'static str,
     /// Служба поднимается.
     pub service_starting: &'static str,
     /// Прав не дали.
@@ -105,8 +91,6 @@ pub struct Strings {
     pub no_profiles: &'static str,
     /// Не ответил.
     pub no_answer: &'static str,
-    /// Идёт проверка.
-    pub probing: &'static str,
     /// Единицы задержки.
     pub millis: &'static str,
     /// Профиль приехал из подписки.
@@ -131,8 +115,6 @@ pub struct Strings {
     pub subscription_settings: &'static str,
     /// Предупреждение перед удалением всей группы.
     pub subscription_confirm: &'static str,
-    /// Фоновая работа с источником.
-    pub subscription_busy: &'static str,
     /// В форме новой группы нет ссылки или ключа.
     pub subscription_required: &'static str,
     /// Проверка параметров подписки.
@@ -255,6 +237,10 @@ pub struct Strings {
     pub password_or_key: &'static str,
     /// Развёртывание закончилось без ссылки.
     pub deploy_no_link: &'static str,
+    /// Развёртывание не удалось.
+    pub deploy_failed: &'static str,
+    /// Развёртывание завершено.
+    pub deploy_finished: &'static str,
     /// Этапы развёртывания.
     pub stage_inspect: &'static str,
     /// Этап: Docker.
@@ -555,8 +541,6 @@ pub struct Strings {
     pub skipped_groups: &'static str,
     /// Плашка журнала: что делают кнопки мыши.
     pub log_hint: &'static str,
-    /// Плашка после копирования.
-    pub copied: &'static str,
     /// Плашка отмотанного журнала: вернуться к новым строкам.
     pub to_tail: &'static str,
     /// Заголовок окна правила по соединению.
@@ -668,22 +652,12 @@ pub struct Strings {
     pub update_available: &'static str,
     /// Установлена последняя.
     pub update_latest: &'static str,
-    /// Идёт проверка.
-    pub update_checking: &'static str,
-    /// Идёт установка.
-    pub update_installing: &'static str,
-    /// Установлено, окно перезапускается.
-    pub update_restarting: &'static str,
     /// Начало строки с причиной отказа.
     pub update_failed: &'static str,
     /// Кнопка проверки.
     pub update_check: &'static str,
     /// Кнопка установки.
     pub update_install: &'static str,
-    /// Поле компактного окна.
-    pub update_label: &'static str,
-    /// Значение поля: где обновиться.
-    pub update_in_settings: &'static str,
     /// Заголовок окна с предложением обновиться.
     pub update_title: &'static str,
 
@@ -749,13 +723,8 @@ mod tests {
     fn no_label_is_empty_in_any_language() {
         for (name, table) in TABLES {
             let all = [
-                table.connected,
-                table.connecting,
-                table.reconnecting,
-                table.disconnecting,
-                table.disconnected,
+                table.theme_failed,
                 table.daemon_offline,
-                table.daemon_stopping,
                 table.connect,
                 table.disconnect,
                 table.save,
@@ -771,7 +740,6 @@ mod tests {
                 table.connections,
                 table.no_profiles,
                 table.no_answer,
-                table.probing,
                 table.millis,
                 table.managed,
                 table.add_server,
@@ -782,7 +750,6 @@ mod tests {
                 table.subscription_add,
                 table.subscription_settings,
                 table.subscription_confirm,
-                table.subscription_busy,
                 table.subscription_required,
                 table.subscription_invalid,
                 table.subscription_in_use,
@@ -845,6 +812,8 @@ mod tests {
                 table.bad_port,
                 table.password_or_key,
                 table.deploy_no_link,
+                table.deploy_failed,
+                table.deploy_finished,
                 table.stage_inspect,
                 table.stage_docker,
                 table.stage_memory,
@@ -982,7 +951,6 @@ mod tests {
                 table.exported_groups,
                 table.skipped_groups,
                 table.log_hint,
-                table.copied,
                 table.to_tail,
                 table.flow_rule,
                 table.decided_now,
@@ -1031,14 +999,9 @@ mod tests {
                 table.version,
                 table.update_available,
                 table.update_latest,
-                table.update_checking,
-                table.update_installing,
-                table.update_restarting,
                 table.update_failed,
                 table.update_check,
                 table.update_install,
-                table.update_label,
-                table.update_in_settings,
                 table.update_title,
                 table.tray_show,
                 table.tray_quit,
@@ -1057,20 +1020,14 @@ mod tests {
     }
 
     #[test]
-    fn tunnel_states_are_told_apart() {
+    fn tunnel_actions_are_told_apart() {
         for (name, table) in TABLES {
-            let labels = [
-                table.connected,
-                table.connecting,
-                table.reconnecting,
-                table.disconnecting,
-                table.disconnected,
-            ];
+            let labels = [table.connect, table.disconnect, table.start_service];
             let unique: std::collections::HashSet<&str> = labels.into_iter().collect();
             assert_eq!(
                 unique.len(),
                 labels.len(),
-                "совпадающие состояния в языке `{name}`"
+                "совпадающие команды в языке `{name}`"
             );
         }
     }

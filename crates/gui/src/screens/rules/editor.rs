@@ -58,7 +58,6 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
         .push_auto(catches)
         .push_auto(section(palette, strings.traffic, traffic(draft)))
         .push_auto(section(palette, strings.action, actions(draft)))
-        .push_auto(problem(state))
         .gap(gap::MD)
         .build();
 
@@ -234,14 +233,6 @@ fn row<'a>(palette: &Palette, app: &AppInfo, checked: bool) -> Element<'a, Messa
         .gap(gap::SM)
         .align(iced::Alignment::Center)
         .build()
-}
-
-/// Строка под формой: неоткрывшееся окно выбора иначе делает кнопку «сломанной».
-fn problem(state: &State) -> Element<'_, Message> {
-    match state.split_tunnel.pick_error.as_ref() {
-        Some(reason) => ui::muted(&state.palette, reason, type_scale::MICRO),
-        None => ui::spring(),
-    }
 }
 
 /// Отмеченные приложения, которых нет среди запущенных: стоят первыми и снимаются
@@ -430,10 +421,20 @@ mod tests {
     }
 
     #[test]
-    fn a_window_that_did_not_open_says_so() {
-        let mut state = State::default();
-        state.split_tunnel.pick_error = Some("Не удалось открыть окно выбора".to_owned());
-        let _ = view(&state, &Draft::default());
+    fn a_picker_error_keeps_the_edited_rule_open() {
+        let mut app = crate::app::App::online_for_test();
+        let split = &mut app.state_mut().split_tunnel;
+        split.editor = Some(Draft::default());
+        split.app_search = "example".into();
+        split.picking = true;
+        let _ = app.update(Message::SplitTunnel(SplitTunnelMessage::AppPicked(Err(
+            crate::app::message::FileFailure::Dialog,
+        ))));
+        let state = app.state();
+        let draft = state.split_tunnel.editor.as_ref().expect("редактор");
+        assert_eq!(state.split_tunnel.app_search, "example");
+        assert!(!state.split_tunnel.picking);
+        let _ = view(state, draft);
     }
 
     #[test]

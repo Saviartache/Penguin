@@ -3,8 +3,6 @@
 //! Правило из журнала сохраняется сразу: его добавляют, глядя на соединение,
 //! и ждут, что следующее такое пойдёт уже по-новому.
 
-use std::time::Duration;
-
 use iced::{Task, mouse};
 use penguin_ipc::schema::LogLevel;
 
@@ -14,24 +12,10 @@ use crate::app::update::rules::store_draft;
 use crate::app::update::save_rules;
 use crate::forms::flow::FlowRule;
 
-/// Сколько стоит плашка «скопировано».
-const COPIED_FOR: Duration = Duration::from_secs(2);
-
 /// Разбирает экран журнала.
 pub fn handle(app: &mut App, message: LogsMessage) -> Task<Message> {
     match message {
         LogsMessage::LinePressed(index, button) => pressed(app, index, button),
-        LogsMessage::CopiedShown(number) => {
-            let logs = &mut app.state_mut().logs;
-            if logs
-                .copied
-                .as_ref()
-                .is_some_and(|(shown, _)| *shown == number)
-            {
-                logs.copied = None;
-            }
-            Task::none()
-        }
         LogsMessage::CatchHost(on) => edit(app, |rule| rule.catch_host = on),
         LogsMessage::WidthSelected(width) => edit(app, |rule| {
             rule.width = width;
@@ -67,22 +51,11 @@ fn pressed(app: &mut App, index: usize, button: mouse::Button) -> Task<Message> 
         return Task::none();
     }
 
-    let text = match &line.flow {
-        Some(flow) => flow.host().to_owned(),
-        None => state.connection.lines[index].clone(),
-    };
-    let logs = &mut app.state_mut().logs;
-    logs.copies += 1;
-    let number = logs.copies;
-    logs.copied = Some((number, text.clone()));
+    iced::clipboard::write(copy_text(line, &state.connection.lines[index]).to_owned())
+}
 
-    Task::batch([
-        iced::clipboard::write(text),
-        // Таймер заводится уже в исполнителе: вне его `sleep` паникует.
-        Task::perform(async { tokio::time::sleep(COPIED_FOR).await }, move |()| {
-            Message::Logs(LogsMessage::CopiedShown(number))
-        }),
-    ])
+fn copy_text<'a>(line: &'a crate::app::state::LogLine, text: &'a str) -> &'a str {
+    line.flow.as_ref().map_or(text, |flow| flow.host())
 }
 
 /// Правит окно; группа, в которую добавленное больше не вписывается, снимается.
@@ -159,22 +132,22 @@ mod tests {
     #[test]
     fn a_left_click_copies_the_address_of_a_connection() {
         let mut app = app_with_flow();
-        let _ = handle(&mut app, LogsMessage::LinePressed(1, mouse::Button::Left));
-        let (number, text) = app.state().logs.copied.clone().expect("скопировано");
-        assert_eq!(text, "192.168.0.131");
-
-        // Чужое ожидание плашку не гасит, своё — гасит.
-        let _ = handle(&mut app, LogsMessage::CopiedShown(number + 1));
-        assert!(app.state().logs.copied.is_some());
-        let _ = handle(&mut app, LogsMessage::CopiedShown(number));
-        assert!(app.state().logs.copied.is_none());
+        let task = handle(&mut app, LogsMessage::LinePressed(1, mouse::Button::Left));
+        assert_eq!(task.units(), 1);
+        let connection = &app.state().connection;
+        assert_eq!(
+            copy_text(&connection.log[1], &connection.lines[1]),
+            "192.168.0.131"
+        );
     }
 
     #[test]
     fn a_left_click_on_a_plain_line_copies_it_whole() {
         let mut app = app_with_flow();
-        let _ = handle(&mut app, LogsMessage::LinePressed(0, mouse::Button::Left));
-        let (_, text) = app.state().logs.copied.clone().expect("скопировано");
+        let task = handle(&mut app, LogsMessage::LinePressed(0, mouse::Button::Left));
+        assert_eq!(task.units(), 1);
+        let connection = &app.state().connection;
+        let text = copy_text(&connection.log[0], &connection.lines[0]);
         assert!(text.ends_with("служба молчит"), "{text}");
     }
 

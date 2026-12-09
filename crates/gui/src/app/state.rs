@@ -33,6 +33,8 @@ pub struct State {
     pub expanded: bool,
     /// Палитра темы: `view` темы не получает.
     pub palette: iced::theme::Palette,
+    /// Запись темы окна ещё не завершена.
+    pub(crate) saving_theme: bool,
     /// Что приходит от демона.
     pub connection: Connection,
     /// Настройки, какими их правит окно.
@@ -87,21 +89,17 @@ pub struct Updates {
 /// Ход обновления.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub enum UpdateStatus {
-    /// Не спрашивали или спросили и тихо не вышло.
+    /// Нет активной операции или предложения обновиться.
     #[default]
     Idle,
     /// Идёт проверка.
     Checking,
-    /// Новее нет.
-    Latest,
     /// Есть новый выпуск.
     Available(penguin_update::Available),
     /// Идёт скачивание и подмена.
     Installing,
     /// Установлено, окно перезапускается.
     Restarting,
-    /// Не вышло: причина.
-    Failed(String),
 }
 
 impl Default for State {
@@ -110,6 +108,7 @@ impl Default for State {
             screen: Screen::default(),
             expanded: false,
             palette: uikit::ThemeType::default().to_iced_theme().palette(),
+            saving_theme: false,
             connection: Connection::default(),
             config: RootConfig::default(),
             saved: RootConfig::default(),
@@ -171,19 +170,19 @@ pub struct Connection {
     pub stopping: bool,
     /// Почему связи нет.
     pub error: Option<String>,
-    /// Состояние тоннеля; показывать надо [`Self::tunnel_now`].
+    /// Состояние тоннеля по последнему сообщению службы.
     pub tunnel: TunnelState,
     /// Перед подключением обновляется подписка: демон ещё не подключается,
     /// а окно уже показывает подключение. Сброс — отмена.
     pub reload: Option<iced::task::Handle>,
     /// Автоподключение этого запуска уже сработало.
     pub autoconnected: bool,
-    /// Шаг долгого подключения от службы; гаснет со сменой состояния.
-    pub progress: Option<String>,
+    /// Номер последней непрочитанной ошибки в журнале.
+    pub(super) unread_error: Option<u64>,
+    /// Разовые запросы IPC вне очередей записи и проверки задержки.
+    pub(super) pending_requests: usize,
     /// Окно качает i2pd и передаёт его службе.
     pub installing_i2pd: bool,
-    /// Точка отсчёта времени работы: демон шлёт состояние только при смене.
-    since: Option<Instant>,
     /// Счётчики.
     pub traffic: Traffic,
     /// Мгновенная скорость.
@@ -212,54 +211,18 @@ impl Connection {
         self.connections = status.connections;
     }
 
-    /// Принимает состояние тоннеля; единственный путь, обновляющий `since`.
+    /// При первом снимке событие журнала о сбое могло пройти до подписки.
     pub fn set_tunnel(&mut self, state: TunnelState) {
-        self.since = match &state {
-            TunnelState::Connected { uptime_secs, .. } => {
-                // Окно могли открыть на тоннеле, поднятом час назад.
-                Instant::now()
-                    .checked_sub(Duration::from_secs(*uptime_secs))
-                    .or_else(|| Some(Instant::now()))
-            }
-            _ => None,
-        };
-        // Тот же шаг переживает лишь повтор того же подключения.
-        if !matches!(
-            (&self.tunnel, &state),
-            (
-                TunnelState::Connecting { .. },
-                TunnelState::Reconnecting { .. }
-            ) | (
-                TunnelState::Reconnecting { .. },
-                TunnelState::Reconnecting { .. }
-            )
-        ) {
-            self.progress = None;
+        if let TunnelState::Failed { reason } = &state
+            && self.tunnel != state
+            && !self
+                .log
+                .back()
+                .is_some_and(|line| line.level == LogLevel::Error && line.message == *reason)
+        {
+            self.push_log(LogLevel::Error, reason.clone());
         }
         self.tunnel = state;
-    }
-
-    /// Что показать вместо «Подключение»: скачивание i2pd или шаг службы.
-    pub fn step(&self) -> Option<&str> {
-        if self.installing_i2pd {
-            return Some(crate::i18n::s().i2pd_downloading);
-        }
-        let busy = matches!(
-            self.tunnel,
-            TunnelState::Connecting { .. } | TunnelState::Reconnecting { .. }
-        );
-        self.progress.as_deref().filter(|_| busy)
-    }
-
-    /// Состояние тоннеля с досчитанным временем работы.
-    pub fn tunnel_now(&self) -> TunnelState {
-        match (&self.tunnel, self.since) {
-            (TunnelState::Connected { profile, .. }, Some(since)) => TunnelState::Connected {
-                profile: profile.clone(),
-                uptime_secs: since.elapsed().as_secs(),
-            },
-            (other, _) => other.clone(),
-        }
     }
 
     /// Принимает замер скорости.
@@ -286,6 +249,9 @@ impl Connection {
 
     fn push_line(&mut self, level: LogLevel, message: String, flow: Option<Flow>) {
         self.appended += 1;
+        if level == LogLevel::Error {
+            self.unread_error = Some(self.appended);
+        }
         if self.log.len() == LOG_CAPACITY {
             self.log.pop_front();
             self.lines.remove(0);
@@ -361,10 +327,6 @@ pub struct LogLine {
 /// Экран журнала.
 #[derive(Debug, Default)]
 pub struct LogsState {
-    /// Что скопировано — показывается плашкой, пока не сменится номер.
-    pub copied: Option<(u64, String)>,
-    /// Номер последнего копирования: гасит плашку только своё ожидание.
-    pub copies: u64,
     /// Окно «Правило для соединения»; `None` — закрыто.
     pub rule: Option<FlowRule>,
 }
@@ -394,11 +356,9 @@ pub struct SplitTunnelState {
     pub entry: String,
     /// Открыто системное окно выбора файла (чужое, второе открывать нельзя).
     pub picking: bool,
-    /// Почему оно не открылось; показывается в окне правила.
-    pub pick_error: Option<String>,
-    /// Итог последнего импорта или экспорта; показывается над таблицей.
-    pub import_report: Option<String>,
-    /// База GeoIP передана службе за этот запуск или передаётся.
+    /// Сейчас передаётся база GeoIP.
+    pub(super) sending_geoip: bool,
+    /// База GeoIP передана службе за этот запуск.
     pub geoip_sent: bool,
     /// Номер перетаскиваемого правила; `None` — ничего не тащат.
     pub dragging: Option<usize>,
@@ -455,15 +415,13 @@ pub struct ServersState {
     pub collapsed: std::collections::BTreeSet<String>,
     /// Группа, для которой запрошено подтверждение удаления.
     pub confirm_subscription: Option<String>,
-    /// Последняя ошибка в форме или списке.
-    pub subscription_error: Option<String>,
-    /// Результат операции над группой.
-    pub subscription_notice: Option<String>,
     pub(crate) sync: super::schedule::Schedule,
     /// Выполняется операция над подпиской.
     pub subscription_busy: bool,
     /// Страны серверов для флагов.
     pub countries: crate::app::countries::Countries,
+    /// Параллельные запросы стран для разных групп серверов.
+    pub(super) locating: usize,
     /// i2pd передан службе за этот запуск или передаётся.
     pub i2pd_sent: bool,
     /// Окно развёртывания сервера Pingwin поверх редактора; `None` — закрыто.
@@ -493,37 +451,20 @@ mod tests {
     }
 
     #[test]
-    fn uptime_keeps_running_between_reports() {
-        let mut connection = Connection::default();
-        connection.set_tunnel(TunnelState::Connected {
-            profile: penguin_core::id::ProfileId::new("home"),
-            uptime_secs: 90,
-        });
-
-        let TunnelState::Connected { uptime_secs, .. } = connection.tunnel_now() else {
-            panic!("не подключено")
-        };
-        assert!(uptime_secs >= 90, "время работы ушло назад: {uptime_secs}");
-    }
-
-    #[test]
-    fn a_dropped_tunnel_forgets_its_uptime() {
-        let mut connection = Connection::default();
-        connection.set_tunnel(TunnelState::Connected {
-            profile: penguin_core::id::ProfileId::new("home"),
-            uptime_secs: 500,
-        });
-        connection.mark_offline("служба остановлена");
-
-        assert!(matches!(connection.tunnel_now(), TunnelState::Disconnected));
-        connection.set_tunnel(TunnelState::Connected {
-            profile: penguin_core::id::ProfileId::new("home"),
-            uptime_secs: 0,
-        });
-        let TunnelState::Connected { uptime_secs, .. } = connection.tunnel_now() else {
-            panic!("не подключено")
-        };
-        assert!(uptime_secs < 5, "счёт продолжился с прошлого раза");
+    fn a_failed_snapshot_always_leaves_one_reason_in_the_log() {
+        for received_event in [false, true] {
+            let mut connection = Connection::default();
+            if received_event {
+                connection.push_log(LogLevel::Error, "offline".into());
+            }
+            let failed = TunnelState::Failed {
+                reason: "offline".into(),
+            };
+            connection.set_tunnel(failed.clone());
+            connection.set_tunnel(failed);
+            assert_eq!(connection.log.len(), 1);
+            assert_eq!(connection.log[0].message, "offline");
+        }
     }
 
     #[test]

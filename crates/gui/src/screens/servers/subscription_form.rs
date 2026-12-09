@@ -34,7 +34,7 @@ pub(super) fn form<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Messag
         .push(section(state, t.subscription_view, display(s)));
     let mut form = Flex::col()
         .gap(gap::XL)
-        .push_auto(source(draft))
+        .push_auto(source(draft, false))
         .push_auto(middle);
     if https {
         let rules = toggle(s, t.subscription_use_rules, s.use_routing, |next, value| {
@@ -52,17 +52,22 @@ fn grid<'a>() -> Grid<'a, Message> {
         .spacing(gap::XL)
 }
 
-fn source(draft: &Draft) -> Element<'_, Message> {
+pub(super) fn source(draft: &Draft, locked: bool) -> Element<'_, Message> {
     let t = crate::i18n::s();
     let s = &draft.settings;
-    let name =
-        TextInput::new("", &s.title).on_input(move |title| changed(s, |next| next.title = title));
+    let mut name = TextInput::new("", &s.title);
+    if !locked {
+        name = name.on_input(move |title| changed(s, |next| next.title = title));
+    }
     let name = field(t.rule_name, name);
     if draft.id.is_some() {
         return name;
     }
-    let input = TextInput::new("", draft.key())
-        .on_input(|value| Message::Servers(ServersMessage::SubscriptionKeyChanged(value)));
+    let mut input = TextInput::new("", draft.key()).secure(locked);
+    if !locked {
+        input =
+            input.on_input(|value| Message::Servers(ServersMessage::SubscriptionKeyChanged(value)));
+    }
     grid().push(field(t.link, input)).push(name).into()
 }
 

@@ -80,6 +80,31 @@ fn global_autoconnect_waits_for_the_opening_refresh_and_uses_cache_on_error() {
 }
 
 #[test]
+fn a_refresh_is_logged_once_after_confirmation_without_a_dismiss_timer() {
+    let mut app = app();
+    let id = String::from("https-a");
+    let batch = SubscriptionBatch {
+        settings: app.state().config.subscriptions[&id].clone(),
+        profiles: vec![profile("de", &id)],
+        partial: false,
+        id: id.clone(),
+    };
+    let _ = update(&mut app, id);
+    let _ = refreshed(&mut app, 1, Ok(Box::new(batch)));
+    assert!(app.state().servers.subscription_busy);
+    assert!(app.state().connection.log.is_empty());
+    assert_eq!(commands::saved(&mut app, Ok(())).units(), 0);
+    assert!(!app.state().servers.subscription_busy);
+    let log = &app.state().connection.log;
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].level, LogLevel::Info);
+    assert_eq!(
+        log[0].message,
+        format!("{}: 1", crate::i18n::s().subscription_updated)
+    );
+}
+
+#[test]
 fn removal_waits_for_service_confirmation_before_forgetting_the_key() {
     for accepted in [true, false] {
         let mut app = app();
@@ -98,8 +123,17 @@ fn removal_waits_for_service_confirmation_before_forgetting_the_key() {
         let _ = commands::saved(&mut app, result);
         assert_eq!(app.state().servers.sync.forgetting, accepted);
         if accepted {
-            let _ = forgotten(&mut app, Ok(()));
-            assert!(app.state().servers.subscription_notice.is_some());
+            assert!(app.state().connection.log.is_empty());
+            assert_eq!(forgotten(&mut app, Ok(())).units(), 0);
+        }
+        let log = &app.state().connection.log;
+        assert_eq!(log.len(), 1);
+        if accepted {
+            assert_eq!(log[0].level, LogLevel::Info);
+            assert_eq!(log[0].message, crate::i18n::s().subscription_removed);
+        } else {
+            assert_eq!(log[0].level, LogLevel::Error);
+            assert_eq!(log[0].message, "error");
         }
         assert!(!app.state().servers.subscription_busy);
     }
@@ -117,7 +151,9 @@ fn an_in_use_group_stays_intact() {
     let _ = remove(&mut app, id.clone());
     assert!(exists(app.state(), &id));
     assert!(app.state().writing.is_none());
-    assert!(app.state().servers.subscription_error.is_some());
+    let line = app.state().connection.log.back().expect("группа занята");
+    assert_eq!(line.level, LogLevel::Error);
+    assert_eq!(line.message, crate::i18n::s().subscription_in_use);
 }
 
 #[test]
@@ -130,7 +166,9 @@ fn blank_new_subscription_cannot_start_the_service_or_import() {
             "   ".into(),
         )));
         assert_eq!(submit(&mut app).units(), 0);
-        assert!(app.state().servers.subscription_error.is_some());
+        let line = app.state().connection.log.back().expect("ошибка ввода");
+        assert_eq!(line.level, LogLevel::Error);
+        assert_eq!(line.message, crate::i18n::s().subscription_required);
         assert!(!app.state().connection.starting);
         assert!(!app.state().servers.subscription_busy);
         assert!(app.state().servers.sync.running.is_none());
@@ -159,8 +197,15 @@ fn cancelled_import_cannot_overwrite_the_next_request() {
     let _ = update(&mut app, "https-b".into());
     let _ = refreshed(&mut app, 1, Err("late".into()));
     assert!(app.state().servers.subscription_busy);
-    assert!(app.state().servers.subscription_error.is_none());
+    assert!(app.state().connection.log.is_empty());
     let _ = refreshed(&mut app, 2, Err("failure".into()));
     assert!(!app.state().servers.subscription_busy);
+    let log = &app.state().connection.log;
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].level, LogLevel::Error);
+    assert_eq!(
+        log[0].message,
+        format!("{}: failure", crate::i18n::s().subscription_failed)
+    );
     assert_eq!(app.state().config.profiles.len(), 2);
 }

@@ -68,29 +68,6 @@ pub(super) fn header<'a>(state: &'a State, id: &str, count: usize) -> Element<'a
     line.build()
 }
 
-pub(super) fn status(state: &State) -> Option<Element<'_, Message>> {
-    let servers = &state.servers;
-    if servers.subscription_busy {
-        return Some(ui::muted(
-            &state.palette,
-            crate::i18n::s().subscription_busy,
-            type_scale::BODY,
-        ));
-    }
-    if let Some(reason) = &servers.subscription_error {
-        return Some(
-            text(reason)
-                .size(type_scale::BODY)
-                .color(state.palette.danger)
-                .into(),
-        );
-    }
-    servers
-        .subscription_notice
-        .as_ref()
-        .map(|message| ui::muted(&state.palette, message, type_scale::BODY))
-}
-
 pub(super) fn editor<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     let strings = crate::i18n::s();
     let new = draft.id.is_none();
@@ -100,46 +77,35 @@ pub(super) fn editor<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Mess
         strings.subscription_settings
     };
     let close = Message::Servers(Action::SubscriptionClose);
-    let mut content = Flex::col().gap(gap::MD);
-    if !state.servers.subscription_busy {
-        let form = container(subscription_form::form(state, draft))
-            .padding(scrollbar::safe(0.0))
-            .width(Length::Fill);
-        let scroll = scrollable(form)
-            .direction(scrollbar::vertical())
-            .style(scrollbar::style())
-            .width(Length::Fill)
-            .height(Length::Shrink);
-        content = content.push_auto(container(scroll).max_height(350));
+    if state.servers.subscription_busy || draft.submit_on_connect {
+        return Modal::new(subscription_form::source(draft, true))
+            .title(title)
+            .max_width(740.0)
+            .frame_action(strings.cancel, close.clone())
+            .on_close(close)
+            .into();
     }
-    if draft.submit_on_connect {
-        content = content.push_auto(ui::muted(
-            &state.palette,
-            strings.service_starting,
-            type_scale::BODY,
-        ));
-    } else if let Some(message) = status(state) {
-        content = content.push_auto(message);
-    } else if !state.connection.online {
-        content = content.push_auto(ui::muted(
-            &state.palette,
-            strings.daemon_offline,
-            type_scale::BODY,
-        ));
-    }
-    let mut modal = Modal::new(content.build()).title(title).max_width(740.0);
-    if !state.servers.subscription_busy {
-        modal = modal
-            .on_enter(Message::Servers(Action::SubscriptionSubmit))
-            .on_backdrop(close.clone());
-    }
-    modal.on_close(close).into()
+    let form = container(subscription_form::form(state, draft))
+        .padding(scrollbar::safe(0.0))
+        .width(Length::Fill);
+    let scroll = scrollable(form)
+        .direction(scrollbar::vertical())
+        .style(scrollbar::style())
+        .width(Length::Fill)
+        .height(Length::Shrink);
+    Modal::new(container(scroll).max_height(350))
+        .title(title)
+        .max_width(740.0)
+        .on_close(close.clone())
+        .on_enter(Message::Servers(Action::SubscriptionSubmit))
+        .on_backdrop(close)
+        .into()
 }
 
 pub(super) fn confirm<'a>(state: &'a State, id: &str) -> Element<'a, Message> {
     let strings = crate::i18n::s();
     let cancel = Message::Servers(Action::SubscriptionConfirm(None));
-    let mut body = Flex::col()
+    let body = Flex::col()
         .push_auto(text(groups::title(state, id).to_owned()).size(type_scale::LEAD))
         .push_auto(ui::muted(
             &state.palette,
@@ -147,13 +113,6 @@ pub(super) fn confirm<'a>(state: &'a State, id: &str) -> Element<'a, Message> {
             type_scale::BODY,
         ))
         .gap(gap::SM);
-    if !state.connection.online {
-        body = body.push_auto(ui::muted(
-            &state.palette,
-            strings.daemon_offline,
-            type_scale::BODY,
-        ));
-    }
     let mut modal = Modal::new(body.build())
         .title(strings.remove)
         .tone(Tone::Danger);
@@ -174,13 +133,12 @@ mod tests {
         for id in [None, Some("amnezia-1"), Some("https-2")] {
             state.servers.subscription_editor =
                 Some(Draft::new(id.map(str::to_owned), Default::default()));
-            let _ = super::super::view(&state);
+            for busy in [false, true] {
+                state.servers.subscription_busy = busy;
+                let _ = super::super::view(&state);
+            }
         }
-        state.servers.subscription_busy = true;
-        let _ = super::super::view(&state);
         state.servers.subscription_busy = false;
-        state.servers.subscription_error = Some("failed".into());
-        assert!(status(&state).is_some());
         state.servers.confirm_subscription = Some("https-2".into());
         let _ = super::super::view(&state);
     }

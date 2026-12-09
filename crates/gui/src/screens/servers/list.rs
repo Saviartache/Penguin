@@ -2,8 +2,7 @@
 //!
 //! Таблица общая ([`crate::screens::table`]), здесь только столбцы. Выбор —
 //! щелчок по строке, выбранная помечена волной: знак в первом столбце сдвинул
-//! бы строку (нет в шрифте кита, см. [`crate::console`]). Задержка нужна для
-//! выбора, «нет ответа» значит «этот не трогай». Флаг страны — картинка
+//! бы строку (нет в шрифте кита, см. [`crate::console`]). Флаг страны — картинка
 //! ([`crate::flags`]); пока страна неизвестна, место под него пустое.
 
 use iced::widget::{Space, button, mouse_area};
@@ -45,14 +44,13 @@ const PING_WIDTH: f32 = 56.0;
 
 /// Собирает вкладку: кнопки и панель под ними; прокручивается список внутри панели.
 pub fn view(state: &State) -> Element<'_, Message> {
-    let mut tab = Flex::col()
+    Flex::col()
         .w(Size::FILL)
         .h(Size::FILL)
-        .push_auto(toolbar(state));
-    if let Some(message) = subscription::status(state) {
-        tab = tab.push_auto(message);
-    }
-    tab.push(panel(state)).gap(TAB_GAP).build()
+        .push_auto(toolbar(state))
+        .push(panel(state))
+        .gap(TAB_GAP)
+        .build()
 }
 
 fn toolbar(state: &State) -> Element<'_, Message> {
@@ -194,7 +192,7 @@ fn row<'a>(
         ),
         managed,
         glyphs(
-            lpad(&latency(state, &profile.id, pings), LATENCY_WIDTH),
+            lpad(&latency(&profile.id, pings), LATENCY_WIDTH),
             ink::level(palette, ink::SECONDARY),
         ),
     );
@@ -274,15 +272,10 @@ fn columns<'a, Message: 'a>(
         .build()
 }
 
-fn latency(state: &State, id: &ProfileId, pings: &Pings<'_>) -> String {
+fn latency(id: &ProfileId, pings: &Pings<'_>) -> String {
     let strings = crate::i18n::s();
-    if state.servers.probe.current() == Some(id.as_str()) {
-        return strings.probing.to_owned();
-    }
-
     match pings.get(id.as_str()) {
-        None => DASH.to_string(),
-        Some(None) => strings.no_answer.to_owned(),
+        None | Some(None) => DASH.to_string(),
         Some(Some(rtt)) => format!("{rtt} {}", strings.millis),
     }
 }
@@ -318,6 +311,15 @@ mod tests {
         let size = view(&state).as_widget().size();
         assert_eq!(size.width, Length::Fill);
         assert_eq!(size.height, Length::Fill);
+    }
+
+    #[test]
+    fn subscription_work_never_inserts_a_row_between_toolbar_and_panel() {
+        let mut state = State::default();
+        for busy in [false, true] {
+            state.servers.subscription_busy = busy;
+            assert_eq!(view(&state).as_widget().children().len(), 2);
+        }
     }
 
     #[test]
@@ -403,32 +405,33 @@ mod tests {
     }
 
     #[test]
-    fn only_the_row_being_probed_shows_progress() {
+    fn probing_preserves_the_last_latency_without_progress_text() {
         let mut state = State::default();
         state.config.profiles.push(profile("home"));
+        state.servers.latencies.push(("home".to_owned(), Some(42)));
         state
             .servers
             .probe
             .start(["home".to_owned(), "work".to_owned()]);
 
         assert_eq!(
-            latency(&state, &ProfileId::new("home"), &groups::pings(&state)),
-            crate::i18n::s().probing
+            latency(&ProfileId::new("home"), &groups::pings(&state)),
+            format!("42 {}", crate::i18n::s().millis)
         );
         assert_eq!(
-            latency(&state, &ProfileId::new("work"), &groups::pings(&state)),
+            latency(&ProfileId::new("work"), &groups::pings(&state)),
             DASH.to_string()
         );
     }
 
     #[test]
-    fn no_answer_is_a_value_too() {
+    fn a_failed_probe_leaves_the_latency_column_numeric_or_blank() {
         let mut state = State::default();
         state.servers.latencies.push(("home".to_owned(), None));
 
         assert_eq!(
-            latency(&state, &ProfileId::new("home"), &groups::pings(&state)),
-            crate::i18n::s().no_answer
+            latency(&ProfileId::new("home"), &groups::pings(&state)),
+            DASH.to_string()
         );
     }
 
@@ -436,7 +439,7 @@ mod tests {
     fn an_unknown_latency_is_a_dash_the_font_has() {
         let state = State::default();
         assert_eq!(
-            latency(&state, &ProfileId::new("home"), &groups::pings(&state)),
+            latency(&ProfileId::new("home"), &groups::pings(&state)),
             DASH.to_string()
         );
     }

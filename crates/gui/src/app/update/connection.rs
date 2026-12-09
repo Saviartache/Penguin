@@ -14,6 +14,13 @@ use crate::screens::compact::menu;
 
 /// Разбирает всё, что пришло от демона.
 pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
+    if matches!(
+        message,
+        IpcMessage::Response(_) | IpcMessage::ConnectFailed(..)
+    ) {
+        let pending = &mut app.state_mut().connection.pending_requests;
+        *pending = pending.saturating_sub(1);
+    }
     match message {
         IpcMessage::Saved(result) => super::commands::saved(app, result),
         IpcMessage::ConnectFailed(profile, reason) => {
@@ -52,6 +59,7 @@ pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
             ])
         }
         IpcMessage::Response(response) => handle_response(app, *response),
+        IpcMessage::ProbeResponse(serial, response) => queued_probe(app, serial, *response),
         IpcMessage::Event(event) => handle_event(app, *event),
         IpcMessage::Disconnected(reason) => {
             let state = app.state_mut();
@@ -68,6 +76,23 @@ pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
             super::subscriptions::service_result(app)
         }
     }
+}
+
+fn queued_probe(app: &mut App, serial: u64, response: Response) -> Task<Message> {
+    let queue = &mut app.state_mut().servers.probe;
+    if !queue.is_running() || queue.serial() != serial {
+        return Task::none();
+    }
+    match &response {
+        Response::Probes { results } if results.iter().any(|row| queue.answered(&row.profile)) => {}
+        Response::Error { .. } => queue.cancel(),
+        _ => {
+            queue.cancel();
+            return handle_response(app, Response::error(crate::i18n::s().no_answer, false));
+        }
+    }
+    let next = probe_current(queue);
+    Task::batch([handle_response(app, response), next])
 }
 
 fn handle_response(app: &mut App, response: Response) -> Task<Message> {
@@ -109,13 +134,15 @@ fn handle_response(app: &mut App, response: Response) -> Task<Message> {
         }
         Response::Processes { apps } => state.split_tunnel.running_apps = apps,
         Response::Probes { results } => {
-            let mut advanced = false;
             for row in results {
-                advanced |= state.servers.probe.answered(&row.profile);
+                if row.rtt_millis.is_none() || row.error.is_some() {
+                    let strings = crate::i18n::s();
+                    let reason = row.error.as_deref().unwrap_or(strings.no_answer);
+                    state
+                        .connection
+                        .push_log(LogLevel::Error, format!("{}: {reason}", strings.latency));
+                }
                 merge_latency(&mut state.servers.latencies, row.profile, row.rtt_millis);
-            }
-            if advanced {
-                return probe_current(&state.servers.probe);
             }
         }
         // В журнал, не в модальное окно: половина ошибок приходит фоном.
@@ -151,10 +178,7 @@ fn handle_event(app: &mut App, event: Event) -> Task<Message> {
             connections,
         } => connection.apply_throughput(rate, total, connections),
         Event::Log { level, message } => connection.push_log(level, message),
-        Event::Progress { message } => {
-            connection.push_log(LogLevel::Info, message.clone());
-            connection.progress = Some(message);
-        }
+        Event::Progress { message } => connection.push_log(LogLevel::Info, message),
         Event::Decision {
             target,
             process,
@@ -169,7 +193,7 @@ fn handle_event(app: &mut App, event: Event) -> Task<Message> {
             rule,
         }),
         Event::RulesReloaded { .. } if app.state().writing.is_none() => {
-            return request(Request::GetConfig);
+            return request(app, Request::GetConfig);
         }
         Event::RulesReloaded { .. } => {}
     }
@@ -183,9 +207,12 @@ fn on_connect(app: &mut App, was: &TunnelState, now: &TunnelState) -> Task<Messa
         return Task::none();
     };
     Task::batch([
-        request(Request::Probe {
-            profile: Some(profile.clone()),
-        }),
+        request(
+            app,
+            Request::Probe {
+                profile: Some(profile.clone()),
+            },
+        ),
         crate::app::update::profiles::locate_countries(app),
     ])
 }
@@ -284,7 +311,7 @@ fn toggle_connection(app: &mut App) -> Task<Message> {
             return Task::none();
         }
         if connection.tunnel.is_active() || connection.tunnel.is_busy() {
-            return request(Request::Disconnect);
+            return request(app, Request::Disconnect);
         }
     }
     connect(app)
@@ -324,7 +351,7 @@ pub(super) fn connect(app: &mut App) -> Task<Message> {
             state.connection.reload = Some(handle.abort_on_drop());
             task
         }
-        None => request(Request::Connect { profile: None }),
+        None => request(app, Request::Connect { profile: None }),
     }
 }
 
@@ -383,9 +410,12 @@ fn reloaded_for_connect(
         pending.connect = Some(active);
         return Task::none();
     }
-    request(Request::Connect {
-        profile: Some(active),
-    })
+    request(
+        app,
+        Request::Connect {
+            profile: Some(active),
+        },
+    )
 }
 
 #[cfg(test)]
@@ -801,8 +831,10 @@ mod tests {
 
     #[test]
     fn the_service_is_not_polled_while_we_are_busy_with_it() {
-        let mut connection = crate::app::state::Connection::default();
-        connection.starting = true;
+        let mut connection = crate::app::state::Connection {
+            starting: true,
+            ..Default::default()
+        };
         assert!(connection.is_busy_with_service());
 
         connection.starting = false;
@@ -873,16 +905,17 @@ mod tests {
             .probe
             .start(["a".to_owned(), "b".to_owned()]);
 
-        let _ = handle_response(
-            &mut app,
-            Response::Probes {
-                results: vec![penguin_ipc::schema::ProbeResult {
-                    profile: "a".to_owned(),
-                    rtt_millis: Some(5),
-                    error: None,
-                }],
-            },
-        );
+        let response = Response::Probes {
+            results: vec![penguin_ipc::schema::ProbeResult {
+                profile: "a".to_owned(),
+                rtt_millis: Some(5),
+                error: None,
+            }],
+        };
+        let _ = handle_response(&mut app, response.clone());
+        assert_eq!(app.state().servers.probe.current(), Some("a"));
+        let serial = app.state().servers.probe.serial();
+        let _ = queued_probe(&mut app, serial, response);
         assert_eq!(
             app.state().servers.latencies,
             vec![("a".to_owned(), Some(5))]
@@ -897,6 +930,25 @@ mod tests {
 
         let _ = handle_response(&mut app, Response::error("правило не сохранилось", false));
         assert_eq!(app.state().servers.probe.current(), Some("a"));
+    }
+
+    #[test]
+    fn a_failed_measurement_reaches_the_log_and_finishes_the_queue() {
+        let mut app = App::online_for_test();
+        app.state_mut().servers.probe.start(["a".into()]);
+        let serial = app.state().servers.probe.serial();
+        let response = Response::Probes {
+            results: vec![penguin_ipc::schema::ProbeResult {
+                profile: "a".into(),
+                rtt_millis: None,
+                error: Some("timeout".into()),
+            }],
+        };
+        let _ = queued_probe(&mut app, serial, response);
+        assert!(!app.state().busy());
+        let line = &app.state().connection.log[0];
+        assert_eq!(line.level, LogLevel::Error);
+        assert!(line.message.contains("timeout"));
     }
 
     #[test]

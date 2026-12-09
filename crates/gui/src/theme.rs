@@ -26,12 +26,20 @@ pub fn load() -> ThemeType {
 }
 
 /// Сохраняет тему.
-pub fn save(theme: ThemeType) {
-    let Some(path) = theme_path() else { return };
+pub fn save(theme: ThemeType) -> bool {
+    let Some(path) = theme_path() else {
+        return false;
+    };
 
     match penguin_config::write_private(&path, to_name(theme).as_bytes()) {
-        Ok(()) => tracing::debug!("тема окна записана"),
-        Err(err) => tracing::warn!(kind = ?err.kind(), "тема окна не записана"),
+        Ok(()) => {
+            tracing::debug!("тема окна записана");
+            true
+        }
+        Err(err) => {
+            tracing::warn!(kind = ?err.kind(), "тема окна не записана");
+            false
+        }
     }
 }
 

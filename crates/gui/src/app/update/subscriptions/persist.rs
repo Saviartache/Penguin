@@ -1,7 +1,6 @@
 //! Последствия подтверждённой записи группы. Ключ удаляется только после профилей.
 
 use std::collections::HashSet;
-use std::time::Duration;
 
 use iced::Task;
 use penguin_config::RootConfig;
@@ -43,7 +42,6 @@ pub(in crate::app::update) fn saved(app: &mut App, ok: bool) -> Task<Message> {
     };
     servers.subscription_busy = false;
     if !ok {
-        servers.subscription_error = Some(crate::i18n::s().subscription_failed.into());
         return Task::none();
     }
     let ids: HashSet<_> = state
@@ -61,14 +59,14 @@ pub(in crate::app::update) fn saved(app: &mut App, ok: bool) -> Task<Message> {
     match change {
         Change::Refresh { id, count } => {
             let message = format!("{}: {count}", crate::i18n::s().subscription_updated);
-            state.connection.push_log(LogLevel::Info, message.clone());
+            state.connection.push_log(LogLevel::Info, message);
             let notify = state
                 .config
                 .subscriptions
                 .get(&id)
                 .is_some_and(|s| s.notify);
             let toast = if notify {
-                notice(app, message, true)
+                Task::future(notify_updated()).discard()
             } else {
                 Task::none()
             };
@@ -99,8 +97,8 @@ pub(in crate::app::update) fn forgotten(
         return Task::batch([failed(app, reason), finish_if_stopping(app)]);
     }
     let message = crate::i18n::s().subscription_removed.to_owned();
-    state.connection.push_log(LogLevel::Info, message.clone());
-    Task::batch([notice(app, message, false), finish_if_stopping(app)])
+    state.connection.push_log(LogLevel::Info, message);
+    finish_if_stopping(app)
 }
 
 fn finish_if_stopping(app: &mut App) -> Task<Message> {
@@ -114,29 +112,16 @@ fn finish_if_stopping(app: &mut App) -> Task<Message> {
     }
 }
 
-fn notice(app: &mut App, message: String, native: bool) -> Task<Message> {
-    let servers = &mut app.state_mut().servers;
-    servers.subscription_notice = Some(message);
-    servers.sync.notice = servers.sync.notice.wrapping_add(1);
-    let serial = servers.sync.notice;
-    let delay = async move {
-        if native {
-            let text = crate::i18n::s().subscription_notified;
-            let result = tokio::task::spawn_blocking(move || {
-                penguin_platform::notify_subscription_updated(text)
-            })
+async fn notify_updated() {
+    let text = crate::i18n::s().subscription_notified;
+    let result =
+        tokio::task::spawn_blocking(move || penguin_platform::notify_subscription_updated(text))
             .await;
-            if !matches!(result, Ok(Ok(()))) {
-                tracing::warn!(
-                    stage = "notify",
-                    code = "unavailable",
-                    "уведомление только в окне"
-                );
-            }
-        }
-        tokio::time::sleep(Duration::from_secs(5)).await;
-    };
-    Task::perform(delay, move |()| {
-        Message::Servers(ServersMessage::SubscriptionDismiss(serial))
-    })
+    if !matches!(result, Ok(Ok(()))) {
+        tracing::warn!(
+            stage = "notify",
+            code = "unavailable",
+            "системное уведомление недоступно"
+        );
+    }
 }

@@ -44,7 +44,6 @@ pub struct App {
     chrome: WindowChrome,
     morph: Morph,
     theme: ThemeType,
-    saving_theme: bool,
     /// Настоящий идентификатор приходит с `Opened`; до него стоит временный.
     window: window::Id,
     /// `None` — лотка нет, окно сворачивается на панель задач.
@@ -72,7 +71,6 @@ impl App {
                 .with_anchor(Anchor::Center)
                 .with_bounds(frame::outer(COMPACT), frame::outer(EXPANDED)),
             theme,
-            saving_theme: false,
             window: window::Id::unique(),
             tray: None,
             hidden,
@@ -96,7 +94,14 @@ impl App {
 
     /// Разбирает сообщение.
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        update::handle(self, message)
+        let previous = self.state.connection.unread_error;
+        let retry = previous.is_some() && !self.state.busy();
+        let task = update::handle(self, message);
+        // Новая операция заменяет прошлый результат, но не ошибку из той же пачки.
+        if retry && self.state.busy() && self.state.connection.unread_error == previous {
+            self.state.connection.unread_error = None;
+        }
+        task
     }
 
     /// Собирает окно.
@@ -110,14 +115,15 @@ impl App {
                 row![
                     uikit::window::dot_button(Message::PanelToggled),
                     uikit::window::theme_switch(Message::ThemeToggle),
+                    super::status::indicator(&self.state),
                 ]
                 .spacing(gap::SM),
             )
             .build();
 
         // Предложение обновиться — поверх любого вида, компактного тоже.
-        let body = container(if self.state.updates.dialog {
-            padded(screens::update::view(&self.state))
+        let body = container(if let Some(dialog) = screens::update::view(&self.state) {
+            padded(dialog)
         } else if self.state.expanded {
             self.expanded()
         } else {
@@ -341,15 +347,21 @@ impl App {
     pub fn next_theme(&mut self) -> Task<Message> {
         self.theme = self.theme.next();
         self.state.palette = self.theme.to_iced_theme().palette();
-        if self.saving_theme {
+        if self.state.saving_theme {
             return Task::none();
         }
         self.save_theme()
     }
 
     /// При быстрых щелчках за текущей записью следует только последняя тема.
-    pub fn theme_saved(&mut self, theme: ThemeType) -> Task<Message> {
-        self.saving_theme = false;
+    pub fn theme_saved(&mut self, theme: ThemeType, saved: bool) -> Task<Message> {
+        self.state.saving_theme = false;
+        if !saved {
+            self.state.connection.push_log(
+                penguin_ipc::schema::LogLevel::Error,
+                crate::i18n::s().theme_failed.into(),
+            );
+        }
         if theme == self.theme {
             return Task::none();
         }
@@ -357,7 +369,7 @@ impl App {
     }
 
     fn save_theme(&mut self) -> Task<Message> {
-        self.saving_theme = true;
+        self.state.saving_theme = true;
         let theme = self.theme;
         Task::perform(
             async move { tokio::task::spawn_blocking(move || crate::theme::save(theme)).await },
@@ -365,7 +377,7 @@ impl App {
                 if result.is_err() {
                     tracing::warn!("задача записи темы прервана");
                 }
-                Message::ThemeSaved(theme)
+                Message::ThemeSaved(theme, matches!(result, Ok(true)))
             },
         )
     }
@@ -422,6 +434,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn status_opens_the_log_even_from_the_compact_window() {
+        let mut app = App::online_for_test();
+        app.state.updates.dialog = true;
+        app.state.connection.push_log(
+            penguin_ipc::schema::LogLevel::Error,
+            "ошибка подписки".into(),
+        );
+        let _ = app.update(Message::Screen(Screen::Logs));
+        assert!(app.state.expanded);
+        assert!(!app.state.updates.dialog);
+        assert_eq!(app.state.screen, Screen::Logs);
+        assert_eq!(app.state.connection.log.len(), 1);
+    }
+
+    #[test]
     fn the_compact_window_is_a_square_within_reason() {
         const { assert!(COMPACT.width >= 300.0 && COMPACT.width <= 400.0) };
         const { assert!(COMPACT.height >= 300.0 && COMPACT.height <= 440.0) };
@@ -444,8 +471,8 @@ mod tests {
         assert_eq!(app.next_theme().units(), 1);
         let first = app.theme;
         assert_eq!(app.next_theme().units(), 0);
-        assert_eq!(app.theme_saved(first).units(), 1);
-        assert_eq!(app.theme_saved(app.theme).units(), 0);
-        assert!(!app.saving_theme);
+        assert_eq!(app.theme_saved(first, true).units(), 1);
+        assert_eq!(app.theme_saved(app.theme, true).units(), 0);
+        assert!(!app.state.saving_theme);
     }
 }

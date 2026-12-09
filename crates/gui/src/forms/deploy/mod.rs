@@ -8,4 +8,4 @@ pub mod progress;
 
 pub use dialog::Deploy;
 pub use form::Field;
-pub use progress::{Event, Mark, Progress};
+pub use progress::{Event, Failure};

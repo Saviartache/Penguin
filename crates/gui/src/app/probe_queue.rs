@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 /// Очередь профилей на проверку; чистая логика, без iced и сети.
 #[derive(Debug, Default)]
 pub struct ProbeQueue {
+    serial: u64,
     current: Option<String>,
     pending: VecDeque<String>,
 }
@@ -12,6 +13,7 @@ pub struct ProbeQueue {
 impl ProbeQueue {
     /// Начинает прогон; идущий отбрасывается.
     pub fn start(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.serial = self.serial.wrapping_add(1);
         self.pending = ids.into_iter().collect();
         self.current = self.pending.pop_front();
     }
@@ -20,6 +22,7 @@ impl ProbeQueue {
     /// была пуста и профиль стал текущим: его пора спрашивать.
     pub fn push(&mut self, id: String) -> bool {
         if self.current.is_none() {
+            self.serial = self.serial.wrapping_add(1);
             self.current = Some(id);
             return true;
         }
@@ -32,6 +35,11 @@ impl ProbeQueue {
     /// Профиль, ответа по которому ждём.
     pub fn current(&self) -> Option<&str> {
         self.current.as_deref()
+    }
+
+    /// Отличает повторную проверку того же профиля от отменённой.
+    pub fn serial(&self) -> u64 {
+        self.serial
     }
 
     /// Идёт ли прогон.

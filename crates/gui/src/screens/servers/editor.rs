@@ -51,14 +51,13 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
         .gap(gap::MD)
         .build();
 
-    let content = Flex::col()
-        .push_auto(ui::scroll_box(form, FORM_HEIGHT))
-        .push_auto(problem(state, draft))
-        .gap(gap::SM)
-        .build();
+    let mut content = Flex::col().push_auto(ui::scroll_box(form, FORM_HEIGHT));
+    if let Some(reason) = problem(state, draft) {
+        content = content.push_auto(ui::muted(&state.palette, reason, type_scale::MICRO));
+    }
 
     // `Esc` и нажатие мимо панели — «Отмена».
-    let mut modal = Modal::new(content)
+    let mut modal = Modal::new(content.gap(gap::SM))
         .title(title(draft))
         .max_width(WIDTH)
         .on_enter(Message::Servers(ServersMessage::EditorSubmitted))
@@ -170,19 +169,14 @@ fn choice<'a>(draft: &'a Draft, index: usize, field: &'static FieldSpec) -> Elem
 }
 
 /// Причина, по которой профиль пока не собирается; видна сразу, не по нажатию.
-fn problem<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
+fn problem(state: &State, draft: &Draft) -> Option<String> {
     // Неразобравшаяся ссылка важнее: остальные поля заполнены не тем.
-    let reason = if crate::forms::link::looks_like_link(&state.servers.link) {
+    if crate::forms::link::looks_like_link(&state.servers.link) {
         crate::forms::link::parse(&state.servers.link)
             .err()
             .or_else(|| draft.to_profile().err())
     } else {
         draft.to_profile().err()
-    };
-
-    match reason {
-        Some(reason) => ui::muted(&state.palette, reason, type_scale::MICRO),
-        None => ui::spring(),
     }
 }
 
@@ -258,7 +252,8 @@ mod tests {
 
     #[test]
     fn a_problem_is_shown_before_saving() {
-        assert!(Draft::default().to_profile().is_err());
+        assert!(problem(&State::default(), &Draft::default()).is_some());
+        assert!(problem(&State::default(), &filled()).is_none());
         let _ = view(&State::default(), &Draft::default());
     }
 

@@ -17,7 +17,6 @@ pub(crate) struct Schedule {
     pub target: Option<String>,
     pub pending: Option<Change>,
     pub forgetting: bool,
-    pub notice: u64,
 }
 
 pub(crate) enum Change {

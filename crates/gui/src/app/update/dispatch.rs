@@ -3,10 +3,10 @@
 use iced::{Task, window};
 
 use super::{connection, logs, profiles, release, rules, service, settings};
-use crate::app::App;
 use crate::app::message::{
     HomeMessage, IpcMessage, Message, ServersMessage, UpdateMessage, WindowMessage,
 };
+use crate::app::{App, Screen};
 
 /// Разбирает сообщение.
 pub fn handle(app: &mut App, message: Message) -> Task<Message> {
@@ -26,11 +26,20 @@ pub fn handle(app: &mut App, message: Message) -> Task<Message> {
     match message {
         Message::Window(window_message) => handle_window(app, window_message),
         Message::Screen(screen) => {
-            app.state_mut().screen = screen;
+            let state = app.state_mut();
+            state.screen = screen;
+            if screen == Screen::Logs {
+                state.connection.unread_error = None;
+                state.updates.dialog = false;
+                if !state.expanded {
+                    app.toggle_panel();
+                    return app.refresh_work_area();
+                }
+            }
             Task::none()
         }
         Message::ThemeToggle => app.next_theme(),
-        Message::ThemeSaved(theme) => app.theme_saved(theme),
+        Message::ThemeSaved(theme, saved) => app.theme_saved(theme, saved),
         Message::PanelToggled => {
             app.toggle_panel();
             app.refresh_work_area()

@@ -81,8 +81,6 @@ pub enum Line {
     Section(String),
     /// Поле и значение, точки между ними до правого края.
     Pair(String, String),
-    /// То же, но значение своим цветом — состояние тоннеля.
-    Toned(String, String, Color),
     /// Как [`Line::Pair`], но нажатие на значение шлёт [`Picker::toggle`]; флаг — перед значением.
     Pick(String, String, Option<Flag>),
     /// Пункт списка под [`Line::Pick`].
@@ -162,9 +160,7 @@ pub fn console<'a, Message: Clone + 'a>(
 /// Сколько знаков «набирается» в строке; поток появляется целиком.
 fn cost(line: &Line) -> usize {
     match line {
-        Line::Pair(label, value) | Line::Toned(label, value, _) | Line::Pick(label, value, _) => {
-            count(label) + count(value)
-        }
+        Line::Pair(label, value) | Line::Pick(label, value, _) => count(label) + count(value),
         Line::Section(label) => count(label),
         // Список открывают уже напечатанной консоли.
         Line::Choice(..) | Line::Blank | Line::Stream(_) | Line::Space => 0,
@@ -181,7 +177,6 @@ fn draw<'a, Message: Clone + 'a>(
     match line {
         Line::Section(label) => section(palette, label, typed),
         Line::Pair(label, value) => duo(palette, label, value, typed, Look::plain(palette.text)),
-        Line::Toned(label, value, tone) => duo(palette, label, value, typed, Look::plain(*tone)),
         Line::Pick(label, value, flag) => {
             let look = Look {
                 ink: palette.text,
@@ -378,7 +373,7 @@ mod tests {
                 flag: Flag::of("de"),
             }),
             Line::Blank,
-            Line::Toned("СОСТОЯНИЕ".to_owned(), "ОТКЛЮЧЕНО".to_owned(), Color::WHITE),
+            Line::Section("ТРАФИК".to_owned()),
             Line::Stream(0.5),
             Line::Pair("СОЕДИНЕНИЙ".to_owned(), "0".to_owned()),
         ]

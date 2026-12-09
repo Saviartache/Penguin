@@ -1,6 +1,6 @@
 //! Окно в покое: консоль и одна кнопка.
 //!
-//! Консоль рисует [`crate::console`]; здесь её строки: конфигурация, состояние,
+//! Консоль рисует [`crate::console`]; здесь её строки: конфигурация,
 //! заголовок трафика, поток данных (пока соединение поднимается или работает) и
 //! цифры, прижатые к нижнему краю.
 
@@ -16,11 +16,11 @@ use uikit::tokens::type_scale;
 use uikit::widgets::Button;
 
 use crate::app::message::{HomeMessage, Message};
-use crate::app::state::{State, UpdateStatus};
+use crate::app::state::State;
 use crate::console::{self, Choice, Line, Picker, Reveal};
 use crate::flags::Flag;
 use crate::screens::servers::display_name;
-use crate::screens::tunnel::{Tone, describe, describe_button, describe_service_button};
+use crate::screens::tunnel::{describe_button, describe_service_button};
 
 /// Высота кнопки: единственное действие окна не должно быть легко промахнуть.
 const BUTTON_HEIGHT: f32 = 40.0;
@@ -57,8 +57,6 @@ pub fn view(state: &State) -> Element<'_, Message> {
 
 fn lines(state: &State) -> Vec<Line> {
     let mut lines = config(state);
-    lines.push(status(state));
-    lines.extend(update_notice(state));
     let traffic_head = Line::Section(crate::i18n::s().traffic.to_uppercase());
     if streaming(state) {
         lines.push(traffic_head);
@@ -70,18 +68,6 @@ fn lines(state: &State) -> Vec<Line> {
     }
     lines.extend(traffic(state));
     lines
-}
-
-/// Одна строка, когда есть новый выпуск; иначе ничего.
-fn update_notice(state: &State) -> Option<Line> {
-    let UpdateStatus::Available(found) = &state.updates.status else {
-        return None;
-    };
-    let strings = crate::i18n::s();
-    Some(pair(
-        strings.update_label,
-        format!("{} ({})", found.version, strings.update_in_settings),
-    ))
 }
 
 /// Поток показывается, пока тоннель поднимается, работает или переподключается.
@@ -215,30 +201,6 @@ fn traffic(state: &State) -> Vec<Line> {
     ]
 }
 
-/// Состояние тоннеля — словом и цветом.
-fn status(state: &State) -> Line {
-    let connection = &state.connection;
-
-    // Остановка первой: «Подключено» закрывающемуся окну — вранье.
-    let (label, tone) = if connection.stopping {
-        (crate::i18n::s().daemon_stopping.to_owned(), Tone::Busy)
-    } else if let Some(step) = connection.step() {
-        (step.to_owned(), Tone::Busy)
-    } else if connection.online {
-        describe(&connection.tunnel_now())
-    } else if connection.starting {
-        (crate::i18n::s().service_starting.to_owned(), Tone::Busy)
-    } else {
-        (crate::i18n::s().daemon_offline.to_owned(), Tone::Trouble)
-    };
-
-    Line::Toned(
-        crate::i18n::s().status.to_uppercase(),
-        label.to_uppercase(),
-        tone.color(&state.palette),
-    )
-}
-
 /// Строка «поле — значение»; заглавные только для консоли, переводы общие.
 fn pair(label: &str, value: String) -> Line {
     Line::Pair(label.to_uppercase(), value)
@@ -252,10 +214,15 @@ fn button(state: &State) -> Element<'_, Message> {
         describe_service_button(connection.starting)
     };
 
-    Button::new(text(label).size(type_scale::LEAD))
+    let button = Button::new(text(label).size(type_scale::LEAD))
         .variant(variant)
         .h(px(BUTTON_HEIGHT))
-        .w(Size::FILL)
+        .w(Size::FILL);
+    if connection.is_busy_with_service() || matches!(connection.tunnel, TunnelState::Disconnecting)
+    {
+        return button.into();
+    }
+    button
         .on_press(Message::Home(HomeMessage::ToggleConnection))
         .into()
 }
@@ -511,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stream_stands_between_the_status_and_its_numbers() {
+    fn the_stream_stands_between_the_traffic_heading_and_its_numbers() {
         let mut state = with_profile();
         state.connection.set_tunnel(TunnelState::Connected {
             profile: ProfileId::new("home"),
@@ -528,27 +495,13 @@ mod tests {
     }
 
     #[test]
-    fn the_status_line_says_what_is_happening() {
-        let mut state = State::default();
-        state.connection.mark_offline("служба остановлена");
-
-        let Line::Toned(label, value, _) = status(&state) else {
-            panic!("состояние не строкой состояния")
-        };
-        assert_eq!(label, crate::i18n::s().status.to_uppercase());
-        assert_eq!(value, crate::i18n::s().daemon_offline.to_uppercase());
-    }
-
-    #[test]
-    fn a_service_we_are_stopping_ourselves_is_not_called_missing() {
-        let mut state = State::default();
-        state.connection.stopping = true;
-        state.connection.mark_offline("служба остановлена");
-
-        let Line::Toned(_, value, _) = status(&state) else {
-            panic!("состояние не строкой состояния")
-        };
-        assert_eq!(value, crate::i18n::s().daemon_stopping.to_uppercase());
+    fn service_activity_and_failures_do_not_add_console_rows() {
+        let mut state = with_profile();
+        for stopping in [false, true] {
+            state.connection.stopping = stopping;
+            state.connection.mark_offline("служба остановлена");
+            assert!(matches!(lines(&state)[config(&state).len()], Line::Space));
+        }
     }
 
     #[test]
@@ -564,7 +517,6 @@ mod tests {
         for line in &lines(&with_profile()) {
             let (label, value) = match line {
                 Line::Pair(label, value)
-                | Line::Toned(label, value, _)
                 | Line::Pick(label, value, _)
                 | Line::Choice(Choice {
                     name: label,

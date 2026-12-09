@@ -83,7 +83,6 @@ fn start(
     }
     let state = app.state_mut();
     let servers = &mut state.servers;
-    servers.subscription_error = None;
     servers.subscription_busy = true;
     let sync = &mut servers.sync;
     if let Some(id) = &id {
@@ -152,7 +151,6 @@ pub(super) fn refreshed(
 fn failed(app: &mut App, reason: String) -> Task<Message> {
     let state = app.state_mut();
     state.servers.subscription_busy = false;
-    state.servers.subscription_error = Some(reason.clone());
     state.connection.push_log(LogLevel::Error, reason);
     actions::advance(app)
 }

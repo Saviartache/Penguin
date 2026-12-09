@@ -13,7 +13,7 @@ use iced::widget::{Id, button, mouse_area};
 use iced::{Alignment, Element, Length};
 use penguin_config::schema::rule::RuleConfig;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
-use uikit::tokens::{ink, type_scale};
+use uikit::tokens::ink;
 use uikit::widgets::{ButtonVariant, Draggable};
 
 use crate::app::TAB_GAP;
@@ -89,9 +89,6 @@ fn toolbar(state: &State) -> Element<'_, Message> {
         row = row.push_auto(button);
     }
 
-    if let Some(report) = state.split_tunnel.import_report.as_deref() {
-        row = row.push_auto(ui::muted(&state.palette, report, type_scale::MICRO));
-    }
     row = row.push(ui::spring());
 
     if state.dirty {

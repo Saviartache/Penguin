@@ -7,13 +7,15 @@
 
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Instant;
 
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{ChildStdin, ChildStdout};
 
 use crate::app::message::{DeployMessage, Message, ServersMessage};
+use crate::forms::deploy::Failure;
 use crate::forms::deploy::progress::parse_line;
 
 const ARGS: [&str; 3] = ["deploy", "pingwin", "--json"];
@@ -21,10 +23,18 @@ const ARGS: [&str; 3] = ["deploy", "pingwin", "--json"];
 /// Разворачивает сервер; последним приходит [`DeployMessage::Finished`].
 pub(crate) fn run(request: String) -> impl Stream<Item = Message> {
     iced::stream::channel(16, async move |mut output: Sender<Message>| {
+        let started = Instant::now();
         let result = match std::env::current_exe() {
             Ok(executable) => drive(&executable, &ARGS, &request, &mut output).await,
-            Err(err) => Err(err.to_string()),
+            Err(err) => Err(err.into()),
         };
+        tracing::info!(
+            stage = "deploy",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            success = result.is_ok(),
+            code = ?result.as_ref().err(),
+            "процесс развёртывания завершён"
+        );
         // Ошибка отправки — окно уже не слушает.
         let _ = output.send(wrap(DeployMessage::Finished(result))).await;
     })
@@ -40,28 +50,22 @@ async fn drive(
     args: &[&str],
     request: &str,
     output: &mut Sender<Message>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let mut child = crate::self_exec::child(executable, args)
         .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|err| err.to_string())?;
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        return Err("каналы процесса не открылись".to_owned());
+        // Диагностика SSH может содержать пути, адреса и ключи.
+        .stderr(Stdio::null())
+        .spawn()?;
+    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(Failure::Io(std::io::ErrorKind::BrokenPipe));
     };
 
-    // Разом: процесс, упёршийся в полный `stderr`, иначе не дописал бы `stdout`.
-    let (written, forwarded, stderr) = tokio::join!(
-        write(stdin, request),
-        forward(stdout, output),
-        read_all(stderr)
-    );
-    let status = child.wait().await.map_err(|err| err.to_string())?;
+    let (written, forwarded) = tokio::join!(write(stdin, request), forward(stdout, output));
+    let status = child.wait().await?;
     if !status.success() {
-        return Err(crate::self_exec::failure(&stderr, status));
+        return Err(Failure::Exit(status));
     }
-    written.and(forwarded).map_err(|err| err.to_string())
+    written.and(forwarded).map_err(Failure::from)
 }
 
 /// Пишет запрос и закрывает `stdin`: CLI читает до конца.
@@ -87,15 +91,6 @@ async fn forward(stdout: ChildStdout, output: &mut Sender<Message>) -> std::io::
     Ok(())
 }
 
-/// Весь `stderr`; непрочитанный — пусто, причину тогда скажет код выхода.
-async fn read_all(mut stderr: ChildStderr) -> Vec<u8> {
-    let mut buffer = Vec::new();
-    if stderr.read_to_end(&mut buffer).await.is_err() {
-        buffer.clear();
-    }
-    buffer
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use iced::futures::StreamExt;
@@ -104,7 +99,7 @@ mod tests {
     use super::*;
     use crate::forms::deploy::Event;
 
-    async fn script(body: &str) -> (Result<(), String>, Vec<Event>) {
+    async fn script(body: &str) -> (Result<(), Failure>, Vec<Event>) {
         let (mut sender, receiver) = mpsc::channel(16);
         let result = drive(
             Path::new("/bin/sh"),
@@ -148,11 +143,11 @@ echo '{"event":"link","link":"pingwin://x"}'"#,
     }
 
     #[tokio::test]
-    async fn a_failure_reports_the_last_stderr_line() {
+    async fn a_failure_reports_the_exit_code_without_raw_ssh_output() {
         let (result, events) =
-            script(r#"cat >/dev/null; echo '{"event":"step","id":"cert"}'; echo "Error: DNS не тот" >&2; exit 3"#)
+            script(r#"cat >/dev/null; echo '{"event":"step","id":"cert"}'; echo "Error: secret" >&2; exit 3"#)
                 .await;
-        assert_eq!(result, Err("DNS не тот".to_owned()));
+        assert!(matches!(result, Err(Failure::Exit(status)) if status.code() == Some(3)));
         assert_eq!(events, vec![Event::Step("cert".to_owned())]);
     }
 }

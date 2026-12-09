@@ -333,7 +333,7 @@ fn update_row(state: &State) -> Element<'_, Message> {
 
     let line = Flex::row()
         .w(Size::FILL)
-        .push_auto(glyphs(status_line(status), tone))
+        .push_auto(glyphs(version_line(status), tone))
         .push(ui::spring())
         .push_auto(glyphs(format!("[ {label} ]"), value_tone))
         .gap(CELL)
@@ -356,28 +356,21 @@ fn update_action(status: &UpdateStatus) -> (&'static str, Option<UpdateMessage>)
         UpdateStatus::Checking | UpdateStatus::Installing | UpdateStatus::Restarting => {
             (strings.update_check, None)
         }
-        UpdateStatus::Idle | UpdateStatus::Latest | UpdateStatus::Failed(_) => {
-            (strings.update_check, Some(UpdateMessage::Check))
-        }
+        UpdateStatus::Idle => (strings.update_check, Some(UpdateMessage::Check)),
     }
 }
 
 /// «Версия 0.7.2, доступна 0.8.0».
-pub(crate) fn status_line(status: &UpdateStatus) -> String {
+pub(crate) fn version_line(status: &UpdateStatus) -> String {
     let strings = crate::i18n::s();
     let version = penguin_update::Version::current();
-    let tail = match status {
-        UpdateStatus::Idle => return format!("{} {version}", strings.version),
-        UpdateStatus::Latest => strings.update_latest.to_owned(),
-        UpdateStatus::Checking => strings.update_checking.to_owned(),
-        UpdateStatus::Available(found) => {
-            format!("{} {}", strings.update_available, found.version)
-        }
-        UpdateStatus::Installing => strings.update_installing.to_owned(),
-        UpdateStatus::Restarting => strings.update_restarting.to_owned(),
-        UpdateStatus::Failed(reason) => format!("{} {reason}", strings.update_failed),
-    };
-    format!("{} {version}, {tail}", strings.version)
+    if let UpdateStatus::Available(found) = status {
+        return format!(
+            "{} {version}, {} {}",
+            strings.version, strings.update_available, found.version
+        );
+    }
+    format!("{} {version}", strings.version)
 }
 
 /// Значение в скобках; обе подписи одной ширины (по самим подписям: на другом
@@ -463,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn the_status_line_names_both_versions_when_one_is_offered() {
+    fn the_version_line_names_both_versions_when_one_is_offered() {
         let found = penguin_update::Available {
             version: "99.0.0".into(),
             page_url: String::new(),
@@ -471,10 +464,21 @@ mod tests {
             archive_url: String::new(),
             sums_url: String::new(),
         };
-        let line = status_line(&UpdateStatus::Available(found));
+        let line = version_line(&UpdateStatus::Available(found));
         assert!(line.contains(&penguin_update::Version::current().to_string()));
         assert!(line.contains("99.0.0"), "{line}");
-        assert!(status_line(&UpdateStatus::Failed("нет сети".into())).contains("нет сети"));
+    }
+
+    #[test]
+    fn only_version_information_appears_during_updates() {
+        let version = version_line(&UpdateStatus::Idle);
+        for state in [
+            UpdateStatus::Checking,
+            UpdateStatus::Installing,
+            UpdateStatus::Restarting,
+        ] {
+            assert_eq!(version_line(&state), version);
+        }
     }
 
     #[test]
@@ -483,10 +487,8 @@ mod tests {
         for status in [
             UpdateStatus::Idle,
             UpdateStatus::Checking,
-            UpdateStatus::Latest,
             UpdateStatus::Installing,
             UpdateStatus::Restarting,
-            UpdateStatus::Failed("x".into()),
         ] {
             state.updates.status = status;
             let _ = view(&state);

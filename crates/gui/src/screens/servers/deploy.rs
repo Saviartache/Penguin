@@ -1,19 +1,14 @@
-//! Окно развёртывания сервера Pingwin: поля SSH и сервера, потом ход работы.
-//!
-//! Пока идёт работа, полей нет: вместо них этапы, текущий отмечен, под ним его
-//! последняя новость. `Esc` тогда не закрывает окно — оборвать можно только
-//! «Отменой».
+//! Окно развёртывания Pingwin. Во время работы поля заблокированы,
+//! прервать развёртывание можно только «Отменой».
 
 use iced::Element;
-use iced::widget::text;
 use uikit::layout::{Flex, gap};
 use uikit::tokens::type_scale;
 use uikit::widgets::{Modal, TextInput};
 
 use crate::app::message::{DeployMessage, Message, ServersMessage};
 use crate::app::state::State;
-use crate::forms::deploy::progress::title;
-use crate::forms::deploy::{Deploy, Field, Mark, Progress};
+use crate::forms::deploy::{Deploy, Field};
 use crate::i18n::Strings;
 use crate::ui;
 
@@ -28,12 +23,14 @@ pub fn view<'a>(state: &'a State, deploy: &'a Deploy) -> Element<'a, Message> {
     let strings = crate::i18n::s();
     let cancel = message(DeployMessage::Cancelled);
 
-    let modal = match &deploy.progress {
-        Some(progress) => Modal::new(stages(state, progress)).frame_action(strings.cancel, cancel),
-        None => Modal::new(form(state, deploy))
+    let modal = Modal::new(form(state, deploy));
+    let modal = if deploy.running() {
+        modal.frame_action(strings.cancel, cancel)
+    } else {
+        modal
             .on_enter(message(DeployMessage::Started))
             .on_close(cancel.clone())
-            .on_backdrop(cancel),
+            .on_backdrop(cancel)
     };
 
     modal
@@ -62,22 +59,23 @@ fn form<'a>(state: &'a State, deploy: &'a Deploy) -> Element<'a, Message> {
         }
     }
 
-    Flex::col()
-        .push_auto(ui::scroll_box(rows.gap(gap::MD).build(), BODY_HEIGHT))
-        .push_auto(problem(state, deploy))
-        .gap(gap::SM)
-        .build()
+    let mut body = Flex::col().push_auto(ui::scroll_box(rows.gap(gap::MD).build(), BODY_HEIGHT));
+    if !deploy.running()
+        && let Err(reason) = deploy.form.request("")
+    {
+        body = body.push_auto(ui::muted(&state.palette, reason, type_scale::MICRO));
+    }
+    body.gap(gap::SM).build()
 }
 
 fn row<'a>(strings: &'static Strings, deploy: &'a Deploy, field: Field) -> Element<'a, Message> {
     let (label, example) = labels(strings, field);
-    ui::form_row(
-        label,
-        TextInput::new(example, deploy.form.get(field))
-            .secure(field == Field::Password)
-            .on_input(move |value| message(DeployMessage::Changed(field, value)))
-            .build(),
-    )
+    let mut input =
+        TextInput::new(example, deploy.form.get(field)).secure(field == Field::Password);
+    if !deploy.running() {
+        input = input.on_input(move |value| message(DeployMessage::Changed(field, value)));
+    }
+    ui::form_row(label, input.build())
 }
 
 /// Подпись и подсказка внутри поля.
@@ -95,42 +93,10 @@ fn labels(strings: &'static Strings, field: Field) -> (&'static str, &'static st
     }
 }
 
-/// Прошлая неудача важнее: поля могли быть верны, а сервер — нет.
-fn problem<'a>(state: &'a State, deploy: &'a Deploy) -> Element<'a, Message> {
-    let reason = deploy
-        .error
-        .clone()
-        .or_else(|| deploy.form.request("").err());
-    match reason {
-        Some(reason) => ui::muted(&state.palette, reason, type_scale::MICRO),
-        None => ui::spring(),
-    }
-}
-
-fn stages<'a>(state: &'a State, progress: &'a Progress) -> Element<'a, Message> {
-    let mut list = Flex::col();
-    for (id, mark) in progress.stages() {
-        let line = title(id);
-        list = list.push_auto(match mark {
-            Mark::Done => ui::muted(&state.palette, format!("✓ {line}"), type_scale::BODY),
-            Mark::Current => text(format!("› {line}")).size(type_scale::BODY).into(),
-            Mark::Pending => ui::faint(&state.palette, format!("· {line}"), type_scale::BODY),
-        });
-        if mark == Mark::Current && !progress.text.is_empty() {
-            list = list.push_auto(ui::muted(
-                &state.palette,
-                format!("  {}", progress.text),
-                type_scale::MICRO,
-            ));
-        }
-    }
-    ui::scroll_box(list.gap(gap::XS).build(), BODY_HEIGHT)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forms::deploy::Event;
+    use crate::forms::deploy::{Event, Failure};
 
     #[test]
     fn renders_the_form() {
@@ -138,25 +104,24 @@ mod tests {
     }
 
     #[test]
-    fn renders_a_failure() {
-        let deploy = Deploy {
-            error: Some("Сертификат: имя не указывает на сервер".to_owned()),
-            ..Deploy::default()
-        };
-        let _ = view(&State::default(), &deploy);
+    fn invalid_fields_still_show_their_validation_hint() {
+        let state = State::default();
+        let deploy = Deploy::default();
+        assert_eq!(form(&state, &deploy).as_widget().children().len(), 2);
     }
 
     #[test]
-    fn renders_the_stages_with_unknown_ones() {
-        let mut progress = Progress::default();
-        progress.apply(Event::Step("build".to_owned()));
-        progress.apply(Event::Text("Step 3/9".to_owned()));
-        progress.apply(Event::Step("swap2".to_owned()));
-        let deploy = Deploy {
-            progress: Some(progress),
-            ..Deploy::default()
-        };
-        let _ = view(&State::default(), &deploy);
+    fn a_run_and_a_failure_keep_only_the_valid_fields_in_the_form() {
+        let state = State::default();
+        let mut deploy = Deploy::default();
+        deploy.form.set(Field::Host, "203.0.113.5".to_owned());
+        deploy.form.set(Field::Domain, "vpn.example.com".to_owned());
+        deploy.start("").expect("запрос");
+        let _ = deploy.apply(Event::Step("swap2".to_owned()));
+        assert_eq!(form(&state, &deploy).as_widget().children().len(), 1);
+        let _ = view(&state, &deploy);
+        let _ = deploy.finish(Err(Failure::Io(std::io::ErrorKind::NotFound)));
+        assert_eq!(form(&state, &deploy).as_widget().children().len(), 1);
     }
 
     #[test]

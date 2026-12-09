@@ -72,13 +72,15 @@ fn checked(app: &mut App, manual: bool, result: Result<CheckReport, String>) -> 
             state.updates.status = UpdateStatus::Available(found);
             state.updates.dialog = true;
         }
-        Ok(_) => state.updates.status = UpdateStatus::Latest,
-        // Тихая проверка при запуске не должна пугать: нет сети — не новость.
-        Err(_) if !manual => {
-            tracing::warn!("фоновая проверка обновлений не удалась");
+        Ok(_) => {
             state.updates.status = UpdateStatus::Idle;
+            if manual {
+                state
+                    .connection
+                    .push_log(LogLevel::Info, crate::i18n::s().update_latest.to_owned());
+            }
         }
-        Err(reason) => state.updates.status = UpdateStatus::Failed(reason),
+        Err(reason) => failed(app, reason),
     }
     Task::none()
 }
@@ -88,6 +90,7 @@ fn install(app: &mut App) -> Task<Message> {
     if !matches!(updates.status, UpdateStatus::Available(_)) {
         return Task::none();
     }
+    updates.dialog = false;
     updates.status = UpdateStatus::Installing;
     Task::perform(run_install(), |result| {
         Message::Update(UpdateMessage::Installed(result))
@@ -107,11 +110,25 @@ fn installed(app: &mut App, result: Result<PathBuf, String>) -> Task<Message> {
             restart_after_save(app, executable)
         }
         Err(reason) => {
-            updates.status = UpdateStatus::Failed(reason);
+            failed(app, reason);
             app.state_mut().connection.stopping = false;
             Task::none()
         }
     }
+}
+
+fn failed(app: &mut App, reason: String) {
+    let state = app.state_mut();
+    tracing::warn!(stage = "update", "операция обновления не удалась");
+    state.updates.status = UpdateStatus::Idle;
+    state.updates.dialog = false;
+    let label = crate::i18n::s().update_failed;
+    let message = if reason.contains(['/', '\\', '@']) || reason.chars().any(char::is_control) {
+        label.to_owned()
+    } else {
+        format!("{label}: {reason}")
+    };
+    state.connection.push_log(LogLevel::Error, message);
 }
 
 pub(super) fn restart_after_save(app: &App, executable: PathBuf) -> Task<Message> {
@@ -233,21 +250,26 @@ mod tests {
     fn no_news_is_reported_as_latest() {
         let mut app = app();
         let _ = checked(&mut app, true, Ok(report(None)));
-        assert_eq!(app.state().updates.status, UpdateStatus::Latest);
+        assert_eq!(app.state().updates.status, UpdateStatus::Idle);
+        assert_eq!(
+            app.state().connection.log[0].message,
+            crate::i18n::s().update_latest
+        );
     }
 
     #[test]
-    fn a_failed_startup_check_stays_quiet_but_a_manual_one_says_why() {
+    fn both_background_and_manual_failures_go_to_the_log() {
         let mut app = app();
-
-        let _ = checked(&mut app, false, Err("нет сети".into()));
-        assert_eq!(app.state().updates.status, UpdateStatus::Idle);
-
-        let _ = checked(&mut app, true, Err("нет сети".into()));
-        assert_eq!(
-            app.state().updates.status,
-            UpdateStatus::Failed("нет сети".into())
-        );
+        for manual in [false, true] {
+            let _ = checked(&mut app, manual, Err("нет сети".into()));
+            assert_eq!(app.state().updates.status, UpdateStatus::Idle);
+            assert!(!app.state().updates.dialog);
+        }
+        assert_eq!(app.state().connection.log.len(), 2);
+        for line in &app.state().connection.log {
+            assert_eq!(line.level, LogLevel::Error);
+            assert!(line.message.contains("нет сети"));
+        }
     }
 
     #[test]
@@ -288,10 +310,18 @@ mod tests {
     fn a_failed_install_keeps_the_window_open_with_the_reason() {
         let mut app = app();
         let _ = installed(&mut app, Err("SHA-256 не сошёлся".into()));
-        assert_eq!(
-            app.state().updates.status,
-            UpdateStatus::Failed("SHA-256 не сошёлся".into())
-        );
+        assert_eq!(app.state().updates.status, UpdateStatus::Idle);
+        assert!(app.state().connection.log[0].message.contains("SHA-256"));
+    }
+
+    #[test]
+    fn update_paths_and_urls_do_not_reach_the_journal() {
+        let mut app = app();
+        for reason in ["/private/update", "https://example.org/token", r"C:\test"] {
+            let _ = installed(&mut app, Err(reason.into()));
+            let line = app.state().connection.log.back().expect("ошибка");
+            assert_eq!(line.message, crate::i18n::s().update_failed);
+        }
     }
 
     #[tokio::test]
@@ -302,10 +332,8 @@ mod tests {
         let task = installed(&mut app, Err(failure));
         assert_eq!(task.units(), 0);
         assert!(!app.state().connection.stopping);
-        assert!(matches!(
-            app.state().updates.status,
-            UpdateStatus::Failed(_)
-        ));
+        assert_eq!(app.state().updates.status, UpdateStatus::Idle);
+        assert_eq!(app.state().connection.log[0].level, LogLevel::Error);
     }
 
     #[test]

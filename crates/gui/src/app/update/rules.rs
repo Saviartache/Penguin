@@ -2,6 +2,7 @@
 //!
 //! Личные правила сохраняются по «Сохранить», настройки подписки — сразу.
 
+use std::io::ErrorKind;
 use std::time::{Duration, Instant};
 
 use iced::Task;
@@ -12,7 +13,7 @@ use penguin_config::schema::rule::RuleConfig;
 use penguin_ipc::schema::{LogLevel, Request};
 
 use crate::app::App;
-use crate::app::message::{Message, SplitTunnelMessage};
+use crate::app::message::{FileFailure, Message, SplitTunnelMessage};
 use crate::app::state::{RuleClick, ScrollEdge, SplitTunnelState};
 use crate::app::update::{request, save_rules};
 use crate::forms::rule;
@@ -29,6 +30,16 @@ pub const AUTO_SCROLL_TICK: Duration = Duration::from_millis(40);
 
 /// Имя файла, предлагаемое окном сохранения.
 const EXPORT_FILE_NAME: &str = "penguin-rules.conf";
+
+impl FileFailure {
+    fn message(self, operation: &str) -> String {
+        match self {
+            Self::Dialog => crate::i18n::s().pick_failed.into(),
+            Self::Io(kind) => format!("{operation}: {kind}"),
+            Self::Interrupted => format!("{operation}: {}", ErrorKind::Interrupted),
+        }
+    }
+}
 
 /// Разбирает экран правил.
 pub fn handle(app: &mut App, message: SplitTunnelMessage) -> Task<Message> {
@@ -153,14 +164,13 @@ pub fn handle(app: &mut App, message: SplitTunnelMessage) -> Task<Message> {
         }
         SplitTunnelMessage::DraftSaved => save_draft(app),
         SplitTunnelMessage::GeoIpSent(result) => {
-            if let Err(reason) = result {
-                // Повторится со следующим сохранением правил.
-                let state = app.state_mut();
-                state.split_tunnel.geoip_sent = false;
-                state.connection.push_log(
-                    LogLevel::Error,
-                    format!("{}: {reason}", crate::i18n::s().geoip_not_sent),
-                );
+            let state = app.state_mut();
+            state.split_tunnel.sending_geoip = false;
+            state.split_tunnel.geoip_sent = result.is_ok();
+            if result.is_err() {
+                state
+                    .connection
+                    .push_log(LogLevel::Error, crate::i18n::s().geoip_not_sent.into());
             }
             Task::none()
         }
@@ -168,17 +178,19 @@ pub fn handle(app: &mut App, message: SplitTunnelMessage) -> Task<Message> {
         SplitTunnelMessage::Imported(result) => imported(app, result),
         SplitTunnelMessage::ExportRequested => export(app),
         SplitTunnelMessage::Exported(result) => {
-            app.state_mut().split_tunnel.picking = false;
-            // Закрыл окно без выбора — не ошибка.
-            if let Ok(Some(report)) | Err(report) = result {
-                app.state_mut().split_tunnel.import_report = Some(report);
+            let state = app.state_mut();
+            state.split_tunnel.picking = false;
+            match result {
+                Ok(None) => {}
+                Ok(Some(report)) => state.connection.push_log(LogLevel::Info, report),
+                Err(error) => state.connection.push_log(
+                    LogLevel::Error,
+                    error.message(crate::i18n::s().export_failed),
+                ),
             }
             Task::none()
         }
-        SplitTunnelMessage::Save => {
-            app.state_mut().split_tunnel.import_report = None;
-            save_rules(app)
-        }
+        SplitTunnelMessage::Save => save_rules(app),
     }
 }
 
@@ -212,16 +224,19 @@ fn toggle_provider_rule(
 /// Передаёт службе базу GeoIP, если правилам она нужна; раз за запуск.
 pub fn send_geoip(app: &mut App) -> Task<Message> {
     let state = app.state_mut();
-    if state.split_tunnel.geoip_sent || !crate::geoip::wanted(&state.config.routing.rules) {
+    if state.split_tunnel.geoip_sent
+        || state.split_tunnel.sending_geoip
+        || !crate::geoip::wanted(&state.config.routing.rules)
+    {
         return Task::none();
     }
-    state.split_tunnel.geoip_sent = true;
+    state.split_tunnel.sending_geoip = true;
     Task::perform(crate::geoip::send_to_service(), |result| {
         Message::SplitTunnel(SplitTunnelMessage::GeoIpSent(result))
     })
 }
 
-fn probe(app: &App) -> Task<Message> {
+fn probe(app: &mut App) -> Task<Message> {
     let state = &app.state().split_tunnel;
     if state.probe_destination.trim().is_empty() {
         return Task::none();
@@ -229,15 +244,15 @@ fn probe(app: &App) -> Task<Message> {
 
     let process = Some(state.probe_process.trim().to_owned()).filter(|value| !value.is_empty());
 
-    request(Request::Explain {
+    let query = Request::Explain {
         destination: state.probe_destination.trim().to_owned(),
         process,
         udp: false,
-    })
+    };
+    request(app, query)
 }
 
-/// Открывает окно группы: поиск и жалоба от прошлого не переносятся, список
-/// запущенного мог устареть. Правило, которое форма не покажет, не открывается.
+/// Открывает правило, которое можно показать в форме, и обновляет список приложений.
 fn open_editor(app: &mut App, index: Option<usize>) -> Task<Message> {
     let draft = match index {
         Some(index) => {
@@ -261,8 +276,7 @@ fn open_editor(app: &mut App, index: Option<usize>) -> Task<Message> {
     split.section = section;
     split.app_search.clear();
     split.entry.clear();
-    split.pick_error = None;
-    request_processes()
+    request(app, Request::ListProcesses)
 }
 
 /// Показывает окно выбора файла; второе поверх первого не открывается.
@@ -272,14 +286,13 @@ fn pick(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     split.picking = true;
-    split.pick_error = None;
 
     Task::perform(pick_program(), |picked| {
         Message::SplitTunnel(SplitTunnelMessage::AppPicked(picked))
     })
 }
 
-fn picked_file(app: &mut App, picked: Result<Option<String>, String>) -> Task<Message> {
+fn picked_file(app: &mut App, picked: Result<Option<String>, FileFailure>) -> Task<Message> {
     let split = &mut app.state_mut().split_tunnel;
     split.picking = false;
 
@@ -294,7 +307,10 @@ fn picked_file(app: &mut App, picked: Result<Option<String>, String>) -> Task<Me
             // Поиск спрятал бы выбранное: кнопку жмут, когда он ничего не нашёл.
             split.app_search.clear();
         }
-        Err(reason) => split.pick_error = Some(reason),
+        Err(error) => app
+            .state_mut()
+            .connection
+            .push_log(LogLevel::Error, error.message(crate::i18n::s().pick_failed)),
     }
     Task::none()
 }
@@ -348,22 +364,26 @@ fn import(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     split.picking = true;
-    split.import_report = None;
 
     Task::perform(read_rule_list(), |read| {
         Message::SplitTunnel(SplitTunnelMessage::Imported(read))
     })
 }
 
-fn imported(app: &mut App, read: Result<Option<Imported>, String>) -> Task<Message> {
+fn imported(app: &mut App, read: Result<Option<Imported>, FileFailure>) -> Task<Message> {
     app.state_mut().split_tunnel.picking = false;
-    let report = match read {
-        // Закрыл окно без выбора — не ошибка.
+    let (level, report) = match read {
         Ok(None) => return Task::none(),
-        Ok(Some(list)) => apply_import(app, list),
-        Err(reason) => reason,
+        Ok(Some(list)) if list.rules.is_empty() && list.mode.is_none() => {
+            (LogLevel::Error, crate::i18n::s().import_empty.into())
+        }
+        Ok(Some(list)) => (LogLevel::Info, apply_import(app, list)),
+        Err(error) => (
+            LogLevel::Error,
+            error.message(crate::i18n::s().import_failed),
+        ),
     };
-    app.state_mut().split_tunnel.import_report = Some(report);
+    app.state_mut().connection.push_log(level, report);
     Task::none()
 }
 
@@ -371,10 +391,6 @@ fn imported(app: &mut App, read: Result<Option<Imported>, String>) -> Task<Messa
 /// строкой для человека. Сохраняет, как и правка, только «Сохранить».
 fn apply_import(app: &mut App, list: Imported) -> String {
     let strings = crate::i18n::s();
-    if list.rules.is_empty() && list.mode.is_none() {
-        return strings.import_empty.to_owned();
-    }
-
     let added = list.rules.len();
     let routing = &mut app.state_mut().config.routing;
     for mut imported in list.rules {
@@ -407,7 +423,6 @@ fn export(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     split.picking = true;
-    split.import_report = None;
 
     let routing = &app.state().config.routing;
     let exported = to_surge(&routing.rules, routing.mode);
@@ -509,74 +524,58 @@ fn dragged_over(app: &mut App, to: usize) {
     }
 }
 
-/// Спрашивает список запущенных приложений.
-pub fn request_processes() -> Task<Message> {
-    request(Request::ListProcesses)
-}
-
 /// Просит систему показать окно выбора файла в отдельном потоке (оно держит поток).
 ///
 /// Путь нормализуется как в списке службы, иначе один файл выглядел бы двумя
 /// приложениями.
-async fn pick_program() -> Result<Option<String>, String> {
+async fn pick_program() -> Result<Option<String>, FileFailure> {
     // Подписи переведены здесь: платформенный слой языка не знает.
     let title = crate::i18n::s().pick_app_title;
     let filter = crate::i18n::s().programs;
 
-    let picked =
+    let path =
         tokio::task::spawn_blocking(move || penguin_platform::dialog::pick_program(title, filter))
-            .await;
-
-    match picked {
-        Ok(Ok(path)) => Ok(path.map(|path| penguin_core::path::normalize(&path.to_string_lossy()))),
-        Ok(Err(err)) => Err(failure(err)),
-        Err(err) => Err(failure(err)),
-    }
+            .await
+            .map_err(|_| FileFailure::Interrupted)?
+            .map_err(|_| FileFailure::Dialog)?;
+    Ok(path.map(|path| penguin_core::path::normalize(&path.to_string_lossy())))
 }
 
 /// Спрашивает файл и читает его в отдельном потоке: окно держит поток, чтение — тоже.
-async fn read_rule_list() -> Result<Option<Imported>, String> {
+async fn read_rule_list() -> Result<Option<Imported>, FileFailure> {
     let title = crate::i18n::s().import_title;
     let filter = crate::i18n::s().rule_lists;
-    let unreadable = crate::i18n::s().import_failed;
 
-    let read = tokio::task::spawn_blocking(move || {
-        let Some(path) =
-            penguin_platform::dialog::pick_rule_list(title, filter).map_err(failure)?
+    tokio::task::spawn_blocking(move || {
+        let Some(path) = penguin_platform::dialog::pick_rule_list(title, filter)
+            .map_err(|_| FileFailure::Dialog)?
         else {
             return Ok(None);
         };
-        let text = std::fs::read_to_string(&path).map_err(|err| format!("{unreadable}: {err}"))?;
+        let text = std::fs::read_to_string(path)?;
         Ok(Some(parse_surge(&text)))
     })
-    .await;
-
-    read.unwrap_or_else(|err| Err(failure(err)))
+    .await
+    .map_err(|_| FileFailure::Interrupted)?
 }
 
 /// Спрашивает, куда сохранить, и пишет файл в отдельном потоке, как и чтение.
-async fn write_rule_list(exported: Exported) -> Result<Option<String>, String> {
+async fn write_rule_list(exported: Exported) -> Result<Option<String>, FileFailure> {
     let title = crate::i18n::s().export_title;
     let filter = crate::i18n::s().rule_lists;
-    let unwritable = crate::i18n::s().export_failed;
     let report = export_report(&exported);
 
-    let written = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let Some(path) = penguin_platform::dialog::save_rule_list(title, filter, EXPORT_FILE_NAME)
-            .map_err(failure)?
+            .map_err(|_| FileFailure::Dialog)?
         else {
             return Ok(None);
         };
-        std::fs::write(&path, exported.text).map_err(|err| format!("{unwritable}: {err}"))?;
+        std::fs::write(path, exported.text)?;
         Ok(Some(report))
     })
-    .await;
-
-    written.unwrap_or_else(|err| Err(failure(err)))
-}
-
-fn failure(reason: impl std::fmt::Display) -> String {
-    format!("{}: {reason}", crate::i18n::s().pick_failed)
+    .await
+    .map_err(|_| FileFailure::Interrupted)?
 }
 
 #[cfg(test)]
@@ -758,12 +757,11 @@ mod tests {
         assert_eq!(state.config.routing.rules[2].name, "Почта");
         assert_eq!(state.config.routing.mode, TunnelMode::Block);
         assert!(state.dirty);
-        let report = state
-            .split_tunnel
-            .import_report
-            .as_deref()
-            .unwrap_or_default();
+        let line = state.connection.log.back().expect("итог импорта");
+        assert_eq!(line.level, LogLevel::Info);
+        let report = &line.message;
         assert!(report.contains(": 2") && report.contains(": 1"), "{report}");
+        assert!(!report.contains("a.example"));
     }
 
     #[test]
@@ -774,10 +772,9 @@ mod tests {
 
         assert!(app.state().config.routing.rules.is_empty());
         assert!(!app.state().dirty);
-        assert_eq!(
-            app.state().split_tunnel.import_report.as_deref(),
-            Some(crate::i18n::s().import_empty)
-        );
+        let line = app.state().connection.log.back().expect("пустой список");
+        assert_eq!(line.message, crate::i18n::s().import_empty);
+        assert_eq!(line.level, LogLevel::Error);
     }
 
     #[test]
@@ -796,6 +793,14 @@ mod tests {
                 strings.exported_groups, strings.skipped_groups
             )
         );
+        let mut app = app_with_rules(json!([]));
+        let _ = handle(
+            &mut app,
+            SplitTunnelMessage::Exported(Ok(Some(report.clone()))),
+        );
+        let line = app.state().connection.log.back().expect("итог экспорта");
+        assert_eq!(line.level, LogLevel::Info);
+        assert_eq!(line.message, report);
     }
 
     #[test]
@@ -805,7 +810,7 @@ mod tests {
         let _ = handle(&mut app, SplitTunnelMessage::Exported(Ok(None)));
 
         assert!(!app.state().split_tunnel.picking);
-        assert!(app.state().split_tunnel.import_report.is_none());
+        assert!(app.state().connection.log.is_empty());
     }
 
     #[test]
@@ -815,7 +820,56 @@ mod tests {
         let _ = handle(&mut app, SplitTunnelMessage::Imported(Ok(None)));
 
         assert!(!app.state().split_tunnel.picking);
-        assert!(app.state().split_tunnel.import_report.is_none());
+        assert!(app.state().connection.log.is_empty());
+    }
+
+    #[test]
+    fn file_errors_are_logged_without_paths() {
+        let strings = crate::i18n::s();
+        let kind = ErrorKind::PermissionDenied;
+        let failure = FileFailure::from(std::io::Error::new(kind, "/private/rules"));
+        for (message, expected) in [
+            (
+                SplitTunnelMessage::Imported(Err(failure)),
+                strings.import_failed,
+            ),
+            (
+                SplitTunnelMessage::Exported(Err(failure)),
+                strings.export_failed,
+            ),
+        ] {
+            let mut app = app_with_rules(json!([]));
+            app.state_mut().split_tunnel.picking = true;
+            let _ = handle(&mut app, message);
+            assert!(!app.state().split_tunnel.picking);
+            let line = app.state().connection.log.back().expect("ошибка файла");
+            assert_eq!(line.level, LogLevel::Error);
+            assert_eq!(line.message, format!("{expected}: {kind}"));
+        }
+    }
+
+    #[test]
+    fn geoip_is_busy_only_during_upload_and_retries_after_failure() {
+        let mut app = app_with_rules(json!([
+            { "id": "r1", "when": { "geo_ip": ["RU"] }, "action": "direct" }
+        ]));
+        assert_eq!(send_geoip(&mut app).units(), 1);
+        assert!(app.state().split_tunnel.sending_geoip);
+        assert_eq!(send_geoip(&mut app).units(), 0);
+        let _ = handle(
+            &mut app,
+            SplitTunnelMessage::GeoIpSent(Err("/private/db".into())),
+        );
+        assert!(!app.state().split_tunnel.sending_geoip);
+        let line = app.state().connection.log.back().expect("ошибка GeoIP");
+        assert_eq!(line.level, LogLevel::Error);
+        assert_eq!(line.message, crate::i18n::s().geoip_not_sent);
+
+        assert_eq!(send_geoip(&mut app).units(), 1);
+        let _ = handle(&mut app, SplitTunnelMessage::GeoIpSent(Ok(())));
+        assert!(!app.state().split_tunnel.sending_geoip);
+        assert!(app.state().split_tunnel.geoip_sent);
+        assert_eq!(send_geoip(&mut app).units(), 0);
     }
 
     #[test]
@@ -901,8 +955,35 @@ mod tests {
             &mut app,
             SplitTunnelMessage::ProbeDestinationChanged("   ".to_owned()),
         );
-        let _ = handle(&mut app, SplitTunnelMessage::ProbeRequested);
+        assert_eq!(
+            handle(&mut app, SplitTunnelMessage::ProbeRequested).units(),
+            0
+        );
         assert!(app.state().split_tunnel.probe_result.is_none());
+        assert!(!app.state().busy());
+    }
+
+    #[test]
+    fn closing_the_editor_does_not_hide_pending_requests() {
+        use crate::app::message::IpcMessage;
+        use penguin_ipc::schema::Response;
+
+        let mut app = app_with_rules(json!([]));
+        let _ = handle(&mut app, SplitTunnelMessage::EditorOpened(None));
+        let _ = handle(&mut app, SplitTunnelMessage::EditorClosed);
+        assert!(app.state().busy());
+        app.state_mut().split_tunnel.probe_destination = "example.org".into();
+        let _ = handle(&mut app, SplitTunnelMessage::ProbeRequested);
+        let _ = app.update(Message::Ipc(IpcMessage::Response(Box::new(
+            Response::Processes { apps: vec![] },
+        ))));
+        assert!(app.state().busy());
+        let _ = app.update(Message::Ipc(IpcMessage::Response(Box::new(
+            Response::error("offline", false),
+        ))));
+        assert!(!app.state().busy());
+        let line = app.state().connection.log.back().expect("ошибка проверки");
+        assert_eq!(line.level, LogLevel::Error);
     }
 
     #[test]
@@ -1101,7 +1182,7 @@ mod tests {
             .as_ref()
             .expect("окно открыто");
         assert!(draft.processes.is_empty());
-        assert!(app.state().split_tunnel.pick_error.is_none());
+        assert!(app.state().connection.log.is_empty());
     }
 
     #[test]
@@ -1110,13 +1191,12 @@ mod tests {
         let _ = handle(&mut app, SplitTunnelMessage::EditorOpened(None));
         let _ = handle(
             &mut app,
-            SplitTunnelMessage::AppPicked(Err("нечем показать".to_owned())),
+            SplitTunnelMessage::AppPicked(Err(FileFailure::Dialog)),
         );
 
-        assert_eq!(
-            app.state().split_tunnel.pick_error.as_deref(),
-            Some("нечем показать")
-        );
+        let line = app.state().connection.log.back().expect("ошибка окна");
+        assert_eq!(line.level, LogLevel::Error);
+        assert_eq!(line.message, crate::i18n::s().pick_failed);
         assert!(!app.state().split_tunnel.picking, "окна уже нет");
     }
 
@@ -1125,24 +1205,27 @@ mod tests {
         let mut app = app_with_rules(json!([]));
         let _ = handle(&mut app, SplitTunnelMessage::EditorOpened(None));
         app.state_mut().split_tunnel.picking = true;
-        app.state_mut().split_tunnel.pick_error = Some("прошлая беда".to_owned());
-
-        let _ = handle(&mut app, SplitTunnelMessage::AppPickRequested);
-
-        assert_eq!(
-            app.state().split_tunnel.pick_error.as_deref(),
-            Some("прошлая беда"),
-            "нажатие, которого не было, стёрло состояние"
-        );
+        for message in [
+            SplitTunnelMessage::AppPickRequested,
+            SplitTunnelMessage::ImportRequested,
+            SplitTunnelMessage::ExportRequested,
+        ] {
+            assert_eq!(handle(&mut app, message).units(), 0);
+            assert!(app.state().split_tunnel.picking);
+        }
     }
 
     #[test]
-    fn a_new_window_forgets_the_previous_complaint() {
+    fn a_new_window_keeps_the_previous_error_in_the_log() {
         let mut app = app_with_rules(json!([]));
-        app.state_mut().split_tunnel.pick_error = Some("прошлая беда".to_owned());
+        let _ = handle(
+            &mut app,
+            SplitTunnelMessage::AppPicked(Err(FileFailure::Dialog)),
+        );
         let _ = handle(&mut app, SplitTunnelMessage::EditorOpened(None));
 
-        assert!(app.state().split_tunnel.pick_error.is_none());
+        assert_eq!(app.state().connection.log.len(), 1);
+        assert!(app.state().split_tunnel.editor.is_some());
     }
 
     #[test]

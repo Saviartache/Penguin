@@ -1,10 +1,11 @@
 //! Развёртывание сервера Pingwin из редактора нового профиля.
 
 use iced::Task;
+use penguin_ipc::schema::LogLevel;
 
 use crate::app::App;
 use crate::app::message::{DeployMessage, Message};
-use crate::forms::deploy::Deploy;
+use crate::forms::deploy::{Deploy, Failure};
 
 /// Разбирает окно развёртывания.
 pub fn handle(app: &mut App, message: DeployMessage) -> Task<Message> {
@@ -26,8 +27,13 @@ pub fn handle(app: &mut App, message: DeployMessage) -> Task<Message> {
         }
         DeployMessage::Started => start(app),
         DeployMessage::Event(event) => {
-            if let Some(deploy) = app.state_mut().servers.deploy.as_mut() {
-                deploy.apply(event);
+            let state = app.state_mut();
+            if let Some(deploy) = state.servers.deploy.as_mut()
+                && let Some(stage) = deploy.apply(event)
+            {
+                state
+                    .connection
+                    .push_log(LogLevel::Info, format!("Pingwin · {stage}"));
             }
             Task::none()
         }
@@ -47,21 +53,23 @@ pub fn offers_deploy(draft: &crate::forms::server::Draft) -> bool {
     draft.protocol() == "pingwin" && !draft.is_edit()
 }
 
-/// Запускает CLI; неверная форма не запускается — причина видна в окне.
+/// Запускает CLI только после проверки формы.
 fn start(app: &mut App) -> Task<Message> {
-    let servers = &mut app.state_mut().servers;
-    let profile = servers
-        .editor
-        .as_ref()
-        .map_or_else(String::new, |draft| draft.name.clone());
+    let state = app.state_mut();
+    let servers = &mut state.servers;
     let Some(deploy) = servers.deploy.as_mut() else {
         return Task::none();
     };
     if deploy.running() {
         return Task::none();
     }
-    let Ok(request) = deploy.start(&profile) else {
-        return Task::none();
+    let profile = servers.editor.as_ref().map_or("", |draft| &draft.name);
+    let request = match deploy.start(profile) {
+        Ok(request) => request,
+        Err(reason) => {
+            state.connection.push_log(LogLevel::Error, reason);
+            return Task::none();
+        }
     };
 
     let (task, handle) = Task::stream(crate::deploy::run(request)).abortable();
@@ -70,18 +78,19 @@ fn start(app: &mut App) -> Task<Message> {
 }
 
 /// Ссылка ложится в редактор; набранное имя профиля остаётся.
-fn finished(app: &mut App, result: Result<(), String>) {
-    let servers = &mut app.state_mut().servers;
+fn finished(app: &mut App, result: Result<(), Failure>) {
+    let state = app.state_mut();
+    let servers = &mut state.servers;
     servers.deploy_task = None;
     let Some(deploy) = servers.deploy.as_mut() else {
         return;
     };
-    let Some(link) = deploy.finish(result) else {
+    let Some(outcome) = deploy.finish(result) else {
         return;
     };
 
-    match crate::forms::link::parse(&link) {
-        Ok(mut draft) => {
+    match outcome.and_then(|link| crate::forms::link::parse(&link).map(|draft| (link, draft))) {
+        Ok((link, mut draft)) => {
             if let Some(name) = servers
                 .editor
                 .as_ref()
@@ -93,10 +102,13 @@ fn finished(app: &mut App, result: Result<(), String>) {
             servers.editor = Some(draft);
             servers.link = link;
             servers.deploy = None;
+            state
+                .connection
+                .push_log(LogLevel::Info, crate::i18n::s().deploy_finished.into());
         }
         Err(reason) => {
-            tracing::warn!("ссылка развёртывания не разобрана");
-            deploy.error = Some(reason);
+            tracing::warn!("развёртывание сервера не завершено");
+            state.connection.push_log(LogLevel::Error, reason);
         }
     }
 }
@@ -165,6 +177,9 @@ mod tests {
         let _ = handle(&mut app, DeployMessage::Started);
         assert!(!deploy(&app).running());
         assert!(app.state().servers.deploy_task.is_none());
+        let line = app.state().connection.log.back().expect("ошибка формы");
+        assert_eq!(line.level, LogLevel::Error);
+        assert_eq!(line.message, crate::i18n::s().need_deploy_host);
     }
 
     #[test]
@@ -193,19 +208,43 @@ mod tests {
         assert_eq!(draft.name, "Мой сервер");
         assert_eq!(draft.text("server"), "vpn.example.com:443");
         assert_eq!(draft.text("password"), "s3cret");
+        let log = &app.state().connection.log;
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].level, LogLevel::Info);
+        assert_eq!(log[0].message, crate::i18n::s().deploy_finished);
     }
 
     #[test]
-    fn a_failure_stays_in_the_dialog() {
+    fn a_failure_logs_the_stage_and_reason_without_raw_output() {
         let mut app = pingwin_editor("");
         running(&mut app);
-        let _ = handle(&mut app, DeployMessage::Finished(Err("нет SSH".to_owned())));
+        let _ = handle(&mut app, DeployMessage::Event(Event::Step("cert".into())));
+        let reason = std::io::Error::new(std::io::ErrorKind::NotFound, "secret");
+        let _ = handle(&mut app, DeployMessage::Finished(Err(reason.into())));
         assert!(!deploy(&app).running());
-        assert!(
-            deploy(&app)
-                .error
-                .as_deref()
-                .is_some_and(|e| e.contains("нет SSH"))
-        );
+        assert!(app.state().servers.deploy_task.is_none());
+        let log = &app.state().connection.log;
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0].level, LogLevel::Info);
+        assert_eq!(log[1].level, LogLevel::Error);
+        assert!(log[1].message.contains(crate::i18n::s().deploy_failed));
+        for line in log {
+            assert!(line.message.contains(crate::i18n::s().stage_cert));
+            assert!(!line.message.contains("secret"));
+        }
+    }
+
+    #[test]
+    fn a_malformed_link_is_not_copied_to_the_log() {
+        let mut app = pingwin_editor("");
+        running(&mut app);
+        let link = "pingwin://private@vpn.example.com:443";
+        let _ = handle(&mut app, DeployMessage::Event(Event::Link(link.into())));
+        let _ = handle(&mut app, DeployMessage::Finished(Ok(())));
+        assert!(!deploy(&app).running());
+        let log = &app.state().connection.log;
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].level, LogLevel::Error);
+        assert_eq!(log[0].message, crate::i18n::s().need_server_public_key);
     }
 }

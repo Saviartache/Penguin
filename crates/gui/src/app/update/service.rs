@@ -75,7 +75,10 @@ pub(super) fn checked(app: &mut App, outcome: ServiceOutcome) -> Task<Message> {
         return Task::none();
     }
     let message = match outcome {
-        ServiceOutcome::Ready => return Task::none(),
+        ServiceOutcome::Ready => {
+            connection.error = None;
+            return Task::none();
+        }
         ServiceOutcome::Refused => crate::i18n::s().service_needs_rights.to_owned(),
         ServiceOutcome::Failed(reason) => reason,
     };
