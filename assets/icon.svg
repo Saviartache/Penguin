@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Penguin</title>
+  <defs>
+    <linearGradient id="graphite" x2="0.18" y2="1">
+      <stop stop-color="#292929"/>
+      <stop offset=".46" stop-color="#161616"/>
+      <stop offset="1" stop-color="#101010"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0.32" y2="1">
+      <stop stop-color="#878787"/>
+      <stop offset=".2" stop-color="#383838"/>
+      <stop offset=".85" stop-color="#252525"/>
+      <stop offset="1" stop-color="#454545"/>
+    </linearGradient>
+    <pattern id="mint" patternUnits="userSpaceOnUse" width="39" height="39">
+      <rect x="3" y="3" width="33" height="33" rx="1.5" fill="#9cfbd5"/>
+    </pattern>
+    <clipPath id="corners">
+      <rect width="1024" height="1024" rx="248"/>
+    </clipPath>
+  </defs>
+  <!-- Для macOS экспортируется только группа artwork, без маски углов и канта. -->
+  <g clip-path="url(#corners)">
+    <g id="artwork">
+      <rect width="1024" height="1024" fill="url(#graphite)"/>
+      <g transform="translate(200 122)">
+        <path fill="url(#mint)" fill-rule="evenodd" d="
+          M195 0 H429 V39 H507 V78 H546 V117 H585 V195 H624
+          V390 H585 V468 H546 V507 H507 V546 H429 V585 H273 V546
+          H195 V663 H156 V702 H117 V741 H78 V780 H39 V819 H0
+          V195 H39 V117 H78 V78 H117 V39 H195 Z
+          M273 117 H390 V156 H429 V195 H468 V390 H429 V429
+          H234 V390 H195 V195 H234 V156 H273 Z"/>
+      </g>
+    </g>
+    <rect x="3" y="3" width="1018" height="1018" rx="245" fill="none" stroke="url(#rim)" stroke-width="6"/>
+  </g>
+</svg>

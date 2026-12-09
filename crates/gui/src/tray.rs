@@ -37,36 +37,29 @@ pub fn set_dock_visible(visible: bool) {
     let _ = visible;
 }
 
-/// Чёрная маска; macOS красит её сама, остальным — цвет под панель.
+// Linux не сообщает тему панели. Кант виден на светлой, белые клетки — на тёмной.
+#[cfg(target_os = "linux")]
+const ICON: &[u8] = include_bytes!("../../../assets/tray-linux.png");
+#[cfg(not(target_os = "linux"))]
+const ICON: &[u8] = include_bytes!("../../../assets/tray.png");
+
+/// macOS красит шаблон сама, на Windows выбираем цвет под панель задач.
 fn icon() -> Option<iced::window::Icon> {
-    let mask = iced::window::icon::from_file_data(include_bytes!("../../../assets/tray.png"), None);
-    let mask = match mask {
+    let mask = match iced::window::icon::from_file_data(ICON, None) {
         Ok(mask) => mask,
-        Err(err) => {
-            tracing::warn!(%err, "значок лотка не разобрался");
+        Err(_) => {
+            tracing::warn!("значок лотка не разобрался");
             return None;
         }
     };
-    if cfg!(target_os = "macos") || light_panel() {
-        return Some(mask);
-    }
 
-    let (mut rgba, size) = mask.into_raw();
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        pixel[..3].fill(u8::MAX);
-    }
-    iced::window::icon::from_rgba(rgba, size.width, size.height).ok()
-}
-
-/// Светлая ли панель, где стоит значок. Темы панели Linux не сообщает, а
-/// верхняя панель GNOME тёмная.
-fn light_panel() -> bool {
     #[cfg(windows)]
-    {
-        penguin_platform::appearance::light_taskbar()
+    if !penguin_platform::appearance::light_taskbar() {
+        let (mut rgba, size) = mask.into_raw();
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            pixel[..3].fill(u8::MAX);
+        }
+        return iced::window::icon::from_rgba(rgba, size.width, size.height).ok();
     }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    Some(mask)
 }
