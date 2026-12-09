@@ -13,6 +13,10 @@ use crate::config::TunConfig;
 use crate::device::TunDevice;
 use crate::error::{TunError, TunResult};
 
+mod driver;
+
+pub use driver::load_driver;
+
 /// Глубина очереди; при переполнении пакеты отбрасываются.
 const QUEUE_CAPACITY: usize = 1024;
 
@@ -24,32 +28,6 @@ const SLOT: usize = 2048;
 
 /// Тип тоннеля, под которым адаптер виден в системе.
 const TUNNEL_TYPE: &str = "Penguin";
-
-/// Имя файла драйвера.
-const DRIVER: &str = "wintun.dll";
-
-/// Загружает драйвер из каталога исполняемого файла; нет каталога — обычный поиск.
-pub fn load_driver() -> TunResult<wintun::Wintun> {
-    let directory = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
-
-    #[allow(unsafe_code, reason = "загрузка wintun.dll")]
-    // SAFETY: загружается подписанная библиотека драйвера, один раз.
-    let loaded = match &directory {
-        Some(directory) => unsafe { wintun::load_from_path(directory.join(DRIVER)) },
-        None => unsafe { wintun::load() },
-    };
-
-    loaded.map_err(|err| {
-        tracing::debug!(%err, ?directory, "не удалось загрузить {DRIVER}");
-        TunError::driver_missing(
-            directory
-                .as_deref()
-                .unwrap_or_else(|| std::path::Path::new("каталог программы")),
-        )
-    })
-}
 
 /// Адаптер Wintun.
 pub struct WintunDevice {
@@ -74,6 +52,13 @@ impl std::fmt::Debug for WintunDevice {
 impl WintunDevice {
     /// Создаёт адаптер и начинает чтение.
     pub async fn open(config: &TunConfig) -> TunResult<Self> {
+        let owned = config.clone();
+        tokio::task::spawn_blocking(move || Self::open_blocking(&owned))
+            .await
+            .map_err(|err| TunError::adapter(&config.name, err))?
+    }
+
+    fn open_blocking(config: &TunConfig) -> TunResult<Self> {
         let wintun = load_driver()?;
 
         let adapter = wintun::Adapter::create(&wintun, &config.name, TUNNEL_TYPE, None)
@@ -94,10 +79,9 @@ impl WintunDevice {
         let session = Arc::new(session);
 
         let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
-        spawn_reader(Arc::clone(&session), tx);
+        spawn_reader(Arc::clone(&session), tx)?;
 
         tracing::info!(
-            name = config.name,
             mtu = config.mtu,
             index = index.unwrap_or(0),
             "адаптер поднят"
@@ -119,19 +103,27 @@ impl WintunDevice {
     }
 }
 
-/// Запускает поток чтения из кольца драйвера.
-fn spawn_reader(session: Arc<wintun::Session>, tx: mpsc::Sender<BytesMut>) {
-    let spawned = std::thread::Builder::new()
-        .name("penguin-tun-read".to_owned())
-        .spawn(move || read_loop(&session, &tx));
-    if let Err(err) = spawned {
-        tracing::error!(%err, "не удалось запустить чтение из адаптера");
+impl Drop for WintunDevice {
+    fn drop(&mut self) {
+        if let Err(err) = self.session.shutdown() {
+            tracing::warn!(%err, "не удалось разбудить поток чтения Wintun");
+        }
     }
 }
 
-/// Читает кольцо, пока сессия жива; `try_send`, чтобы не копить пакеты в кольце драйвера.
+/// Запускает поток чтения из кольца драйвера.
+fn spawn_reader(session: Arc<wintun::Session>, tx: mpsc::Sender<BytesMut>) -> TunResult<()> {
+    std::thread::Builder::new()
+        .name("penguin-tun-read".to_owned())
+        .spawn(move || read_loop(&session, &tx))
+        .inspect_err(|err| tracing::error!(kind = ?err.kind(), "не запущен поток чтения Wintun"))?;
+    Ok(())
+}
+
+/// Резервирует место до копирования пакета из кольца.
 fn read_loop(session: &Arc<wintun::Session>, tx: &mpsc::Sender<BytesMut>) {
     let mut buffer = BytesMut::new();
+    let mut dropped = 0u64;
     loop {
         let packet = match session.receive_blocking() {
             Ok(packet) => packet,
@@ -140,29 +132,35 @@ fn read_loop(session: &Arc<wintun::Session>, tx: &mpsc::Sender<BytesMut>) {
                 return;
             }
         };
+        let permit = match tx.try_reserve() {
+            Ok(permit) => permit,
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                dropped = dropped.saturating_add(1);
+                if dropped.is_power_of_two() {
+                    tracing::warn!(dropped, "переполнена очередь Wintun");
+                }
+                continue;
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => return,
+        };
         let bytes = packet.bytes();
         if buffer.capacity() < bytes.len() {
             buffer.reserve(BATCH * SLOT.max(bytes.len()));
         }
         buffer.extend_from_slice(bytes);
-        match tx.try_send(buffer.split()) {
-            Ok(()) => {}
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                tracing::trace!("очередь пакетов переполнена, пакет отброшен");
-            }
-            Err(mpsc::error::TrySendError::Closed(_)) => return,
-        }
+        permit.send(buffer.split());
     }
 }
 
 /// Переводит ошибку создания адаптера в понятную пользователю.
 fn classify(name: &str, err: wintun::Error) -> TunError {
-    let text = err.to_string();
-    // Библиотека отдаёт код Windows строкой.
-    if text.contains("Access is denied") || text.contains("отказано в доступе") {
-        return TunError::PermissionDenied;
+    match err {
+        wintun::Error::Io(io) if io.kind() == std::io::ErrorKind::PermissionDenied => {
+            TunError::PermissionDenied
+        }
+        wintun::Error::String(text) if text.ends_with("(os error 5)") => TunError::PermissionDenied,
+        other => TunError::adapter(name, other),
     }
-    TunError::adapter(name, text)
 }
 
 #[async_trait]
@@ -210,7 +208,7 @@ impl TunDevice for WintunDevice {
         self.session
             .shutdown()
             .map_err(|err| TunError::adapter(&self.name, err))?;
-        tracing::info!(name = self.name, "адаптер опущен");
+        tracing::info!("адаптер опущен");
         Ok(())
     }
 }
@@ -232,6 +230,11 @@ mod tests {
         );
         assert!(matches!(err, TunError::PermissionDenied));
         assert!(err.needs_user_action());
+        let denied = std::io::Error::from_raw_os_error(5);
+        assert!(matches!(
+            classify("Penguin", denied.into()),
+            TunError::PermissionDenied
+        ));
     }
 
     #[test]

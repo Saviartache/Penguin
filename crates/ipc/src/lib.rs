@@ -19,6 +19,9 @@ pub mod client;
 pub mod codec;
 #[cfg(unix)]
 mod controller;
+#[cfg(windows)]
+#[path = "controller_windows.rs"]
+mod controller;
 pub mod error;
 mod identity;
 mod policy;
@@ -27,7 +30,11 @@ pub mod server;
 pub mod transport;
 
 pub use client::Client;
+#[cfg(windows)]
+pub use controller::authorize_controller_sid;
 pub use error::{IpcError, IpcResult};
-pub use identity::{authorize_controller, current_user_id};
+pub use identity::{
+    approved_controller_sid, authorize_controller, current_controller_sid, current_user_id,
+};
 pub use schema::{Event, Request, Response, StatusReport};
 pub use server::{Handler, Server};

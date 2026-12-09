@@ -5,9 +5,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
-use penguin_config::{ConfigStore, Paths, RootConfig};
+use penguin_config::{ConfigError, ConfigStore, Paths, RootConfig};
 use penguin_engine::Engine;
 use penguin_ipc::server::Server;
 use tokio_util::sync::CancellationToken;
@@ -16,91 +17,118 @@ use crate::handlers::DaemonHandler;
 
 /// Собирает и запускает демона, пока не отменят.
 pub async fn run(config_dir: Option<PathBuf>, cancel: CancellationToken) -> Result<()> {
-    run_with_paths(config_dir.map(Paths::rooted), cancel).await
+    run_with_paths(config_dir.map(Paths::rooted), cancel, |_| Ok(())).await
 }
 
-async fn run_with_paths(paths: Option<Paths>, cancel: CancellationToken) -> Result<()> {
+pub(crate) enum Phase {
+    Ready,
+    Stopping,
+}
+
+pub(crate) async fn run_with_paths(
+    paths: Option<Paths>,
+    cancel: CancellationToken,
+    report: impl Fn(Phase) -> Result<()>,
+) -> Result<()> {
     if cancel.is_cancelled() {
         return Ok(());
     }
-    let result = run_inner(paths, cancel).await;
-    if let Err(err) = &result {
-        tracing::error!(error = %format_args!("{err:#}"), "daemon startup or runtime failed");
+    let result = run_inner(paths, cancel, report).await;
+    if result.is_err() {
+        tracing::error!(stage = "runtime", "сбой службы");
     }
     result
 }
 
-async fn run_inner(paths: Option<Paths>, cancel: CancellationToken) -> Result<()> {
-    // Раньше сокета: второй демон не должен убрать сокет первого. Объявлена первой — отпускается последней.
+async fn run_inner(
+    paths: Option<Paths>,
+    cancel: CancellationToken,
+    report: impl Fn(Phase) -> Result<()>,
+) -> Result<()> {
+    let started = Instant::now();
+    // Блокировку отпускаем последней, после сокета и восстановления сети.
     let _single = tokio::task::spawn_blocking(crate::instance::lock_daemon)
         .await
         .context("ожидание блокировки прервано")??;
-    // Единственность занимаем до записи настроек и восстановления сети
-    let listener = penguin_ipc::transport::listen().context("could not bind control transport")?;
-    let paths = paths
-        .map_or_else(Paths::discover, Ok)
-        .context("could not determine configuration paths")?;
-    let store = ConfigStore::new(paths);
-    let config = match store.load() {
-        Ok(config) => config,
-        // Без демона интерфейс не починит настройки; старый файл уйдёт в `.bak`
-        Err(_) => {
-            // Ошибка разбора может цитировать секреты
-            tracing::error!(
-                path = %store.paths().config_file().display(),
-                "настройки не читаются, работаем на умолчаниях"
-            );
-            fallback_config()
-        }
-    };
+    if cancel.is_cancelled() {
+        return Ok(());
+    }
+    tracing::info!("блокировка демона получена");
+    let listener = penguin_ipc::transport::listen()
+        .inspect_err(|_| tracing::error!(stage = "bind", "не удалось открыть IPC"))
+        .context("could not bind control transport")?;
+    let (engine, store) = initialize(paths)?;
+    if cancel.is_cancelled() {
+        return Ok(());
+    }
+    let handler = DaemonHandler::new(Arc::clone(&engine), Arc::new(store), cancel.clone());
+    let server = Server::new(handler);
+    report(Phase::Ready)?;
+    tracing::info!(
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "демон готов"
+    );
+    let result = server.serve_with_listener(listener, cancel.clone()).await;
+    cancel.cancel();
+    let stopping = report(Phase::Stopping);
+    let cleanup = engine.disconnect().await;
+    if cleanup.is_err() {
+        tracing::error!("тоннель опущен не полностью");
+    }
+    result.context("канал управления завершился с ошибкой")?;
+    cleanup.context("не удалось восстановить сеть")?;
+    stopping
+}
+
+fn initialize(paths: Option<Paths>) -> Result<(Arc<Engine>, ConfigStore)> {
+    let store = open_store(paths)?;
+    let config = startup_config(&store)?;
 
     crate::logging::set_level(config.app.log_level);
 
-    // Файл с умолчаниями виден пользователю как образец
-    if store.init_if_missing().unwrap_or(false) {
-        tracing::info!(path = %store.paths().config_file().display(), "создан файл настроек");
+    if store
+        .init_if_missing()
+        .context("создание настроек службы")?
+    {
+        tracing::info!("создан файл настроек");
     }
 
     // Убрать следы убитого запуска (запрет трафика, адаптер, DNS) до движка;
     // свой адаптер узнаём по адресу из настроек
     penguin_platform::leftovers::recover(config.network.tun.ipv4);
 
-    let engine = Engine::new(config).context("не удалось собрать движок")?;
+    let engine = Engine::new(config)
+        .inspect_err(|_| tracing::error!(stage = "engine", "не удалось собрать движок"))
+        .context("не удалось собрать движок")?;
     engine.use_i2pd(store.paths().i2pd_dir());
     // Без базы правила по странам молчат, пока окно её не пришлёт
     let geoip = store.paths().geoip_file();
-    if geoip.exists()
-        && let Err(err) = engine.load_geoip(&geoip)
-    {
-        tracing::warn!(%err, "база GeoIP не загружена");
+    if geoip.exists() && engine.load_geoip(&geoip).is_err() {
+        tracing::warn!("база GeoIP не загружена");
     }
-    let handler = DaemonHandler::new(Arc::clone(&engine), Arc::new(store), cancel.clone());
-
-    // Автоподключение — забота клиента: служба стоит на автозапуске, и, поднимая
-    // тоннель сама, она делала бы это при загрузке системы, до запуска программы.
-
-    let server = Server::new(handler);
-    let result = server.serve_with_listener(listener, cancel.clone()).await;
-    cancel.cancel();
-
-    // Всегда: остатки маршрутов и правил оставляют машину без сети
-    if let Err(err) = engine.disconnect().await {
-        tracing::error!(%err, "тоннель опущен не полностью");
-    }
-
-    result.context("канал управления завершился с ошибкой")
+    Ok((engine, store))
 }
 
-/// Запускает демона на переднем плане.
-///
-/// Журнал идёт в терминал, остановка по Ctrl+C.
-pub fn run_foreground(config_dir: Option<PathBuf>, verbose: bool) -> Result<()> {
-    crate::logging::init_console(verbose);
-    run_blocking(config_dir)
+fn startup_config(store: &ConfigStore) -> Result<RootConfig> {
+    match store.load() {
+        Ok(config) => Ok(config),
+        // Окно позволяет исправить повреждённый файл. Прежняя версия уйдёт в .bak.
+        Err(ConfigError::Parse { .. } | ConfigError::Invalid { .. }) => {
+            tracing::error!(stage = "config", "ошибка настроек, работаем на умолчаниях");
+            Ok(fallback_config())
+        }
+        Err(err) => {
+            tracing::error!(
+                stage = "config",
+                "настройки недоступны или требуют обновления"
+            );
+            Err(err.into())
+        }
+    }
 }
 
-/// Крутит демона до сигнала остановки. Журнал настраивает вызывающий.
-pub fn run_blocking(config_dir: Option<PathBuf>) -> Result<()> {
+/// Запускает демона до Ctrl+C. Журнал настраивает вызывающий.
+pub fn run_foreground(config_dir: Option<PathBuf>) -> Result<()> {
     run_blocking_paths(config_dir.map(Paths::rooted))
 }
 
@@ -123,7 +151,7 @@ pub(crate) fn run_blocking_paths(paths: Option<Paths>) -> Result<()> {
             })
         };
 
-        let result = run_with_paths(paths, cancel).await;
+        let result = run_with_paths(paths, cancel, |_| Ok(())).await;
         signal.abort();
         result
     })
@@ -151,10 +179,9 @@ async fn wait_for_stop() -> bool {
     tokio::signal::ctrl_c().await.is_ok()
 }
 
-/// Открывает файл настроек.
-pub fn open_store(config_dir: Option<PathBuf>) -> Result<ConfigStore> {
-    match config_dir {
-        Some(dir) => Ok(ConfigStore::new(Paths::rooted(dir))),
+fn open_store(paths: Option<Paths>) -> Result<ConfigStore> {
+    match paths {
+        Some(paths) => Ok(ConfigStore::new(paths)),
         None => ConfigStore::discover().context("не удалось определить каталог настроек"),
     }
 }
@@ -170,13 +197,23 @@ mod tests {
 
     #[test]
     fn explicit_directory_is_used() {
-        let store = open_store(Some(PathBuf::from("C:/penguin-test"))).expect("открывается");
+        let store = open_store(Some(Paths::rooted("C:/penguin-test"))).expect("открывается");
         assert!(store.paths().config_file().starts_with("C:/penguin-test"));
     }
 
     #[test]
     fn fallback_is_valid() {
         penguin_config::validate::validate(&fallback_config()).expect("умолчания корректны");
+    }
+
+    #[test]
+    fn newer_configuration_is_never_replaced_with_defaults() {
+        let temp = tempfile::tempdir().expect("directory");
+        let store = ConfigStore::new(Paths::rooted(temp.path()));
+        for raw in ["version = 9999", "version = 9999\nfuture_setting = true"] {
+            std::fs::write(store.paths().config_file(), raw).expect("future schema");
+            assert!(startup_config(&store).is_err());
+        }
     }
 
     #[tokio::test]

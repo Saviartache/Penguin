@@ -44,7 +44,7 @@ pub(crate) async fn warm_up(outbound: &dyn Outbound, events: &EventBus) {
             }
             ProbeResult::Timeout => {}
             ProbeResult::Rejected(message) => {
-                tracing::debug!(%message, "I2P: путь ещё не готов");
+                tracing::debug!(reason = %message, "I2P: путь ещё не готов");
                 tokio::time::sleep(WARM_UP_PAUSE).await;
             }
         }

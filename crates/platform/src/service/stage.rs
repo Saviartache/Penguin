@@ -1,8 +1,4 @@
-//! Копия программы, которую запускает диспетчер служб (общая для Unix).
-//!
-//! launchd отказывается поднимать задание с внешнего тома или из дерева сборки, systemd — нет, и
-//! служба ломается после перезагрузки. Поэтому в постоянное место кладётся копия во владении
-//! `root`, и регистрируется она.
+//! Публикация копии в защищённом каталоге с сохранением времени сборки.
 
 use std::path::Path;
 
@@ -32,65 +28,99 @@ fn unreadable_source(path: &Path, err: &std::io::Error) -> PlatformError {
     at(path, err)
 }
 
-/// Кладёт копию программы туда, откуда её запускает диспетчер.
+#[cfg(unix)]
 pub(super) fn stage(source: &Path, directory: &str, target: &str) -> PlatformResult<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 
     let directory = Path::new(directory);
-    std::fs::create_dir_all(directory).map_err(|err| at(directory, &err))?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o755)
+        .create(directory)
+        .map_err(|err| at(directory, &err))?;
+    let metadata = directory.symlink_metadata()?;
+    if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
+        return Err(PlatformError::Service("небезопасный каталог службы".into()));
+    }
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o755))
         .map_err(|err| at(directory, &err))?;
     stage_into(source, Path::new(target))
 }
 
-pub(super) fn stage_into(source: &Path, target: &Path) -> PlatformResult<()> {
-    use std::os::unix::fs::OpenOptionsExt;
+#[cfg(unix)]
+pub(super) fn write_description(path: &Path, text: &str) -> PlatformResult<()> {
+    use std::io::Write;
 
-    let mut reader = std::fs::File::open(source).map_err(|err| unreadable_source(source, &err))?;
-    let modified = reader
-        .metadata()
-        .and_then(|meta| meta.modified())
-        .map_err(|err| at(source, &err))?;
-
-    // Через временный файл: запись поверх работающего образа даёт `ETXTBSY`.
-    let temporary = target.with_extension("new");
-    match std::fs::remove_file(&temporary) {
-        Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(at(&temporary, &err)),
-    }
-
-    // Не `fs::copy`: та переносит владельца и xattr (метку карантина, после которой launchd не
-    // запустит задание).
-    let mut file = std::fs::File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o755)
-        .open(&temporary)
-        .map_err(|err| at(&temporary, &err))?;
-    let copied = std::io::copy(&mut reader, &mut file)
-        // Время правки — отпечаток сборки (`crate::build`): без него службу перезапускали бы по кругу.
-        .and_then(|_| file.set_modified(modified))
-        .and_then(|()| file.sync_all());
-    drop(file);
-    copied.map_err(|err| at(&temporary, &err))?;
-
-    std::fs::rename(&temporary, target).map_err(|err| at(target, &err))
+    publish(path, 0o644, |file| file.write_all(text.as_bytes()))
 }
 
-/// Лежит ли в копии та самая сборка, что задаёт вопрос: путь у всех сборок один, поэтому
-/// сравниваются размер и время правки.
-pub(super) fn runs_current_build(registered: Option<&Path>, target: &str) -> bool {
-    if registered != Some(Path::new(target)) {
-        return false;
+pub(super) fn stage_into(source: &Path, target: &Path) -> PlatformResult<()> {
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(
+        &mut options,
+        windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0,
+    );
+    let mut reader = options
+        .open(source)
+        .map_err(|err| unreadable_source(source, &err))?;
+    let metadata = reader.metadata()?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err(PlatformError::Service("неверный файл службы".into()));
     }
+    let modified = metadata.modified()?;
+    publish(target, 0o755, |file| {
+        let size = std::io::copy(&mut reader, file)?;
+        if size != metadata.len() || reader.metadata()?.modified()? != modified {
+            return Err(std::io::Error::other("файл службы изменился при установке"));
+        }
+        file.set_modified(modified)
+    })?;
+    tracing::info!(
+        bytes = metadata.len(),
+        "копия программы службы подготовлена"
+    );
+    Ok(())
+}
+
+pub(super) fn publish(
+    target: &Path,
+    mode: u32,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> PlatformResult<()> {
+    let dir = target
+        .parent()
+        .ok_or_else(|| PlatformError::Service("нет каталога установки".into()))?;
+    #[cfg(windows)]
+    let _ = mode;
+    let result = (|| -> std::io::Result<()> {
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        let file = temp.as_file_mut();
+        write(file)?;
+        #[cfg(unix)]
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+        file.sync_all()?;
+        temp.persist(target).map_err(|err| err.error)?;
+        #[cfg(unix)]
+        std::fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    })();
+    result.map_err(|err| {
+        tracing::error!(kind = ?err.kind(), "файл службы не опубликован");
+        at(target, &err)
+    })
+}
+
+/// Сверяет отпечаток уже защищённой копии.
+pub(super) fn runs_current_build(target: &Path) -> bool {
     let (Ok(staged), Ok(current)) = (
-        std::fs::metadata(target),
+        target.symlink_metadata(),
         std::env::current_exe().and_then(|path| path.metadata()),
     ) else {
         return false;
     };
-    same_build(&staged, &current)
+    staged.is_file() && same_build(&staged, &current)
 }
 
 fn same_build(staged: &std::fs::Metadata, current: &std::fs::Metadata) -> bool {
@@ -105,6 +135,44 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn a_failed_write_preserves_the_installed_file_and_removes_the_partial_copy() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("penguin.exe");
+        std::fs::write(&target, b"old").unwrap();
+        let result = publish(&target, 0o755, |_| Err(std::io::Error::other("disk full")));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_missing_file_never_matches() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(!runs_current_build(&directory.path().join("penguin")));
+    }
+
+    #[test]
+    fn the_same_file_written_differently_still_matches() {
+        let current = std::env::current_exe().unwrap();
+        let parent = current.parent().unwrap();
+        let name = current.file_name().unwrap();
+        assert!(runs_current_build(&parent.join(".").join(name)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_description_replaces_a_symlink_without_modifying_its_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let victim = directory.path().join("victim");
+        let target = directory.path().join("penguin.service");
+        std::fs::write(&victim, b"original").unwrap();
+        std::os::unix::fs::symlink(&victim, &target).unwrap();
+        write_description(&target, "new").unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"original");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+    }
 
     #[test]
     fn a_staged_copy_is_the_same_build_until_it_is_touched() {
@@ -131,6 +199,7 @@ mod tests {
         assert!(!after_touch, "другое время правки — другая сборка");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_staged_copy_belongs_to_the_installer() {
         use std::os::unix::fs::MetadataExt;

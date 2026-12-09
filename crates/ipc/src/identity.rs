@@ -2,6 +2,32 @@
 
 use crate::IpcResult;
 
+/// SID, сохранённый повышенным помощником. Доступен только ему и службе Windows.
+pub fn approved_controller_sid() -> IpcResult<Option<String>> {
+    #[cfg(windows)]
+    {
+        crate::controller::approved()
+    }
+    #[cfg(unix)]
+    {
+        Ok(None)
+    }
+}
+
+/// SID рабочего стола до повышения прав. На Unix используется UID.
+pub fn current_controller_sid() -> IpcResult<Option<String>> {
+    #[cfg(windows)]
+    {
+        crate::transport::windows::current_sid()
+            .map(Some)
+            .map_err(Into::into)
+    }
+    #[cfg(unix)]
+    {
+        Ok(None)
+    }
+}
+
 /// Effective Unix UID of this process; `None` on Windows.
 ///
 /// Capture this in the desktop process, before elevation. Environment variables

@@ -24,6 +24,10 @@ pub struct Cli {
     pub config_dir: Option<PathBuf>,
     /// Пользователь рабочего стола, одобренный помощником службы (только Unix).
     pub controller_uid: Option<u32>,
+    /// SID пользователя до UAC.
+    pub controller_sid: Option<String>,
+    /// Повышение уже запрошено родителем.
+    pub elevated_helper: bool,
     /// Прежние настройки; импортируются только при первой установке.
     pub import_config: Option<PathBuf>,
     /// Подробный журнал.
@@ -79,6 +83,27 @@ const SERVICE_COMMANDS: [(&str, ServiceCommand, &str); 7] = [
 ];
 
 impl Cli {
+    /// У несовместимых ролей разные права и места хранения.
+    pub fn validate_role(&self) -> Result<(), ArgsError> {
+        let modes = [
+            self.service,
+            self.foreground,
+            self.tray,
+            self.command.is_some(),
+        ];
+        if modes.into_iter().filter(|mode| *mode).count() > 1 {
+            return Err(ArgsError::ConflictingOptions("режимы запуска"));
+        }
+        if self.elevated_helper && !self.needs_elevation() {
+            return Err(ArgsError::ConflictingOptions("--elevated-helper"));
+        }
+        if self.command.is_none() && !self.service && !self.foreground && self.config_dir.is_some()
+        {
+            return Err(ArgsError::ConflictingOptions("--config-dir и окно"));
+        }
+        Ok(())
+    }
+
     /// Нужны ли этому запуску права администратора.
     pub fn needs_elevation(&self) -> bool {
         matches!(
@@ -119,6 +144,8 @@ pub fn parse(args: Vec<String>) -> Result<Parsed<Cli>, ArgsError> {
             Token::Flag(flag) => match flag.as_str() {
                 "--config-dir" => cli.config_dir = Some(lx.value(&flag)?.into()),
                 "--controller-uid" => cli.controller_uid = Some(lx.parsed(&flag)?),
+                "--controller-sid" => cli.controller_sid = Some(lx.value(&flag)?),
+                "--elevated-helper" => cli.elevated_helper = true,
                 "--import-config" => cli.import_config = Some(lx.value(&flag)?.into()),
                 "-v" | "--verbose" => cli.verbose = true,
                 "--json" => cli.json = true,
@@ -130,10 +157,11 @@ pub fn parse(args: Vec<String>) -> Result<Parsed<Cli>, ArgsError> {
             Token::Word(word) => rest.push(word),
         }
     }
-    Ok(command(rest)?.map(|command| {
+    command(rest)?.and_then(|command| {
         cli.command = command;
-        cli
-    }))
+        cli.validate_role()?;
+        Ok(Parsed::Run(cli))
+    })
 }
 
 fn command(mut rest: Vec<String>) -> Result<Parsed<Option<Command>>, ArgsError> {
@@ -289,6 +317,20 @@ mod tests {
         let cli = cli(&["penguin", "--service"]);
         assert!(cli.service);
         assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn contradictory_modes_are_rejected_before_startup() {
+        for args in [
+            &["--service", "doctor"][..],
+            &["--foreground", "--service"],
+            &["--tray", "service", "stop"],
+            &["--config-dir", "ignored"],
+            &["--elevated-helper", "doctor"],
+            &["--elevated-helper", "service", "status"],
+        ] {
+            assert!(matches!(error(args), ArgsError::ConflictingOptions(_)));
+        }
     }
 
     #[test]

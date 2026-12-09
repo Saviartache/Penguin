@@ -13,19 +13,16 @@ const UNIT_PATH: &str = "/etc/systemd/system/penguin.service";
 /// Кладёт копию программы, регистрирует и включает службу, не запуская; повторный вызов
 /// перезаписывает юнит и копию на месте, ничего не снимая заранее.
 pub fn install(executable: &Path) -> PlatformResult<()> {
-    use std::os::unix::fs::PermissionsExt;
-
     stage::stage(executable, HELPER_DIR, HELPER_PATH)?;
     restore_context(HELPER_DIR, true);
 
-    let unit = Path::new(UNIT_PATH);
-    std::fs::write(unit, systemd::UNIT_TEXT).map_err(|err| stage::at(unit, &err))?;
-    std::fs::set_permissions(unit, std::fs::Permissions::from_mode(0o644))
-        .map_err(|err| stage::at(unit, &err))?;
+    stage::write_description(Path::new(UNIT_PATH), systemd::UNIT_TEXT)?;
     restore_context(UNIT_PATH, false);
 
     run(&["daemon-reload"])?;
-    run(&["enable", UNIT])
+    run(&["enable", UNIT])?;
+    tracing::info!("служба systemd зарегистрирована");
+    Ok(())
 }
 
 /// Пути `restorecon`: `/sbin` бывает каталогом или ссылкой на `/usr/sbin`, `PATH` у службы нет.
@@ -48,23 +45,20 @@ fn restore_context(path: &str, recursive: bool) {
     arguments.push(path);
 
     if let Err(err) = command::run(program, &arguments) {
-        tracing::warn!(
-            path,
-            reason = err.reason(),
-            "контекст SELinux не восстановлен"
-        );
+        tracing::warn!(code = err.code(), "контекст SELinux не восстановлен");
     }
 }
 
 /// Та ли сборка зарегистрирована, что задаёт вопрос.
-pub(super) fn runs_current_build() -> bool {
-    let registered = registered_executable().ok().flatten();
-    stage::runs_current_build(registered.as_deref(), HELPER_PATH)
+pub fn runs_current_build() -> bool {
+    std::fs::read_to_string(UNIT_PATH).is_ok_and(|text| text == systemd::UNIT_TEXT)
+        && stage::runs_current_build(Path::new(HELPER_PATH))
 }
 
 /// Останавливает службу и снимает регистрацию; настоящие ошибки остановки не скрываются.
 pub fn uninstall() -> PlatformResult<()> {
     stop()?;
+    super::user_start::revoke()?;
     if Path::new(UNIT_PATH).try_exists()? {
         run(&["disable", UNIT])?;
         std::fs::remove_file(UNIT_PATH)?;

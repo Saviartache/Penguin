@@ -5,9 +5,12 @@ pub mod base64;
 pub mod endpoint;
 pub mod error;
 pub mod id;
+pub mod identity;
 pub mod network;
 pub mod path;
 pub mod state;
 pub mod stats;
 pub mod time;
 pub mod uuid;
+#[cfg(feature = "wintun")]
+pub mod wintun;

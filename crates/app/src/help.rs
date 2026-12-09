@@ -7,7 +7,7 @@ pub const VERSION: &str = concat!("penguin ", env!("CARGO_PKG_VERSION"), "\n");
 macro_rules! options {
     () => {
         "Options:
-      --config-dir <ПУТЬ>  Каталог с настройками. По умолчанию — общий, а до установки службы каталог пользователя
+      --config-dir <ПУТЬ>  Отдельный профиль для команд клиента или --foreground
   -v, --verbose            Подробный вывод в журнал
       --json               Вывод в JSON — для скриптов
 "
@@ -22,7 +22,7 @@ macro_rules! service_command {
             "\n\nUsage: penguin service ",
             $name,
             " [OPTIONS]\n\n",
-            options!(),
+            "Options:\n  -v, --verbose            Подробный журнал\n",
             "  -h, --help               Справка\n"
         )
     };
@@ -40,6 +40,7 @@ Commands:
   rules     Правила маршрутизации
   doctor    Проверка окружения: настройки, профили, права
   update    Обновление с GitHub: проверка и установка
+  subscription  Управление подписками Amnezia
   geoip     Страна серверов по базе GeoIP
   deploy    Развернуть сервер Pingwin на своей машине по SSH
   i2pd      i2pd для протокола I2P: установка
@@ -49,6 +50,7 @@ Commands:
 ",
     options!(),
     "      --tray               Открыть окно свёрнутым в значок лотка (автозапуск)
+      --foreground         Запустить демон в терминале
   -h, --help               Справка
   -V, --version            Версия
 "
@@ -69,8 +71,7 @@ Commands:
   status     Показать состояние службы и диагностику
 
 ",
-    options!(),
-    "  -h, --help               Справка\n"
+    "Options:\n  -v, --verbose            Подробный журнал\n  -h, --help               Справка\n"
 );
 
 pub const ENSURE: &str = service_command!(

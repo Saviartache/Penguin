@@ -8,17 +8,21 @@ const OSASCRIPT: &str = "/usr/bin/osascript";
 /// Текст окна: согласие вслепую равно отсутствию согласия.
 const PROMPT: &str = "Penguin ставит и запускает службу тоннеля";
 
-/// Запускает себя же с правами администратора и ждёт завершения.
-pub(super) fn run_elevated(args: &[&str]) -> PlatformResult<bool> {
+/// Выполняет команду через osascript. Отмена возвращает `Ok(false)`.
+pub fn run_elevated(args: &[&str]) -> PlatformResult<bool> {
     let executable = std::env::current_exe()
         .map_err(|err| PlatformError::Service(format!("не удалось узнать свой путь: {err}")))?;
 
-    let command = shell_command(&executable.display().to_string(), args);
+    let executable = executable
+        .to_str()
+        .ok_or_else(|| PlatformError::Service("путь программы не в UTF-8".into()))?;
+    let command = shell_command(executable, args);
     // `with prompt`: иначе окно безымянное. Строка наша, экранировать нечего.
     let script = format!(
         "do shell script \"{command}\" with prompt \"{PROMPT}\" with administrator privileges"
     );
 
+    tracing::info!("запрос прав администратора через osascript");
     match crate::command::run(OSASCRIPT, &["-e", &script]) {
         Ok(_) => Ok(true),
         Err(err) if refused(err.reason()) => {
@@ -32,7 +36,7 @@ pub(super) fn run_elevated(args: &[&str]) -> PlatformResult<bool> {
 
 /// Отказ человека система помечает номером `-128` (на любом языке одинаковым).
 fn refused(reason: &str) -> bool {
-    reason.contains("-128")
+    reason.trim_end().ends_with("(-128)")
 }
 
 /// Команда для оболочки в строке сценария: двойное экранирование (кавычки оболочки, затем
@@ -63,6 +67,8 @@ mod tests {
             "execution error: osascript is not allowed (-1743)"
         ));
         assert!(!refused("sh: penguin: command not found"));
+        assert!(!refused("execution error: /tmp/file-128 failed (1)"));
+        assert!(!refused("execution error: unexpected (-1280)"));
     }
 
     #[test]

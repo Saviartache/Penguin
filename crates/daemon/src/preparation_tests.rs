@@ -2,7 +2,23 @@
 
 #![allow(clippy::expect_used)]
 
+use std::fs::File;
+
 use super::*;
+
+fn prepare_config(
+    paths: &Paths,
+    uid: Option<u32>,
+    source: Option<&Path>,
+    owner: u32,
+) -> Result<()> {
+    #[cfg(unix)]
+    super::prepare_directories(paths, owner)?;
+    #[cfg(windows)]
+    paths.ensure_dirs()?;
+    let sid = penguin_ipc::current_controller_sid()?;
+    super::prepare_config(paths, uid, source, owner, sid.as_deref())
+}
 
 fn fixture() -> (tempfile::TempDir, Paths, u32) {
     let temp = tempfile::tempdir().expect("temporary directory");
@@ -53,6 +69,7 @@ fn invalid_imports_do_not_leak_input_or_publish_a_file() {
         "password = secret-do-not-print",
         "active_profile = 'secret-do-not-print'",
         "version = 999999",
+        "[[routing.rules]]\nid='bad'\nwhen={dest_ip=['secret-do-not-print']}\naction='block'",
     ] {
         std::fs::write(&source, body).expect("source");
         let err =
@@ -92,7 +109,7 @@ fn publication_never_clobbers_an_existing_file() {
     let temp = tempfile::tempdir().expect("temporary directory");
     let target = temp.path().join("config.toml");
     std::fs::write(&target, "original").expect("existing config");
-    persist_new(&target, b"replacement").expect("no-clobber publication");
+    assert!(!penguin_config::create_private(&target, b"replacement").expect("publication"));
     assert_eq!(std::fs::read_to_string(&target).expect("read"), "original");
     assert_eq!(std::fs::read_dir(temp.path()).expect("entries").count(), 1);
 }
@@ -130,13 +147,13 @@ mod unix_tests {
         let source = temp.path().join("secret");
         std::fs::write(&source, [0xff]).expect("unreadable as UTF-8");
         assert!(
-            read_import(&source, None)
+            read_import(&source, None, None)
                 .expect_err("explicit UID")
                 .to_string()
                 .contains("explicit")
         );
         assert!(
-            read_import(&source, Some(owner ^ 1))
+            read_import(&source, Some(owner ^ 1), None)
                 .expect_err("wrong owner")
                 .to_string()
                 .contains("owned by the controller")
@@ -150,8 +167,8 @@ mod unix_tests {
         std::fs::write(&source, "version = 0").expect("source");
         let link = temp.path().join("link");
         symlink(&source, &link).expect("symlink");
-        assert!(read_import(&link, Some(owner)).is_err());
-        assert!(read_import(temp.path(), Some(owner)).is_err());
+        assert!(read_import(&link, Some(owner), None).is_err());
+        assert!(read_import(temp.path(), Some(owner), None).is_err());
     }
 
     #[test]
@@ -167,7 +184,7 @@ mod unix_tests {
         // SAFETY: name is a live NUL-terminated path owned by this test.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         assert!(
-            read_import(&source, Some(owner))
+            read_import(&source, Some(owner), None)
                 .expect_err("FIFO")
                 .to_string()
                 .contains("regular file")

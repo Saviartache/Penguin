@@ -3399,7 +3399,9 @@ dependencies = [
  "penguin-daemon",
  "penguin-gui",
  "penguin-platform",
- "tracing-subscriber",
+ "serde_json",
+ "tempfile",
+ "tracing",
  "windows",
  "winresource",
 ]
@@ -3454,6 +3456,7 @@ version = "1.1.11"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.20",
 ]
 
@@ -3793,17 +3796,20 @@ dependencies = [
 name = "penguin-platform"
 version = "1.1.11"
 dependencies = [
+ "dirs-sys",
  "ipnet",
  "libc",
  "nix",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
  "parking_lot",
+ "penguin-core",
  "tempfile",
  "thiserror 2.0.20",
  "tracing",
  "windows",
  "windows-service",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3991,6 +3997,7 @@ dependencies = [
  "libc",
  "nix",
  "penguin-config",
+ "penguin-core",
  "thiserror 2.0.20",
  "tokio",
  "tracing",

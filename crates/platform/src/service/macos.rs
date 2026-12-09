@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::stage::at;
 use super::{ServiceStatus, launchd, stage};
 use crate::command;
 use crate::error::{PlatformError, PlatformResult};
@@ -18,13 +17,10 @@ const BOOTSTRAP_PAUSE: Duration = Duration::from_millis(500);
 /// Кладёт копию программы и регистрирует задание, не запуская; повторный вызов перезаписывает
 /// описание и копию на месте, ничего не снимая заранее.
 pub fn install(executable: &Path) -> PlatformResult<()> {
-    use std::os::unix::fs::PermissionsExt;
-
     stage::stage(executable, HELPER_DIR, HELPER_PATH)?;
-    let plist = Path::new(PLIST_PATH);
-    std::fs::write(plist, PLIST).map_err(|err| at(plist, &err))?;
-    std::fs::set_permissions(plist, std::fs::Permissions::from_mode(0o644))
-        .map_err(|err| at(plist, &err))
+    stage::write_description(Path::new(PLIST_PATH), PLIST)?;
+    tracing::info!("описание службы launchd установлено");
+    Ok(())
 }
 
 /// Останавливает задание и удаляет описание; настоящие ошибки остановки фатальны.
@@ -92,9 +88,9 @@ pub fn registered_executable() -> PlatformResult<Option<PathBuf>> {
 }
 
 /// Та ли сборка зарегистрирована, что задаёт вопрос; прежнее описание тоже повод переставить.
-pub(super) fn runs_current_build() -> bool {
+pub fn runs_current_build() -> bool {
     std::fs::read_to_string(PLIST_PATH).is_ok_and(|text| text == PLIST)
-        && stage::runs_current_build(Some(Path::new(HELPER_PATH)), HELPER_PATH)
+        && stage::runs_current_build(Path::new(HELPER_PATH))
 }
 
 /// Загружено ли задание в launchd; спрашивать можно без прав.
@@ -107,8 +103,12 @@ fn bootstrap() -> PlatformResult<()> {
     let mut attempt = 1;
     loop {
         match command::run(LAUNCHCTL, &["bootstrap", "system", PLIST_PATH]) {
-            Ok(_) => return Ok(()),
+            Ok(_) => {
+                tracing::info!(attempt, "служба загружена в launchd");
+                return Ok(());
+            }
             Err(err) if attempt >= BOOTSTRAP_ATTEMPTS => {
+                tracing::error!(attempt, code = err.code(), "ошибка загрузки launchd");
                 return Err(err.into_error(PlatformError::Service, "loading service"));
             }
             Err(_) => {

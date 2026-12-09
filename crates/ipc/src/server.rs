@@ -4,16 +4,22 @@
 //! события; на проводе они неразличимы, режимы смешивать нельзя.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::broadcast;
+use tokio::task::JoinSet;
+use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use crate::auth;
-use crate::codec;
-use crate::error::IpcResult;
+use crate::error::{IpcError, IpcResult};
 use crate::schema::{Event, Request, Response};
-use crate::transport::{self, Listener, Stream};
+use crate::transport::{self, Listener};
+
+mod connection;
+
+const MAX_CLIENTS: usize = 32;
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Кто отвечает на запросы.
 #[async_trait]
@@ -51,105 +57,85 @@ impl Server {
         mut listener: Listener,
         cancel: CancellationToken,
     ) -> IpcResult<()> {
-        tracing::info!(channel = transport::CHANNEL_NAME, "канал управления открыт");
+        tracing::info!("канал управления открыт");
+        let mut clients = JoinSet::<()>::new();
+        let mut failures = 0u32;
 
         loop {
             let accepted = tokio::select! {
                 biased;
                 () = cancel.cancelled() => break,
-                accepted = listener.accept() => accepted,
+                result = clients.join_next(), if !clients.is_empty() => {
+                    if let Some(Err(err)) = result {
+                        tracing::error!(panic = err.is_panic(), "обработчик IPC прерван");
+                    }
+                    continue;
+                }
+                accepted = listener.accept(), if clients.len() < MAX_CLIENTS => accepted,
             };
 
             let stream = match accepted {
-                Ok(stream) => stream,
+                Ok(stream) => {
+                    failures = 0;
+                    stream
+                }
                 Err(err) => {
-                    // Выходить нельзя: демон перестал бы отвечать насовсем.
-                    tracing::warn!(%err, "соединение не принято");
+                    failures += 1;
+                    tracing::warn!(attempts = failures, error_kind = ?err.kind(), "ошибка приёма IPC");
+                    if failures >= 8 {
+                        cancel.cancel();
+                        drain(&mut clients).await;
+                        return Err(err.into());
+                    }
+                    let delay = Duration::from_millis(25 << failures);
+                    tokio::select! {
+                        () = cancel.cancelled() => break,
+                        () = tokio::time::sleep(delay) => {}
+                    }
                     continue;
                 }
             };
 
             let handler = Arc::clone(&self.handler);
             let cancel = cancel.clone();
-            tokio::spawn(async move {
-                if let Err(err) = serve_client(stream, handler, cancel).await {
-                    tracing::debug!(%err, "клиент отключился с ошибкой");
+            clients.spawn(async move {
+                match connection::serve(stream, handler, cancel).await {
+                    Ok(()) => {}
+                    Err(IpcError::Io(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof => {}
+                    Err(IpcError::AccessDenied) => tracing::warn!("отказ в доступе к IPC"),
+                    Err(IpcError::NoAnswer) => tracing::debug!("клиент IPC не отвечает"),
+                    Err(_) => tracing::debug!("клиент IPC отключился с ошибкой"),
                 }
             });
         }
 
+        drop(listener);
+        drain(&mut clients).await;
         tracing::info!("канал управления закрыт");
         Ok(())
     }
 }
 
-/// Обслуживает одного клиента.
-async fn serve_client(
-    mut stream: Stream,
-    handler: Arc<dyn Handler>,
-    cancel: CancellationToken,
-) -> IpcResult<()> {
-    auth::check_peer(&stream)?;
-
-    loop {
-        let request: Request = tokio::select! {
-            biased;
-            () = cancel.cancelled() => break,
-            // Ошибка чтения — клиент закрыл соединение.
-            request = codec::read(&mut stream) => match request {
-                Ok(request) => request,
-                Err(_) => break,
-            },
-        };
-
-        if request.is_mutating() {
-            tracing::info!(request = request.name(), "запрос из канала управления");
-        }
-
-        if matches!(request, Request::Subscribe) {
-            codec::write(&mut stream, &Response::Ok).await?;
-            return stream_events(&mut stream, handler.subscribe(), cancel).await;
-        }
-
-        let response = handler.handle(request).await;
-        codec::write(&mut stream, &response).await?;
-    }
-
-    Ok(())
-}
-
-/// Гонит события клиенту, пока он не отключится.
-async fn stream_events<W>(
-    writer: &mut W,
-    mut events: broadcast::Receiver<Event>,
-    cancel: CancellationToken,
-) -> IpcResult<()>
-where
-    W: tokio::io::AsyncWrite + Unpin + ?Sized,
-{
-    loop {
-        let event = tokio::select! {
-            biased;
-            () = cancel.cancelled() => break,
-            event = events.recv() => event,
-        };
-
-        match event {
-            Ok(event) => codec::write(writer, &event).await?,
-            // Пропуск событий не повод рвать соединение.
-            Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                tracing::debug!(skipped, "подписчик отстал");
+async fn drain(clients: &mut JoinSet<()>) {
+    // Shutdown сначала отменяет сервер, затем отправляет последний ответ.
+    let wait = async {
+        while let Some(result) = clients.join_next().await {
+            if result.is_err() {
+                tracing::warn!("задача IPC прервана при остановке");
             }
-            Err(broadcast::error::RecvError::Closed) => break,
         }
+    };
+    if timeout(DRAIN_TIMEOUT, wait).await.is_err() {
+        tracing::warn!(count = clients.len(), "завершаем оставшиеся задачи IPC");
+        clients.shutdown().await;
     }
-
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use super::connection::stream_events;
     use super::*;
+    use crate::codec;
 
     struct Echo {
         events: broadcast::Sender<Event>,
@@ -201,7 +187,7 @@ mod tests {
             #[cfg(unix)]
             let mut stream = transport::connect_at(&path).await.unwrap();
             #[cfg(windows)]
-            let mut stream = transport::windows::connect_to(&label).await.unwrap();
+            let mut stream = transport::windows::connect_to(&label, false).await.unwrap();
             codec::write(&mut stream, &Request::Ping).await.unwrap();
             assert!(matches!(
                 codec::read::<_, Response>(&mut stream).await.unwrap(),
@@ -227,6 +213,30 @@ mod tests {
             Response::Pong { .. }
         ));
         assert!(handler.handle(Request::Status).await.is_error());
+    }
+
+    #[tokio::test]
+    async fn cancellation_releases_a_blocked_subscriber() {
+        let (events, receiver) = broadcast::channel(1);
+        let (mut writer, _reader) = tokio::io::duplex(1);
+        events
+            .send(Event::Log {
+                level: crate::schema::LogLevel::Info,
+                message: "no reader".into(),
+            })
+            .expect("subscriber");
+        let cancel = CancellationToken::new();
+        let stream = stream_events(&mut writer, receiver, cancel.clone());
+        tokio::pin!(stream);
+        tokio::select! {
+            biased;
+            result = &mut stream => panic!("write should be blocked: {result:?}"),
+            () = tokio::task::yield_now() => cancel.cancel(),
+        }
+        timeout(Duration::from_secs(1), stream)
+            .await
+            .expect("cancelled write")
+            .expect("clean shutdown");
     }
 
     #[tokio::test]

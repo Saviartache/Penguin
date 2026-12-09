@@ -1,32 +1,50 @@
-//! Ограниченное по времени ожидание готовности службы.
+//! Готовность подтверждается ответом системной службы текущей сборки.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-/// Сколько ждать ответа. launchd откладывает запуск задания после выгрузки прежнего (до 10 с
-/// `ExitTimeOut` и столько же `ThrottleInterval`): за 15 с служба поднималась уже после отказа,
-/// и пароль спрашивали второй раз.
 const READY_WAIT: Duration = Duration::from_secs(30);
 
-/// Ждёт ответа по IPC (на Unix — системной конечной точки).
+/// Одна проверка через системный канал, без пользовательского демона.
+pub fn current_service_ready() -> Result<bool> {
+    let expected = penguin_platform::build_stamp();
+    runtime()?.block_on(async {
+        let ready = penguin_ipc::client::current_service_answers(&expected).await;
+        tracing::info!(ready, "проверка сборки службы");
+        Ok(ready)
+    })
+}
+
+/// Ждёт ответа текущей сборки, включая задержку перезапуска launchd.
 pub fn wait_until_ready() -> Result<()> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .context("could not create readiness runtime")?;
-    runtime.block_on(async {
+    let started = Instant::now();
+    let expected = penguin_platform::build_stamp();
+    let mut attempts = 0u32;
+    let result = runtime()?.block_on(async {
         tokio::time::timeout(READY_WAIT, async {
-            while !penguin_ipc::client::answers_service().await {
+            loop {
+                attempts += 1;
+                if penguin_ipc::client::current_service_answers(&expected).await {
+                    break;
+                }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         })
         .await
-        .with_context(|| {
-            format!(
-                "service did not answer IPC within {} seconds; check the daemon log",
-                READY_WAIT.as_secs()
-            )
-        })
-    })
+    });
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    if result.is_err() {
+        tracing::error!(attempts, elapsed_ms, "служба не подтвердила готовность");
+    } else {
+        tracing::info!(attempts, elapsed_ms, "служба готова");
+    }
+    result.context("текущая сборка службы не ответила за 30 с, проверьте журнал службы")
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("не удалось создать среду проверки службы")
 }

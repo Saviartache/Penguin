@@ -23,6 +23,8 @@ pub mod firewall;
 pub mod instance;
 pub mod interface;
 pub mod leftovers;
+#[cfg(windows)]
+pub mod machine_directory;
 pub mod network_name;
 pub mod privilege;
 pub mod route;

@@ -14,17 +14,21 @@ workspace = true
 [dependencies]
 ipnet.workspace = true
 parking_lot.workspace = true
+tempfile = "3"
 thiserror.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+dirs-sys = "0.5"
+penguin-core = { workspace = true, features = ["wintun"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_System_Threading",
-    "Win32_System_Registry",
+    "Win32_Storage_FileSystem",
     "Win32_NetworkManagement_WindowsFilteringPlatform",
     "Win32_NetworkManagement_WindowsFirewall",
     "Win32_System_Com",
@@ -55,4 +59,4 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 ] }
 
 [dev-dependencies]
-tempfile = "3"
+penguin-core = { workspace = true, features = ["wintun"] }

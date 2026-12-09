@@ -11,9 +11,13 @@ description = "Общие доменные типы Penguin"
 [lints]
 workspace = true
 
+[features]
+wintun = ["dep:sha2"]
+
 [dependencies]
 # Без фичи: доменные типы сериализуют и `config`, и `ipc`.
 serde.workspace = true
+sha2 = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]

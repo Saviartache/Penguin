@@ -13,13 +13,12 @@ pub mod service;
 
 use anyhow::{Context, Result};
 
-pub use penguin_ipc::current_user_id;
-pub use preparation::prepare_service;
-pub use readiness::wait_until_ready;
+pub use penguin_ipc::{approved_controller_sid, current_controller_sid, current_user_id};
+pub use preparation::{prepare_machine_directories, prepare_service};
+pub use readiness::{current_service_ready, wait_until_ready};
 
-/// Ставит службу и заводит общий каталог настроек.
+/// Регистрирует службу после [`prepare_service`].
 pub fn install() -> Result<()> {
-    prepare_service(None, None)?;
     let executable = std::env::current_exe().context("не удалось узнать свой путь")?;
     // Служба хранит путь как есть; ссылка из поставки ломалась бы при пересборке
     let executable = executable.canonicalize().unwrap_or(executable);

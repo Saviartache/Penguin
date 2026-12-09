@@ -1,38 +1,15 @@
-//! Демонизация и сигналы.
-//!
-//! Остаётся на переднем плане: запуском управляют systemd и launchd.
-//!
-//! # Куда пишется журнал
-//!
-//! В файл, а не в стандартный поток: launchd без `StandardErrorPath` его
-//! теряет. Файл общий для всех систем.
+//! Запуск под управлением systemd и launchd.
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
-use penguin_config::Paths;
+use anyhow::Result;
+
+use super::paths::service_paths;
 
 /// Запускает демона под управлением systemd или launchd.
 pub fn run(config_dir: Option<PathBuf>) -> Result<()> {
-    // Журнал раньше всего, чтобы ловить ошибки сборки
     let paths = service_paths(config_dir)?;
-    crate::logging::init_file(paths.data_dir(), false);
-
-    let result = crate::runtime::run_blocking_paths(Some(paths));
-    if let Err(err) = &result {
-        tracing::error!(error = %format_args!("{err:#}"), "system service failed");
-    }
-    result
-}
-
-fn service_paths(config_dir: Option<PathBuf>) -> Result<Paths> {
-    let machine = Paths::machine().context("machine configuration paths are unavailable")?;
-    if let Some(dir) = config_dir
-        && dir != machine.config_dir()
-    {
-        return Ok(Paths::rooted(dir));
-    }
-    Ok(machine)
+    crate::runtime::run_blocking_paths(Some(paths))
 }
 
 #[cfg(test)]

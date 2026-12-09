@@ -8,25 +8,46 @@
 
 use std::ffi::c_void;
 use std::io;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::IntoRawHandle;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::windows::named_pipe::{
-    ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
-};
+use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer, ServerOptions};
 use windows::Win32::Foundation::{FALSE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows::Win32::Storage::FileSystem::{
+    FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_WRITE_DATA, SECURITY_IDENTIFICATION,
+};
 use windows::core::PCWSTR;
 
 use crate::error::{IpcError, IpcResult};
 
-/// SY и BA — всё, IU (вошедший пользователь) — только чтение и запись.
-const CHANNEL_SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
+#[path = "windows_security.rs"]
+mod security;
+
+pub(crate) use security::current_sid;
+
+// GENERIC_WRITE включает FILE_CREATE_PIPE_INSTANCE. Клиенту нужен только WRITE_DATA.
+const CLIENT_RIGHTS: u32 = FILE_GENERIC_READ.0 | FILE_WRITE_DATA.0;
+
+fn channel_sddl(owner: &str, controller: Option<&str>) -> IpcResult<String> {
+    let mut sddl = format!("O:{owner}D:P(A;;GA;;;SY)(A;;GA;;;BA)");
+    if owner != security::SYSTEM_SID {
+        sddl.push_str(&format!("(A;;GA;;;{owner})"));
+    } else if let Some(sid) = controller {
+        if !penguin_core::identity::valid_controller_sid(sid) {
+            return Err(IpcError::InvalidController("invalid controller SID"));
+        }
+        sddl.push_str(&format!("(A;;0x{CLIENT_RIGHTS:x};;;{sid})"));
+    }
+    Ok(sddl)
+}
 
 /// `ERROR_PIPE_BUSY`: все экземпляры канала заняты.
 const PIPE_BUSY: i32 = 231;
@@ -78,7 +99,13 @@ impl Listener {
     /// Занимает имя канала; `AlreadyRunning`, если оно уже занято.
     pub(crate) fn bind(name: &str) -> IpcResult<Self> {
         let path = pipe_path(name);
-        let descriptor = Descriptor::new(CHANNEL_SDDL)?;
+        let owner = current_sid()?;
+        let controller = if owner == security::SYSTEM_SID && name == super::CHANNEL_NAME {
+            crate::controller::approved()?
+        } else {
+            None
+        };
+        let descriptor = Descriptor::new(&channel_sddl(&owner, controller.as_deref())?)?;
         let next = instance(&path, &descriptor, true).map_err(|e| match e.kind() {
             // Чужой канал с тем же именем даёт «отказано в доступе», а не «занято».
             io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied => IpcError::AlreadyRunning,
@@ -120,11 +147,11 @@ fn instance(path: &str, descriptor: &Descriptor, first: bool) -> io::Result<Name
 }
 
 /// Открывает канал клиентом, пережидая занятость экземпляров не дольше [`BUSY_WAIT`].
-pub(crate) async fn connect_to(name: &str) -> io::Result<Stream> {
+pub(crate) async fn connect_to(name: &str, service_only: bool) -> io::Result<Stream> {
     let path = pipe_path(name);
     let deadline = tokio::time::Instant::now() + BUSY_WAIT;
     loop {
-        match ClientOptions::new().open(&path) {
+        match open_client(&path, service_only) {
             Err(e)
                 if e.raw_os_error() == Some(PIPE_BUSY)
                     && tokio::time::Instant::now() < deadline =>
@@ -134,6 +161,17 @@ pub(crate) async fn connect_to(name: &str) -> io::Result<Stream> {
             other => return other.map(Stream::Client),
         }
     }
+}
+
+fn open_client(path: &str, service_only: bool) -> io::Result<NamedPipeClient> {
+    let pipe = std::fs::OpenOptions::new()
+        .access_mode(CLIENT_RIGHTS)
+        .custom_flags(FILE_FLAG_OVERLAPPED.0)
+        .security_qos_flags(SECURITY_IDENTIFICATION.0)
+        .open(path)?;
+    security::check_owner(&pipe, service_only)?;
+    // SAFETY: передаём единственный дескриптор с FILE_FLAG_OVERLAPPED.
+    unsafe { NamedPipeClient::from_raw_handle(pipe.into_raw_handle()) }
 }
 
 /// Соединение с любой из сторон канала.
@@ -191,11 +229,13 @@ pub fn listen() -> IpcResult<Listener> {
 
 /// Подключается к службе.
 pub async fn connect_service() -> IpcResult<Stream> {
-    super::connect().await
+    connect_to(super::CHANNEL_NAME, true)
+        .await
+        .map_err(super::classify)
 }
 
 pub(super) async fn connect() -> IpcResult<Stream> {
-    connect_to(super::CHANNEL_NAME)
+    connect_to(super::CHANNEL_NAME, false)
         .await
         .map_err(super::classify)
 }
@@ -205,28 +245,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn descriptor_is_accepted_by_windows() {
-        Descriptor::new(CHANNEL_SDDL).expect("дескриптор разбирается");
-    }
+    fn only_approved_user_gets_client_access_without_creating_instances() {
+        use windows::Win32::Storage::FileSystem::FILE_CREATE_PIPE_INSTANCE;
 
-    #[test]
-    fn descriptor_grants_the_interactive_user_only_read_write() {
-        assert!(CHANNEL_SDDL.contains("(A;;GRGW;;;IU)"));
+        let sid = "S-1-5-21-1-2-3-1001";
+        let sddl = channel_sddl(security::SYSTEM_SID, Some(sid)).expect("SID");
+        Descriptor::new(&sddl).expect("дескриптор разбирается");
+        assert!(sddl.contains("(A;;GA;;;SY)(A;;GA;;;BA)"));
+        assert!(sddl.contains(&format!("(A;;0x{CLIENT_RIGHTS:x};;;{sid})")));
+        assert_eq!(CLIENT_RIGHTS & FILE_CREATE_PIPE_INSTANCE.0, 0);
+        assert!(!sddl.contains(";;;IU)"));
+        assert!(!sddl.contains(";;;WD)"));
+        assert!(channel_sddl(security::SYSTEM_SID, Some("WD")).is_err());
         assert!(
-            !CHANNEL_SDDL.contains("(A;;GA;;;IU)"),
-            "пользователю дан полный доступ"
+            !channel_sddl(security::SYSTEM_SID, None)
+                .unwrap()
+                .contains(sid)
         );
     }
 
-    #[test]
-    fn descriptor_grants_system_and_admins_full_access() {
-        assert!(CHANNEL_SDDL.contains("(A;;GA;;;SY)"));
-        assert!(CHANNEL_SDDL.contains("(A;;GA;;;BA)"));
-    }
-
-    #[test]
-    fn descriptor_does_not_grant_everyone() {
-        assert!(!CHANNEL_SDDL.contains(";;WD)"), "доступ открыт всем");
+    #[tokio::test]
+    async fn a_foreground_pipe_cannot_pose_as_local_system() {
+        if current_sid().expect("user") == security::SYSTEM_SID {
+            return;
+        }
+        let name = format!("penguin-service-owner-test-{}", std::process::id());
+        let _listener = Listener::bind(&name).expect("local pipe");
+        let denied = connect_to(&name, true).await;
+        assert!(denied.is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied));
     }
 
     #[tokio::test]
@@ -237,7 +283,7 @@ mod tests {
             Listener::bind(&name),
             Err(IpcError::AlreadyRunning)
         ));
-        let (connected, accepted) = tokio::join!(connect_to(&name), listener.accept());
+        let (connected, accepted) = tokio::join!(connect_to(&name, false), listener.accept());
         assert!(connected.is_ok());
         assert!(accepted.is_ok());
     }

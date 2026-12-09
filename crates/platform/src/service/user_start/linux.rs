@@ -1,6 +1,5 @@
 //! Linux: запуск разрешает правило polkit; `systemctl` просит systemd через D-Bus.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use nix::unistd::{Uid, User};
@@ -9,10 +8,11 @@ use super::polkit::{RULE_PATH, RULES_DIR, rule_for};
 use crate::command;
 use crate::error::{PlatformError, PlatformResult};
 use crate::service::linux::SYSTEMCTL;
-use crate::service::stage::at;
+use crate::service::stage;
 use crate::service::systemd::UNIT;
 
-pub(super) fn allow(controller_uid: Option<u32>) -> PlatformResult<()> {
+/// Разрешает запуск контроллеру через polkit.
+pub fn allow(controller_uid: Option<u32>) -> PlatformResult<()> {
     let Some(uid) = controller_uid else {
         return Ok(());
     };
@@ -25,28 +25,41 @@ pub(super) fn allow(controller_uid: Option<u32>) -> PlatformResult<()> {
         PlatformError::Service("имя пользователя не годится для правила polkit".to_owned())
     })?;
 
-    let path = Path::new(RULE_PATH);
-    let temporary = path.with_extension("new");
-    std::fs::write(&temporary, rule).map_err(|err| at(&temporary, &err))?;
-    std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o644))
-        .map_err(|err| at(&temporary, &err))?;
-    std::fs::rename(&temporary, path).map_err(|err| at(path, &err))
+    stage::write_description(Path::new(RULE_PATH), &rule)?;
+    tracing::info!("правило запуска polkit установлено");
+    Ok(())
 }
 
-pub(super) fn request() -> PlatformResult<()> {
-    let granted = user_name(Uid::effective().as_raw())
-        .ok()
-        .and_then(|name| rule_for(&name))
-        .is_some_and(|rule| std::fs::read_to_string(RULE_PATH).is_ok_and(|text| text == rule));
-    if !granted {
-        return Err(PlatformError::PermissionDenied(
-            "запуск службы без пароля не разрешён".to_owned(),
-        ));
+pub(in crate::service) fn revoke() -> PlatformResult<()> {
+    match std::fs::remove_file(RULE_PATH) {
+        Ok(()) => tracing::info!("правило запуска polkit удалено"),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
     }
-    // Вопрос о пароле здесь значил бы, что правило не сработало.
+    Ok(())
+}
+
+/// Запускает через systemd без запроса пароля.
+pub fn request() -> PlatformResult<()> {
+    // Правила polkit могут быть недоступны на чтение пользователю.
     command::run(SYSTEMCTL, &["--no-ask-password", "start", UNIT])
         .map(|_| ())
-        .map_err(|err| err.into_error(PlatformError::Service, "запуск службы"))
+        .map_err(|err| {
+            tracing::warn!(code = err.code(), "не удалось запустить службу без пароля");
+            if err.code().is_some() && !has_grant() {
+                return PlatformError::PermissionDenied(
+                    "нет подтверждённого правила запуска polkit".into(),
+                );
+            }
+            err.into_error(PlatformError::Service, "запуск службы")
+        })
+}
+
+fn has_grant() -> bool {
+    user_name(Uid::effective().as_raw())
+        .ok()
+        .and_then(|name| rule_for(&name))
+        .is_some_and(|rule| std::fs::read_to_string(RULE_PATH).is_ok_and(|text| text == rule))
 }
 
 fn user_name(uid: u32) -> PlatformResult<String> {

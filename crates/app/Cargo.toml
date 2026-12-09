@@ -25,7 +25,7 @@ penguin-daemon.workspace = true
 penguin-gui.workspace = true
 
 anyhow.workspace = true
-tracing-subscriber.workspace = true
+tracing.workspace = true
 
 # Иконка `penguin.exe`: ресурс собирает `build.rs`.
 #
@@ -43,3 +43,7 @@ winresource = { version = "0.1", default-features = false }
 # Только ради подключения к консоли родителя: повышение прав живёт в
 # `platform`, у которого это и есть работа.
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[dev-dependencies]
+tempfile = "3"
+serde_json.workspace = true

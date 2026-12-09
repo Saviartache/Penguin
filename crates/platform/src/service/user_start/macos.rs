@@ -8,7 +8,8 @@ use crate::error::{PlatformError, PlatformResult};
 use crate::service::launchd::{START_DIR, START_REQUEST};
 use crate::service::stage::at;
 
-pub(super) fn allow(controller_uid: Option<u32>) -> PlatformResult<()> {
+/// Даёт контроллеру доступ к файлу запроса launchd.
+pub fn allow(controller_uid: Option<u32>) -> PlatformResult<()> {
     let Some(uid) = controller_uid else {
         return Ok(());
     };
@@ -18,13 +19,18 @@ pub(super) fn allow(controller_uid: Option<u32>) -> PlatformResult<()> {
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(err) => return Err(at(directory, &err)),
     }
-    // Родитель принадлежит root: подменить каталог пользователь не может.
+    if !directory.symlink_metadata()?.is_dir() {
+        return Err(PlatformError::Service(
+            "небезопасный каталог запуска".into(),
+        ));
+    }
     std::os::unix::fs::chown(directory, Some(uid), None).map_err(|err| at(directory, &err))?;
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
         .map_err(|err| at(directory, &err))
 }
 
-pub(super) fn request() -> PlatformResult<()> {
+/// Просит launchd запустить службу.
+pub fn request() -> PlatformResult<()> {
     // Запрос видит только загруженное задание; загрузить его может лишь администратор.
     if !crate::service::macos::loaded()? {
         return Err(PlatformError::PermissionDenied(
@@ -52,7 +58,8 @@ pub(super) fn request() -> PlatformResult<()> {
     }
 }
 
-pub(super) fn withdraw() -> PlatformResult<()> {
+/// Снимает запрос перед штатным выходом службы.
+pub fn withdraw() -> PlatformResult<()> {
     match std::fs::remove_file(START_REQUEST) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),

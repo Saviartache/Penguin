@@ -15,6 +15,10 @@ pub enum TunError {
     )]
     DriverMissing(String),
 
+    /// Подлинность DLL не подтверждена.
+    #[error("неверная библиотека Wintun, восстановите оригинальную поставку Penguin")]
+    InvalidDriver,
+
     /// Модуля `tun` нет в ядре (Linux).
     #[error("модуль ядра `tun` не загружен: `sudo modprobe tun`")]
     TunModuleMissing,
@@ -68,6 +72,7 @@ impl TunError {
         matches!(
             self,
             Self::DriverMissing(_)
+                | Self::InvalidDriver
                 | Self::TunModuleMissing
                 | Self::PermissionDenied
                 | Self::Unsupported
@@ -98,6 +103,7 @@ mod tests {
     #[test]
     fn user_fixable_errors_are_not_retried() {
         assert!(TunError::driver_missing(std::path::Path::new("C:/penguin")).needs_user_action());
+        assert!(TunError::InvalidDriver.needs_user_action());
         assert!(TunError::TunModuleMissing.needs_user_action());
         assert!(TunError::PermissionDenied.needs_user_action());
         assert!(!TunError::Closed.needs_user_action());

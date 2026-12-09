@@ -9,6 +9,22 @@ use windows::Win32::Graphics::Gdi::{
 
 use crate::{PlatformError, PlatformResult};
 
+/// Объясняет отказ до создания окна и загрузки графических библиотек.
+pub fn show_elevated_warning() {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};
+    use windows::core::w;
+
+    // SAFETY: системный диалог, обе строки статические и завершены нулём.
+    unsafe {
+        MessageBoxW(
+            None,
+            w!("Откройте Penguin без повышения прав. Программа сама запросит права для службы."),
+            w!("Penguin"),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
+
 /// Рабочая область текущего монитора: `(x, y, ширина, высота)` в физических пикселах.
 pub fn work_area(window: isize) -> PlatformResult<(i32, i32, u32, u32)> {
     let mut info = MONITORINFO {
