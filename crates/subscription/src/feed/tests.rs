@@ -7,6 +7,44 @@ const ID: &str = "https-test";
 const UUID: &str = "b831381d-6324-4d53-ad4f-8cda48b30811";
 const KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
 
+#[test]
+fn mihomo_yaml_and_xray_import_the_same_reality_server() {
+    let yaml = format!(
+        r#"mixed-port: 7890
+proxies:
+  - {{name: Ignored, type: trojan, server: unrelated.example, port: 443}}
+  - name: "🇳🇱 Нидерланды"
+    type: vless
+    server: vpn.example
+    port: 443
+    uuid: {UUID}
+    network: tcp
+    flow: xtls-rprx-vision
+    tls: true
+    servername: www.example.org
+    client-fingerprint: firefox
+    reality-opts: {{public-key: {KEY}, short-id: ab12}}
+rules: [MATCH,DIRECT]
+"#
+    );
+    let expected = parse(config().to_string().as_bytes(), ID).expect("Xray");
+    let (servers, json) = parse_with_format(yaml.as_bytes(), ID).expect("Mihomo");
+    assert_eq!(servers, expected);
+    assert!(!json);
+    let encoded = base64::encode(yaml.as_bytes());
+    assert_eq!(parse(encoded.as_bytes(), ID).unwrap(), expected);
+    for bad in [
+        yaml.replace("tls: true", "tls: false"),
+        yaml.replace("port: 443", "port: 65536"),
+        yaml.replace("network: tcp", "network: grpc"),
+        yaml.replace("short-id: ab12", "short-id: xyz"),
+        yaml.replace(KEY, "secret"),
+        format!("{yaml}\nproxies: []"),
+    ] {
+        assert!(parse(bad.as_bytes(), ID).is_err());
+    }
+}
+
 // Синтетический ответ Xray, без данных реальной подписки.
 fn config() -> Value {
     json!({

@@ -7,7 +7,7 @@ use penguin_core::base64;
 use sha2::{Digest, Sha256};
 
 use super::node::Node;
-use super::{link, xray};
+use super::{link, mihomo, xray};
 
 /// Предел сетевого ответа до разбора и декодирования base64.
 pub const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
@@ -38,7 +38,7 @@ fn hash(text: &str) -> u128 {
     u128::from_be_bytes(bytes)
 }
 
-/// Разбирает JSON Xray или список ссылок, в том числе в обёртке base64.
+/// Разбирает JSON Xray, YAML Mihomo или список ссылок, в том числе в обёртке base64.
 /// Пустой и повреждённый ответы не заменяют предыдущий набор серверов.
 pub fn parse(body: &[u8], id: &str) -> Result<Vec<Profile>, FeedError> {
     parse_with_format(body, id).map(|(profiles, _)| profiles)
@@ -54,7 +54,7 @@ pub fn parse_with_format(body: &[u8], id: &str) -> Result<(Vec<Profile>, bool), 
     }
     let mut text = utf8(body)?;
     let decoded;
-    if !text.starts_with(['[', '{']) && !text.contains("://") {
+    if !text.starts_with(['[', '{']) && !text.contains(':') {
         let compact: String = text.split_ascii_whitespace().collect();
         decoded = base64::decode(&compact).map_err(|_| FeedError::Invalid)?;
         text = utf8(&decoded)?;
@@ -68,6 +68,8 @@ pub fn parse_with_format(body: &[u8], id: &str) -> Result<(Vec<Profile>, bool), 
     let is_json = text.starts_with(['[', '{']);
     if is_json {
         xray::read(text, &mut feed)?;
+    } else if mihomo::has_proxies(text) {
+        mihomo::read(text, &mut feed)?;
     } else {
         link::read(text, &mut feed)?;
     }

@@ -1,6 +1,7 @@
 //! Импорт управляемых профилей из ответов HTTPS-подписки.
 
 mod link;
+mod mihomo;
 mod node;
 mod parse;
 mod xray;
