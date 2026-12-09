@@ -1,0 +1,103 @@
+use penguin_config::schema::outbound::RawOutbound;
+use penguin_config::schema::profile::Profile;
+use penguin_core::state::TunnelState;
+
+use super::*;
+
+fn profile(id: &str, group: &str) -> Profile {
+    let mut profile = Profile::new(id, id, RawOutbound::new("vless", serde_json::json!({})));
+    profile.subscription = Some(group.to_owned());
+    profile
+}
+
+fn app() -> App {
+    let mut app = App::online_for_test();
+    let config = &mut app.state_mut().config;
+    config.profiles = vec![profile("de", "https-a"), profile("nl", "https-b")];
+    for group in ["https-a", "https-b"] {
+        config.set_subscription(
+            group.into(),
+            SubscriptionSettings {
+                auto_update: false,
+                ..Default::default()
+            },
+        );
+    }
+    app
+}
+
+#[test]
+fn global_autoconnect_waits_for_the_opening_refresh_and_uses_cache_on_error() {
+    let mut app = app();
+    let config = &mut app.state_mut().config;
+    config.app.autoconnect = true;
+    let settings = config.subscriptions.get_mut("https-a").expect("group");
+    settings.update_on_open = true;
+    settings.ping_on_open = true;
+    assert_eq!(startup(&mut app).units(), 1);
+    assert!(app.state().connection.autoconnected);
+    assert!(app.state().servers.probe.current().is_none());
+    assert_eq!(startup(&mut app).units(), 0);
+    assert_eq!(refreshed(&mut app, 1, Err("offline".into())).units(), 2);
+    assert_eq!(app.state().servers.probe.current(), Some("de"));
+    assert!(app.state().connection.reload.is_none());
+    assert_eq!(app.state().config.profiles.len(), 2);
+}
+
+#[test]
+fn removal_waits_for_service_confirmation_before_forgetting_the_key() {
+    for accepted in [true, false] {
+        let mut app = app();
+        let id = String::from("https-a");
+        assert_eq!(remove(&mut app, id.clone()).units(), 0);
+        app.state_mut().servers.confirm_subscription = Some(id.clone());
+        let _ = remove(&mut app, id.clone());
+        assert!(!app.state().servers.sync.forgetting);
+        assert!(!exists(app.state(), &id));
+        assert!(exists(app.state(), "https-b"));
+        let result = if accepted {
+            Ok(())
+        } else {
+            Err("error".into())
+        };
+        let _ = commands::saved(&mut app, result);
+        assert_eq!(app.state().servers.sync.forgetting, accepted);
+        if accepted {
+            let _ = forgotten(&mut app, Ok(()));
+            assert!(app.state().servers.subscription_notice.is_some());
+        }
+        assert!(!app.state().servers.subscription_busy);
+    }
+}
+
+#[test]
+fn an_in_use_group_stays_intact() {
+    let mut app = app();
+    let id = String::from("https-a");
+    let state = app.state_mut();
+    state.connection.set_tunnel(TunnelState::Connecting {
+        profile: "de".into(),
+    });
+    state.servers.confirm_subscription = Some(id.clone());
+    let _ = remove(&mut app, id.clone());
+    assert!(exists(app.state(), &id));
+    assert!(app.state().writing.is_none());
+    assert!(app.state().servers.subscription_error.is_some());
+}
+
+#[test]
+fn cancelled_import_cannot_overwrite_the_next_request() {
+    let mut app = app();
+    let _ = open(&mut app, None);
+    app.state_mut().servers.subscription_key = "https://example.org/private".into();
+    let _ = submit(&mut app);
+    let _ = close(&mut app);
+    assert!(app.state().servers.subscription_key.is_empty());
+    let _ = update(&mut app, "https-b".into());
+    let _ = refreshed(&mut app, 1, Err("late".into()));
+    assert!(app.state().servers.subscription_busy);
+    assert!(app.state().servers.subscription_error.is_none());
+    let _ = refreshed(&mut app, 2, Err("failure".into()));
+    assert!(!app.state().servers.subscription_busy);
+    assert_eq!(app.state().config.profiles.len(), 2);
+}

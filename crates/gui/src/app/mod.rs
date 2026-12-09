@@ -5,6 +5,7 @@ pub mod countries;
 pub mod message;
 mod placement;
 pub mod probe_queue;
+pub(crate) mod schedule;
 pub mod state;
 pub mod update;
 

@@ -125,6 +125,56 @@ pub struct Strings {
     pub subscription: &'static str,
     /// Подсказка в поле ключа подписки.
     pub subscription_key_hint: &'static str,
+    /// Самостоятельная форма добавления группы.
+    pub subscription_add: &'static str,
+    /// Настройки существующей группы.
+    pub subscription_settings: &'static str,
+    /// Предупреждение перед удалением всей группы.
+    pub subscription_confirm: &'static str,
+    /// Фоновая работа с источником.
+    pub subscription_busy: &'static str,
+    /// Проверка параметров подписки.
+    pub subscription_invalid: &'static str,
+    /// Сервер используется тоннелем или правилом.
+    pub subscription_in_use: &'static str,
+    /// Удаление подтверждено.
+    pub subscription_removed: &'static str,
+    /// Истекло время запроса.
+    pub subscription_timeout: &'static str,
+    /// Отправка идентификатора устройства.
+    pub subscription_hwid: &'static str,
+    /// Предупреждение о передаче данных провайдеру.
+    pub subscription_privacy: &'static str,
+    /// Отправка идентификатора в cookie.
+    pub subscription_cookie: &'static str,
+    /// Тайм-аут в секундах.
+    pub subscription_seconds: &'static str,
+    /// Обновление по таймеру.
+    pub subscription_auto: &'static str,
+    /// Интервал в часах.
+    pub subscription_hours: &'static str,
+    /// Использовать интервал, полученный с сервера подписки.
+    pub subscription_provider_interval: &'static str,
+    /// Краткий заголовок уведомления о завершённой синхронизации.
+    pub subscription_notified: &'static str,
+    /// Уведомлять о результате.
+    pub subscription_notify: &'static str,
+    /// Обновление при запуске.
+    pub subscription_on_open: &'static str,
+    /// Проверка задержки при запуске.
+    pub subscription_ping: &'static str,
+    /// Подключение при запуске.
+    pub subscription_connect: &'static str,
+    /// Настройки отображения группы.
+    pub subscription_view: &'static str,
+    /// Скрыть адреса и редактор серверов.
+    pub subscription_hide: &'static str,
+    /// Разрешить сворачивать группу.
+    pub subscription_collapse: &'static str,
+    /// Порядок серверов в группе.
+    pub subscription_sort: &'static str,
+    /// Порядок источника, по задержке, по имени.
+    pub subscription_orders: [&'static str; 3],
     /// Кнопка «обновить по подписке».
     pub subscription_refresh: &'static str,
     /// Журнал: подписка обновлена (дальше число серверов).
@@ -695,6 +745,33 @@ mod tests {
                 table.protocols_tcp,
                 table.subscription,
                 table.subscription_key_hint,
+                table.subscription_add,
+                table.subscription_settings,
+                table.subscription_confirm,
+                table.subscription_busy,
+                table.subscription_invalid,
+                table.subscription_in_use,
+                table.subscription_removed,
+                table.subscription_timeout,
+                table.subscription_hwid,
+                table.subscription_privacy,
+                table.subscription_cookie,
+                table.subscription_seconds,
+                table.subscription_auto,
+                table.subscription_hours,
+                table.subscription_provider_interval,
+                table.subscription_notified,
+                table.subscription_notify,
+                table.subscription_on_open,
+                table.subscription_ping,
+                table.subscription_connect,
+                table.subscription_view,
+                table.subscription_hide,
+                table.subscription_collapse,
+                table.subscription_sort,
+                table.subscription_orders[0],
+                table.subscription_orders[1],
+                table.subscription_orders[2],
                 table.subscription_refresh,
                 table.subscription_updated,
                 table.subscription_failed,

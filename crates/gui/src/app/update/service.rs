@@ -82,6 +82,7 @@ pub(super) fn close(app: &mut App) -> Task<Message> {
     }
     connection.stopping = true;
     connection.reload = None;
+    state.servers.sync.running = None;
     connection.push_log(LogLevel::Info, crate::i18n::s().service_stopping.to_owned());
     if state.writing.is_some() {
         tracing::info!("ожидание записи настроек перед выходом");
@@ -92,7 +93,7 @@ pub(super) fn close(app: &mut App) -> Task<Message> {
 
 pub(super) fn finish_close(app: &App) -> Task<Message> {
     let connection = &app.state().connection;
-    if connection.starting || app.state().writing.is_some() {
+    if connection.starting || app.state().writing.is_some() || app.state().servers.sync.forgetting {
         Task::none()
     } else if connection.online {
         shutdown()

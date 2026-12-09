@@ -34,6 +34,7 @@ pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
             app.state_mut().connection.starting = false;
             let status = handle_response(app, Response::Status(status));
             let config = handle_response(app, Response::Config(config));
+            let startup = super::subscriptions::startup(app);
             let autoconnect = if take_autoconnect(app.state_mut()) {
                 tracing::info!("автоподключение при запуске");
                 connect(app)
@@ -43,6 +44,7 @@ pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
             Task::batch([
                 status,
                 config,
+                startup,
                 autoconnect,
                 super::release::startup_check(app),
             ])
@@ -248,6 +250,7 @@ pub fn handle_home(app: &mut App, message: HomeMessage) -> Task<Message> {
 fn toggle_connection(app: &mut App) -> Task<Message> {
     {
         let state = app.state_mut();
+        state.servers.sync.connect = None;
         let connection = &mut state.connection;
         if connection.is_busy_with_service() {
             return Task::none();
@@ -265,7 +268,7 @@ fn toggle_connection(app: &mut App) -> Task<Message> {
             }
             if !connection.tunnel.is_active()
                 && !connection.tunnel.is_busy()
-                && let Some(profile) = state.config.active().filter(|p| !p.is_managed())
+                && let Some(profile) = state.config.active().filter(|p| !reload_needed(p))
             {
                 pending.connect = Some(profile.id.clone());
                 connection.set_tunnel(TunnelState::Connecting {
@@ -290,9 +293,12 @@ fn toggle_connection(app: &mut App) -> Task<Message> {
 /// Подключение: у профиля из подписки сперва обновляем конфиг (как Reload API
 /// у Amnezia), иначе он протухает — сервер отбраковывает давно не виденное
 /// устройство. Обновление делает отдельный процесс (`AGENTS.md` §1.8).
-fn connect(app: &mut App) -> Task<Message> {
+pub(super) fn connect(app: &mut App) -> Task<Message> {
     // Управляемый профиль: обновить перед подключением только его локацию.
     let managed = app.state().config.active().and_then(|profile| {
+        if !reload_needed(profile) {
+            return None;
+        }
         let sub = profile.subscription.clone()?;
         // Идентификатор профиля — `<подписка>-<страна>`; страна — хвост.
         let country = profile
@@ -320,6 +326,13 @@ fn connect(app: &mut App) -> Task<Message> {
         }
         None => request(Request::Connect { profile: None }),
     }
+}
+
+fn reload_needed(profile: &penguin_config::schema::profile::Profile) -> bool {
+    profile
+        .subscription
+        .as_ref()
+        .is_some_and(|id| id.starts_with("amnezia-"))
 }
 
 /// Конфиг подписки обновлён перед подключением — или не достучались до шлюза.

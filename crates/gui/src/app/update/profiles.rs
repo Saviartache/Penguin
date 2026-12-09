@@ -106,12 +106,46 @@ pub fn handle(app: &mut App, message: ServersMessage) -> Task<Message> {
             close_wireguard(app);
             Task::none()
         }
+        ServersMessage::SubscriptionOpen(id) => super::subscriptions::open(app, id),
+        ServersMessage::SubscriptionClose => super::subscriptions::close(app),
         ServersMessage::SubscriptionKeyChanged(value) => {
             app.state_mut().servers.subscription_key = value;
             Task::none()
         }
-        ServersMessage::SubscriptionRefresh => subscription_refresh(app),
-        ServersMessage::SubscriptionRefreshed(result) => subscription_refreshed(app, result),
+        ServersMessage::SubscriptionChanged(settings) => {
+            if let Some(editor) = &mut app.state_mut().servers.subscription_editor {
+                editor.settings = *settings;
+            }
+            Task::none()
+        }
+        ServersMessage::SubscriptionSubmit => super::subscriptions::submit(app),
+        ServersMessage::SubscriptionUpdate(id) => super::subscriptions::update(app, id),
+        ServersMessage::SubscriptionToggle(id) => {
+            let groups = &mut app.state_mut().servers.collapsed;
+            if !groups.remove(&id) {
+                groups.insert(id);
+            }
+            Task::none()
+        }
+        ServersMessage::SubscriptionConfirm(id) => {
+            app.state_mut().servers.confirm_subscription = id;
+            Task::none()
+        }
+        ServersMessage::SubscriptionRemove(id) => super::subscriptions::remove(app, id),
+        ServersMessage::SubscriptionTick => super::subscriptions::tick(app),
+        ServersMessage::SubscriptionRefreshed(serial, result) => {
+            super::subscriptions::refreshed(app, serial, result)
+        }
+        ServersMessage::SubscriptionForgotten(result) => {
+            super::subscriptions::forgotten(app, result)
+        }
+        ServersMessage::SubscriptionDismiss(serial) => {
+            let servers = &mut app.state_mut().servers;
+            if servers.sync.notice == serial {
+                servers.subscription_notice = None;
+            }
+            Task::none()
+        }
         ServersMessage::CountriesLocated(asked, result) => countries_located(app, &asked, result),
         ServersMessage::I2pdSent(result) => {
             let state = app.state_mut();
@@ -272,48 +306,6 @@ async fn read_conf() -> Result<Option<penguin_config::schema::profile::Profile>,
     read.unwrap_or_else(|err| Err(err.to_string()))
 }
 
-/// Просит себя-как-CLI забрать серверы по ключу; пустой ключ ничего не делает.
-fn subscription_refresh(app: &mut App) -> Task<Message> {
-    let key = app.state().servers.subscription_key.trim().to_owned();
-    if key.is_empty() || app.state().servers.subscription_busy {
-        return Task::none();
-    }
-    app.state_mut().servers.subscription_busy = true;
-    Task::perform(crate::subscription::refresh(key), |result| {
-        Message::Servers(ServersMessage::SubscriptionRefreshed(result))
-    })
-}
-
-/// Вливает присланные профили, заменяя управляемые той же подпиской.
-fn subscription_refreshed(
-    app: &mut App,
-    result: Result<Vec<penguin_config::schema::profile::Profile>, String>,
-) -> Task<Message> {
-    app.state_mut().servers.subscription_busy = false;
-    let strings = crate::i18n::s();
-    match result {
-        Ok(profiles) => {
-            let count = profiles.len();
-            app.state_mut().config.merge_subscription(profiles, false);
-            close_wireguard(app);
-            let state = app.state_mut();
-            state.servers.picker = false;
-            state.connection.push_log(
-                LogLevel::Info,
-                format!("{}: {count}", strings.subscription_updated),
-            );
-            save(app)
-        }
-        Err(reason) => {
-            app.state_mut().connection.push_log(
-                LogLevel::Error,
-                format!("{}: {reason}", strings.subscription_failed),
-            );
-            Task::none()
-        }
-    }
-}
-
 /// Просит проверить профиль, на котором стоит очередь.
 ///
 /// Ошибка уходит отдельным сообщением: чужая ошибка прогон не обрывает.
@@ -347,6 +339,7 @@ fn probe_failed(app: &mut App, profile: &str, message: String) -> Task<Message> 
 
 fn select(app: &mut App, id: &str) -> Task<Message> {
     let profile = ProfileId::new(id);
+    app.state_mut().servers.sync.connect = None;
     app.state_mut().config.active_profile = Some(profile.clone());
 
     let reconnect = app.state().connection.tunnel.is_active().then_some(profile);
@@ -378,6 +371,9 @@ fn open_editor(app: &mut App, id: &str) -> Task<Message> {
         return Task::none();
     };
 
+    if app.state().config.hides_server(profile) {
+        return Task::none();
+    }
     let draft = editor::Draft::from_profile(profile);
     let state = app.state_mut();
     state.servers.editor = Some(draft);
@@ -720,9 +716,18 @@ mod tests {
             .config
             .profiles
             .push(managed("old-nl", "amnezia-1"));
-        app.state_mut().servers.subscription_busy = true;
-
-        let _ = subscription_refreshed(&mut app, Ok(vec![managed("new-de", "amnezia-1")]));
+        let _ = super::super::subscriptions::update(&mut app, "amnezia-1".into());
+        let batch = penguin_config::schema::SubscriptionBatch {
+            id: "amnezia-1".into(),
+            partial: false,
+            profiles: vec![managed("new-de", "amnezia-1")],
+            settings: Default::default(),
+        };
+        let _ = handle(
+            &mut app,
+            ServersMessage::SubscriptionRefreshed(1, Ok(Box::new(batch))),
+        );
+        let _ = super::super::commands::saved(&mut app, Ok(()));
 
         let ids: Vec<&str> = app
             .state()
@@ -738,10 +743,15 @@ mod tests {
     #[test]
     fn a_failed_subscription_refresh_clears_the_flag_and_logs() {
         let mut app = app_with_profiles(&[]);
-        app.state_mut().servers.subscription_busy = true;
+        let _ = handle(&mut app, ServersMessage::SubscriptionOpen(None));
+        app.state_mut().servers.subscription_key = "vpn://test".into();
+        let _ = handle(&mut app, ServersMessage::SubscriptionSubmit);
         let before = app.state().connection.log.len();
 
-        let _ = subscription_refreshed(&mut app, Err("шлюз недоступен".to_owned()));
+        let _ = handle(
+            &mut app,
+            ServersMessage::SubscriptionRefreshed(1, Err("шлюз недоступен".to_owned())),
+        );
 
         assert!(!app.state().servers.subscription_busy);
         assert_eq!(app.state().connection.log.len(), before + 1);

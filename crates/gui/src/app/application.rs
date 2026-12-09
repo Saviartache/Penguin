@@ -184,6 +184,12 @@ impl App {
         if !self.state.connection.is_busy_with_service() {
             streams.push(crate::ipc::subscription::events());
         }
+        if self.state.connection.online && !self.state.config.subscriptions.is_empty() {
+            streams.push(
+                iced::time::every(Duration::from_secs(60))
+                    .map(|_| Message::Servers(message::ServersMessage::SubscriptionTick)),
+            );
+        }
 
         let split = &self.state.split_tunnel;
         if split.dragging.is_some() && split.edge.is_some() {

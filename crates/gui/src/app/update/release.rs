@@ -100,7 +100,7 @@ fn installed(app: &mut App, result: Result<PathBuf, String>) -> Task<Message> {
         Ok(executable) => {
             updates.status = UpdateStatus::Restarting;
             app.state_mut().connection.stopping = true;
-            if app.state().writing.is_some() {
+            if app.state().writing.is_some() || app.state().servers.sync.forgetting {
                 app.state_mut().updates.restart_after_save = Some(executable);
                 return Task::none();
             }

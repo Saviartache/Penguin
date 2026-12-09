@@ -266,12 +266,35 @@ pub enum ServersMessage {
     ConfImported(Result<Option<Profile>, String>),
     /// Закрыть окно добавления WireGuard.
     WireguardClosed,
-    /// Изменён ключ подписки в окне добавления WireGuard.
+    /// Открыть новую или существующую подписку.
+    SubscriptionOpen(Option<String>),
+    /// Закрыть форму и отменить загрузку.
+    SubscriptionClose,
+    /// Изменён ключ подписки.
     SubscriptionKeyChanged(String),
-    /// Обновить серверы по ключу подписки.
-    SubscriptionRefresh,
-    /// Подписка обновилась: профили либо причина отказа.
-    SubscriptionRefreshed(Result<Vec<Profile>, String>),
+    /// Изменились параметры в форме.
+    SubscriptionChanged(Box<penguin_config::schema::SubscriptionSettings>),
+    /// Сохранить форму.
+    SubscriptionSubmit,
+    /// Обновить одну группу.
+    SubscriptionUpdate(String),
+    /// Свернуть или развернуть группу.
+    SubscriptionToggle(String),
+    /// Показать или скрыть подтверждение удаления.
+    SubscriptionConfirm(Option<String>),
+    /// Удалить всю группу и источник.
+    SubscriptionRemove(String),
+    /// Проверить расписание.
+    SubscriptionTick,
+    /// Ответ процесса для конкретного поколения запроса.
+    SubscriptionRefreshed(
+        u64,
+        Result<Box<penguin_config::schema::SubscriptionBatch>, String>,
+    ),
+    /// Завершилась очистка данных устройства.
+    SubscriptionForgotten(Result<(), String>),
+    /// Время показа уведомления истекло.
+    SubscriptionDismiss(u64),
     /// Пришли страны серверов: о каких спрашивали и ответ.
     CountriesLocated(
         Vec<String>,

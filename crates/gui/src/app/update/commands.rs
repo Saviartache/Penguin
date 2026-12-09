@@ -94,11 +94,15 @@ pub(super) fn saved(app: &mut App, result: Result<(), String>) -> Task<Message> 
         state.writing = Some(pending);
         return write(state);
     }
-    if let Some(executable) = state.updates.restart_after_save.take() {
+    let subscription = super::subscriptions::saved(app, result.is_ok());
+    let state = app.state_mut();
+    if !state.servers.sync.forgetting
+        && let Some(executable) = state.updates.restart_after_save.take()
+    {
         return super::release::restart_after_save(app, executable);
     }
     if state.connection.stopping {
-        return super::service::finish_close(app);
+        return Task::batch([subscription, super::service::finish_close(app)]);
     }
     if result.is_err() {
         state.dirty |= pending.rules;
@@ -116,11 +120,14 @@ pub(super) fn saved(app: &mut App, result: Result<(), String>) -> Task<Message> 
             .active()
             .is_some_and(|active| active.id == profile)
     {
-        return request(Request::Connect {
-            profile: Some(profile),
-        });
+        return Task::batch([
+            subscription,
+            request(Request::Connect {
+                profile: Some(profile),
+            }),
+        ]);
     }
-    Task::none()
+    subscription
 }
 
 /// Сохраняет весь документ, включая правила.

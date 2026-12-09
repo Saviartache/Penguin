@@ -4,7 +4,9 @@ use iced::{Task, window};
 
 use super::{connection, logs, profiles, release, rules, service, settings};
 use crate::app::App;
-use crate::app::message::{HomeMessage, IpcMessage, Message, UpdateMessage, WindowMessage};
+use crate::app::message::{
+    HomeMessage, IpcMessage, Message, ServersMessage, UpdateMessage, WindowMessage,
+};
 
 /// Разбирает сообщение.
 pub fn handle(app: &mut App, message: Message) -> Task<Message> {
@@ -14,6 +16,7 @@ pub fn handle(app: &mut App, message: Message) -> Task<Message> {
             Message::Window(_)
                 | Message::Frame(_)
                 | Message::Ipc(IpcMessage::Saved(_))
+                | Message::Servers(ServersMessage::SubscriptionForgotten(_))
                 | Message::Home(HomeMessage::ServiceChecked(_))
                 | Message::Update(UpdateMessage::Installed(_))
         )

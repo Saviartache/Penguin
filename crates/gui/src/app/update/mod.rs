@@ -10,6 +10,7 @@ pub mod release;
 pub mod rules;
 mod service;
 pub mod settings;
+mod subscriptions;
 
 pub use commands::{request, save, save_rules};
 pub use dispatch::handle;

@@ -4,14 +4,13 @@
 //! обычную форму; `.conf` — единичный экспорт из Amnezia; подписка — ключ
 //! `vpn://…`, по которому серверы тянутся со шлюза.
 
-use iced::{Alignment, Element};
+use iced::Element;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
-use uikit::tokens::type_scale;
 use uikit::widgets::{ButtonVariant, Modal};
 
 use crate::app::message::{Message, ServersMessage};
 use crate::app::state::State;
-use crate::screens::table::{self, BUTTON_HEIGHT};
+use crate::screens::table::BUTTON_HEIGHT;
 use crate::ui;
 
 /// Ширина окна — как у формы и выбора протокола.
@@ -32,17 +31,18 @@ pub fn view(state: &State) -> Element<'_, Message> {
         from_conf = from_conf.on_press(Message::Servers(ServersMessage::WireguardFromConf));
     }
 
-    let methods = Flex::row()
+    let mut subscription =
+        ui::button(ButtonVariant::Secondary, strings.subscription).h(px(BUTTON_HEIGHT));
+    if !busy {
+        subscription =
+            subscription.on_press(Message::Servers(ServersMessage::SubscriptionOpen(None)));
+    }
+    let body = Flex::row()
+        .w(Size::FILL)
         .push(manual)
         .push(from_conf)
+        .push(subscription)
         .gap(gap::SM)
-        .build();
-
-    let body = Flex::col()
-        .w(Size::FILL)
-        .push_auto(methods)
-        .push_auto(subscription(state))
-        .gap(gap::MD)
         .build();
 
     Modal::new(body)
@@ -52,40 +52,6 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .on_backdrop(Message::Servers(ServersMessage::WireguardClosed))
         .build()
         .into()
-}
-
-/// Строка подписки: ключ `vpn://…` и кнопка обновления.
-fn subscription(state: &State) -> Element<'_, Message> {
-    let strings = crate::i18n::s();
-    let input = table::search(
-        strings.subscription_key_hint,
-        &state.servers.subscription_key,
-        |value| Message::Servers(ServersMessage::SubscriptionKeyChanged(value)),
-    );
-
-    let mut refresh =
-        ui::button(ButtonVariant::Primary, strings.subscription_refresh).h(px(BUTTON_HEIGHT));
-    if !state.servers.subscription_busy && !state.servers.subscription_key.trim().is_empty() {
-        refresh = refresh.on_press(Message::Servers(ServersMessage::SubscriptionRefresh));
-    }
-
-    let row = Flex::row()
-        .push(input)
-        .push_auto(refresh)
-        .gap(gap::SM)
-        .align(Alignment::Center)
-        .build();
-
-    Flex::col()
-        .w(Size::FILL)
-        .push_auto(ui::muted(
-            &state.palette,
-            strings.subscription,
-            type_scale::LEAD,
-        ))
-        .push_auto(row)
-        .gap(gap::XS)
-        .build()
 }
 
 #[cfg(test)]

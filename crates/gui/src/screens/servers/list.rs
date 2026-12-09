@@ -14,6 +14,8 @@ use uikit::layout::{Flex, Sizable, Size, gap, px};
 use uikit::tokens::ink;
 use uikit::widgets::ButtonVariant;
 
+use super::groups::{self, Pings};
+use super::subscription;
 use crate::app::TAB_GAP;
 use crate::app::message::{Message, ServersMessage};
 use crate::app::state::State;
@@ -43,13 +45,14 @@ const PING_WIDTH: f32 = 56.0;
 
 /// Собирает вкладку: кнопки и панель под ними; прокручивается список внутри панели.
 pub fn view(state: &State) -> Element<'_, Message> {
-    Flex::col()
+    let mut tab = Flex::col()
         .w(Size::FILL)
         .h(Size::FILL)
-        .push_auto(toolbar(state))
-        .push(panel(state))
-        .gap(TAB_GAP)
-        .build()
+        .push_auto(toolbar(state));
+    if let Some(message) = subscription::status(state) {
+        tab = tab.push_auto(message);
+    }
+    tab.push(panel(state)).gap(TAB_GAP).build()
 }
 
 fn toolbar(state: &State) -> Element<'_, Message> {
@@ -64,12 +67,19 @@ fn toolbar(state: &State) -> Element<'_, Message> {
     }
     .h(px(BUTTON_HEIGHT));
 
+    let mut add =
+        ui::button(ButtonVariant::Secondary, strings.subscription_add).h(px(BUTTON_HEIGHT));
+    if !state.servers.subscription_busy {
+        add = add.on_press(Message::Servers(ServersMessage::SubscriptionOpen(None)));
+    }
+
     Flex::row()
         .push_auto(
             ui::button(ButtonVariant::Primary, crate::i18n::s().add_server)
                 .h(px(BUTTON_HEIGHT))
                 .on_press(Message::Servers(ServersMessage::PickerOpened)),
         )
+        .push_auto(add)
         .push_auto(probe)
         .push(ui::spring())
         .gap(gap::SM)
@@ -116,46 +126,33 @@ fn head(state: &State) -> Element<'_, Message> {
 }
 
 fn rows(state: &State) -> Element<'_, Message> {
-    let profiles = &state.config.profiles;
-    if profiles.is_empty() {
+    if state.config.profiles.is_empty() && state.config.subscriptions.is_empty() {
         return table::empty(&state.palette, crate::i18n::s().no_profiles);
     }
 
-    let shown: Vec<&Profile> = profiles
-        .iter()
-        .filter(|profile| found(profile, &state.servers.search))
-        .collect();
+    let pings = groups::pings(state);
+    let shown = groups::visible(state, &pings);
     if shown.is_empty() {
         return table::empty(&state.palette, crate::i18n::s().nothing_found);
     }
 
-    let active = state.config.active().map(|profile| profile.id.clone());
-    let list = Flex::col()
-        .w(Size::FILL)
-        .extend(
-            shown
-                .into_iter()
-                .map(|profile| row(state, profile, active.as_ref())),
-        )
-        .gap(ROW_GAP)
-        .build();
-
-    table::scroll(list)
-}
-
-/// Подходит ли профиль под поиск: по имени, адресу и протоколу.
-fn found(profile: &Profile, query: &str) -> bool {
-    let server = crate::screens::servers::server_of(profile).unwrap_or_default();
-
-    table::matches(
-        query,
-        &[
-            &profile.name,
-            profile.id.as_str(),
-            server,
-            &profile.outbound.protocol,
-        ],
-    )
+    let active = state.config.active().map(|profile| &profile.id);
+    let mut list = Flex::col().w(Size::FILL).gap(ROW_GAP);
+    for (id, profiles) in shown {
+        if let Some(id) = id {
+            list = list.push_auto(subscription::header(state, id, profiles.len()));
+            if groups::collapsed(state, id) {
+                continue;
+            }
+        }
+        let hidden = id
+            .and_then(|id| state.config.subscriptions.get(id))
+            .is_some_and(|s| s.hide_servers);
+        for profile in profiles {
+            list = list.push_auto(row(state, profile, active, hidden, &pings));
+        }
+    }
+    table::scroll(list.build())
 }
 
 /// Строка профиля: сама выбирает, кнопка справа открывает правку, ПКМ удаляет.
@@ -163,6 +160,8 @@ fn row<'a>(
     state: &'a State,
     profile: &'a Profile,
     active: Option<&ProfileId>,
+    hidden: bool,
+    pings: &Pings<'_>,
 ) -> Element<'a, Message> {
     let id = profile.id.to_string();
     let selected = active == Some(&profile.id);
@@ -178,12 +177,11 @@ fn row<'a>(
         )
     };
     let protocol_ink = ink::level(palette, ink::TERTIARY);
-    // Правки в профиле подписки пропадут при её обновлении.
     let managed = profile
         .is_managed()
-        .then(|| glyphs(crate::i18n::s().managed, ink::level(palette, ink::TERTIARY)));
-
-    let server = crate::screens::servers::server_label(profile)
+        .then(|| glyphs(note(profile), protocol_ink));
+    let server = super::server_label(profile)
+        .filter(|_| !hidden)
         .map_or_else(|| DASH.to_string(), |server| cell(server, SERVER_WIDTH));
 
     let cells = columns(
@@ -196,7 +194,7 @@ fn row<'a>(
         ),
         managed,
         glyphs(
-            lpad(&latency(state, &profile.id), LATENCY_WIDTH),
+            lpad(&latency(state, &profile.id, pings), LATENCY_WIDTH),
             ink::level(palette, ink::SECONDARY),
         ),
     );
@@ -210,26 +208,42 @@ fn row<'a>(
         select = select.on_press(Message::Servers(ServersMessage::Select(id.clone())));
     }
 
-    let line = Flex::row()
+    let mut line = Flex::row()
         .push(select)
         .push_auto(table::action(
             crate::i18n::s().ping,
             PING_WIDTH,
             Message::Servers(ServersMessage::ProbeOne(id.clone())),
         ))
-        .push_auto(table::action(
-            crate::i18n::s().edit,
-            ACTION_WIDTH,
-            Message::Servers(ServersMessage::EditorOpened(id.clone())),
-        ))
         .gap(gap::NONE)
-        .align(Alignment::Center)
-        .build();
+        .align(Alignment::Center);
+    if hidden {
+        return line
+            .push_auto(Space::new().width(Length::Fixed(ACTION_WIDTH)))
+            .build();
+    }
+    line = line.push_auto(table::action(
+        crate::i18n::s().edit,
+        ACTION_WIDTH,
+        Message::Servers(ServersMessage::EditorOpened(id.clone())),
+    ));
 
     // ПКМ удаляет сразу, минуя редактор.
-    mouse_area(line)
+    mouse_area(line.build())
         .on_right_press(Message::Servers(ServersMessage::Removed(id)))
         .into()
+}
+
+fn note(profile: &Profile) -> &'static str {
+    let params = &profile.outbound.params;
+    if profile.outbound.protocol == "vless"
+        && params["security"] == "reality"
+        && params.get("transport").is_none_or(|t| t == "tcp")
+    {
+        "TCP | Reality"
+    } else {
+        crate::i18n::s().managed
+    }
 }
 
 /// Ряд ячеек — общий для шапки и строк, чтобы столбцы не разъезжались.
@@ -260,24 +274,17 @@ fn columns<'a, Message: 'a>(
         .build()
 }
 
-fn latency(state: &State, id: &ProfileId) -> String {
+fn latency(state: &State, id: &ProfileId, pings: &Pings<'_>) -> String {
     let strings = crate::i18n::s();
     if state.servers.probe.current() == Some(id.as_str()) {
         return strings.probing.to_owned();
     }
 
-    state
-        .servers
-        .latencies
-        .iter()
-        .find(|(profile, _)| profile == id.as_str())
-        .map_or_else(
-            || DASH.to_string(),
-            |(_, rtt)| match rtt {
-                Some(rtt) => format!("{rtt} {}", strings.millis),
-                None => strings.no_answer.to_owned(),
-            },
-        )
+    match pings.get(id.as_str()) {
+        None => DASH.to_string(),
+        Some(None) => strings.no_answer.to_owned(),
+        Some(Some(rtt)) => format!("{rtt} {}", strings.millis),
+    }
 }
 
 #[cfg(test)]
@@ -357,13 +364,18 @@ mod tests {
     }
 
     #[test]
-    fn search_finds_a_profile_by_any_of_its_columns() {
-        let profile = profile("home");
-        assert!(found(&profile, ""));
-        assert!(found(&profile, "HOME"));
-        assert!(found(&profile, "example.com"));
-        assert!(found(&profile, "hysteria"));
-        assert!(!found(&profile, "нет такого"));
+    fn managed_reality_servers_show_the_transport_and_keep_a_group_when_collapsed() {
+        let mut state = State::default();
+        let mut server = profile("DE");
+        server.outbound = RawOutbound::new("vless", json!({"security": "reality"}));
+        server.subscription = Some("https-1".into());
+        assert_eq!(note(&server), "TCP | Reality");
+        state.config.profiles.push(server);
+        let _ = view(&state);
+        state.servers.collapsed.insert("https-1".into());
+        let _ = view(&state);
+        state.servers.search = "DE".into();
+        let _ = view(&state);
     }
 
     #[test]
@@ -400,10 +412,13 @@ mod tests {
             .start(["home".to_owned(), "work".to_owned()]);
 
         assert_eq!(
-            latency(&state, &ProfileId::new("home")),
+            latency(&state, &ProfileId::new("home"), &groups::pings(&state)),
             crate::i18n::s().probing
         );
-        assert_eq!(latency(&state, &ProfileId::new("work")), DASH.to_string());
+        assert_eq!(
+            latency(&state, &ProfileId::new("work"), &groups::pings(&state)),
+            DASH.to_string()
+        );
     }
 
     #[test]
@@ -412,7 +427,7 @@ mod tests {
         state.servers.latencies.push(("home".to_owned(), None));
 
         assert_eq!(
-            latency(&state, &ProfileId::new("home")),
+            latency(&state, &ProfileId::new("home"), &groups::pings(&state)),
             crate::i18n::s().no_answer
         );
     }
@@ -420,6 +435,9 @@ mod tests {
     #[test]
     fn an_unknown_latency_is_a_dash_the_font_has() {
         let state = State::default();
-        assert_eq!(latency(&state, &ProfileId::new("home")), DASH.to_string());
+        assert_eq!(
+            latency(&state, &ProfileId::new("home"), &groups::pings(&state)),
+            DASH.to_string()
+        );
     }
 }

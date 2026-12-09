@@ -426,6 +426,14 @@ pub struct RuleClick {
     pub dirty_before: bool,
 }
 
+/// Форма одной подписки. Ссылка живёт только в поле ввода до отправки.
+pub struct SubscriptionEditor {
+    /// Отсутствует у новой подписки.
+    pub id: Option<String>,
+    /// Черновик параметров группы.
+    pub settings: penguin_config::schema::SubscriptionSettings,
+}
+
 /// Экран серверов.
 #[derive(Default)]
 pub struct ServersState {
@@ -443,8 +451,19 @@ pub struct ServersState {
     pub link: String,
     /// Открыт выбор способа добавить WireGuard (вручную, `.conf`, подпиской).
     pub wireguard: bool,
-    /// Ключ подписки в окне добавления WireGuard.
+    /// Ключ подписки или HTTPS-ссылка.
     pub subscription_key: String,
+    /// Форма добавления или настройки группы.
+    pub subscription_editor: Option<SubscriptionEditor>,
+    /// Свёрнутые группы.
+    pub collapsed: std::collections::BTreeSet<String>,
+    /// Группа, для которой запрошено подтверждение удаления.
+    pub confirm_subscription: Option<String>,
+    /// Последняя ошибка в форме или списке.
+    pub subscription_error: Option<String>,
+    /// Результат операции над группой.
+    pub subscription_notice: Option<String>,
+    pub(crate) sync: super::schedule::Schedule,
     /// Идёт работа в окне (обновление подписки или чтение `.conf`): кнопки заблокированы.
     pub subscription_busy: bool,
     /// Страны серверов для флагов.

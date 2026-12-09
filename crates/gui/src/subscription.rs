@@ -1,21 +1,47 @@
-//! Обновление подписки Amnezia: окно просит об этом себя-как-CLI.
-//!
-//! Сеть к шлюзу идёт мимо окна (`AGENTS.md` §1.7): `penguin subscription
-//! refresh --key-stdin --json` делает запрос и печатает профили, а окно их
-//! вливает в настройки через демона.
+//! Сеть и хранилище ключей принадлежат CLI. Секреты передаются через stdin.
+
+use std::time::Duration;
 
 use penguin_config::schema::profile::Profile;
+use penguin_config::schema::{SubscriptionBatch, SubscriptionSettings};
+use serde_json::json;
 
-/// Обновляет подписку по ключу `vpn://…` (окно выбора серверов).
-pub(crate) async fn refresh(mut key: String) -> Result<Vec<Profile>, String> {
-    if key.contains(['\n', '\r']) {
-        return Err("ключ подписки должен занимать одну строку".to_owned());
-    }
-    key.push('\n');
-    let args = ["subscription", "refresh", "--key-stdin", "--json"];
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
-    let output = crate::self_exec::with_input(&exe, &args, key.as_bytes()).await?;
-    parse(&output)
+pub(crate) async fn refresh(
+    id: Option<String>,
+    key: String,
+    settings: SubscriptionSettings,
+) -> Result<Box<SubscriptionBatch>, String> {
+    let https = id.as_deref().unwrap_or(&key).starts_with("https");
+    let deadline = if https {
+        u64::from(settings.timeout_secs) + 10
+    } else {
+        300
+    };
+    let request = match id {
+        Some(id) => json!({"update": {"id": id, "settings": settings}}),
+        None if key.is_empty() || key.contains(['\n', '\r']) || key.len() > 1024 * 1024 => {
+            return Err(crate::i18n::s().subscription_invalid.into());
+        }
+        None => json!({"add": {"key": key, "settings": settings}}),
+    };
+    let output = exchange(request, deadline).await?;
+    serde_json::from_slice(&output).map_err(|_| crate::i18n::s().subscription_failed.into())
+}
+
+pub(crate) async fn forget(id: String) -> Result<(), String> {
+    exchange(json!({"forget": {"id": id}}), 20)
+        .await
+        .map(|_| ())
+}
+
+async fn exchange(request: serde_json::Value, seconds: u64) -> Result<Vec<u8>, String> {
+    let exe = std::env::current_exe().map_err(|_| crate::i18n::s().subscription_failed)?;
+    let input = serde_json::to_vec(&request).map_err(|_| crate::i18n::s().subscription_invalid)?;
+    let args = ["subscription", "sync", "--json"];
+    let child = crate::self_exec::with_input(&exe, &args, &input);
+    tokio::time::timeout(Duration::from_secs(seconds), child)
+        .await
+        .map_err(|_| crate::i18n::s().subscription_timeout.to_owned())?
 }
 
 /// Обновляет локацию активного профиля перед подключением (событие подключения).
@@ -48,7 +74,7 @@ pub(crate) async fn refresh_subscription(
 }
 
 fn parse(output: &[u8]) -> Result<Vec<Profile>, String> {
-    serde_json::from_slice(output).map_err(|err| format!("ответ подписки не разобран: {err}"))
+    serde_json::from_slice(output).map_err(|_| crate::i18n::s().subscription_failed.into())
 }
 
 #[cfg(test)]
@@ -57,6 +83,7 @@ mod tests {
 
     #[tokio::test]
     async fn multiline_key_is_rejected_before_launch() {
-        assert!(refresh("first\nsecond".to_owned()).await.is_err());
+        let result = refresh(None, "first\nsecond".to_owned(), Default::default()).await;
+        assert!(result.is_err());
     }
 }
