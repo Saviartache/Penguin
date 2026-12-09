@@ -45,6 +45,10 @@ pub enum IpcError {
     #[error("неожиданный ответ демона: {0}")]
     UnexpectedResponse(String),
 
+    /// Служба ответила корректно, но для работы нужна та же сборка, что у клиента.
+    #[error("{0}")]
+    ServiceBuildMismatch(&'static str),
+
     /// Ошибка транспорта.
     #[error("канал управления: {0}")]
     Transport(String),
@@ -64,6 +68,7 @@ impl IpcError {
         matches!(
             self,
             Self::DaemonNotRunning
+                | Self::ServiceBuildMismatch(_)
                 | Self::AccessDenied
                 | Self::AlreadyRunning
                 | Self::InvalidController(_)
@@ -96,6 +101,8 @@ mod tests {
     #[test]
     fn user_fixable_errors_are_marked() {
         assert!(IpcError::DaemonNotRunning.needs_user_action());
+        assert!(IpcError::ServiceBuildMismatch("обновите службу").needs_user_action());
+        assert!(!IpcError::UnexpectedResponse("pong".into()).needs_user_action());
         assert!(!IpcError::Malformed("мусор".into()).needs_user_action());
     }
 }

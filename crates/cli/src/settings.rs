@@ -69,8 +69,8 @@ fn exchange(request: Request) -> Result<Response> {
             let (version, build) = client.hello().await?;
             let expected = penguin_platform::build_stamp();
             if !penguin_ipc::client::matches_current(&version, &build, &expected) {
-                return Err(penguin_ipc::IpcError::UnexpectedResponse(
-                    "устаревшая сборка службы".to_owned(),
+                return Err(penguin_ipc::IpcError::ServiceBuildMismatch(
+                    "устаревшая сборка службы",
                 ));
             }
             client.request(request).await

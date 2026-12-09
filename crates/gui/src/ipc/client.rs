@@ -15,8 +15,8 @@ pub(super) async fn connect() -> IpcResult<Client> {
     let mut client = Client::connect_service().await?;
     let (version, build) = client.hello().await?;
     if !penguin_ipc::client::matches_current(&version, &build, expected) {
-        return Err(IpcError::UnexpectedResponse(
-            crate::i18n::s().service_lost.to_owned(),
+        return Err(IpcError::ServiceBuildMismatch(
+            crate::i18n::s().service_lost,
         ));
     }
     Ok(client)
