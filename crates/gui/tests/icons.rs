@@ -7,15 +7,15 @@ fn assert_penguin(rgba: &[u8], width: u32, mark: usize) {
     let w = width as usize;
     let at = |v: usize| ((w - mark) * 128 + mark * v) / 256;
     let pixel = |x, y| pixels[at(y) * w + at(x)];
-    assert_eq!(pixel(222, 165), [255; 4], "белый глаз {w}px");
-    for (x, y) in [(176, 128), (108, 159)] {
+    assert_eq!(pixel(187, 52), [255; 4], "белый глаз вверху справа {w}px");
+    for (x, y) in [(132, 74), (117, 161)] {
         let [red, _, blue, alpha] = pixel(x, y);
         assert!(
             blue > 155 && red < 100 && alpha == 255,
             "спина и ласта {w}px"
         );
     }
-    assert_eq!(pixel(44, 46), pixels[0], "просвет над хвостом {w}px");
+    assert_eq!(pixel(218, 198), pixels[0], "просвет под клювом {w}px");
 }
 
 #[test]
@@ -75,10 +75,10 @@ fn tray_template_preserves_the_flippers_and_eye() {
     assert_eq!((size.width, size.height), (64, 64));
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
     let alpha = |x: usize, y: usize| rgba[(y * 64 + x) * 4 + 3];
-    for (x, y) in [(44, 18), (45, 33), (25, 40)] {
+    for (x, y) in [(19, 16), (39, 15), (29, 41)] {
         assert_eq!(alpha(x, y), 255, "знак ({x}, {y})");
     }
-    for (x, y) in [(0, 0), (26, 13), (55, 41), (32, 53), (63, 63)] {
+    for (x, y) in [(0, 0), (46, 14), (39, 42), (55, 49), (63, 63)] {
         assert_eq!(alpha(x, y), 0, "просвет ({x}, {y})");
     }
 }
