@@ -69,7 +69,7 @@ pub static STRINGS: Strings = Strings {
     choose_protocol: "Протокол",
     protocols_special: "Особые",
     direct_label: "Напрямую без VPN",
-    direct_warning: "Сайты увидят ваш IP-адрес. Этот профиль не создаёт шифрованный тоннель. Обход DPI можно включить в настройках.",
+    direct_warning: "Этот профиль не создаёт шифрованный тоннель.",
     protocols_udp: "UDP и QUIC",
     protocols_tcp: "TCP и TLS",
     subscription_add: "Добавить подписку",
