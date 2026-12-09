@@ -114,9 +114,19 @@ impl Hysteria2Config {
         if endpoint.ports.is_hopping() && self.obfs.is_none() {
             tracing::warn!("смена порта задана без обфускации — эффект будет невелик");
         }
-        if let Some(ObfsConfig::Salamander { password }) = &self.obfs
-            && password.is_empty()
-        {
+        self.validate_obfs()
+    }
+
+    pub(crate) fn validate_obfs(&self) -> Hysteria2Result<()> {
+        let Some(ObfsConfig::Salamander { password }) = &self.obfs else {
+            return Ok(());
+        };
+        if !cfg!(feature = "obfs-salamander") {
+            return Err(Hysteria2Error::config(
+                "эта сборка не поддерживает Salamander",
+            ));
+        }
+        if password.is_empty() {
             return Err(Hysteria2Error::config("не задан пароль обфускации"));
         }
         Ok(())
@@ -140,7 +150,7 @@ impl std::fmt::Debug for Hysteria2Config {
 }
 
 /// Обфускация.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ObfsConfig {
     /// Salamander: соль плюс BLAKE2b-256 и XOR поверх каждого пакета QUIC.
@@ -148,6 +158,14 @@ pub enum ObfsConfig {
         /// Общий с сервером ключ.
         password: String,
     },
+}
+
+impl std::fmt::Debug for ObfsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Salamander { .. } => f.write_str("Salamander { password: <скрыт> }"),
+        }
+    }
 }
 
 /// Полоса пропускания.
@@ -354,7 +372,11 @@ mod tests {
 
     #[test]
     fn debug_hides_password() {
-        let rendered = format!("{:?}", config("example.com:443"));
+        let mut config = config("example.com:443");
+        config.obfs = Some(ObfsConfig::Salamander {
+            password: "obfs-secret".into(),
+        });
+        let rendered = format!("{config:?}");
         assert!(
             !rendered.contains("secret"),
             "пароль попал в Debug: {rendered}"
@@ -378,6 +400,9 @@ mod tests {
             Some(100_000_000)
         );
         assert!(matches!(config.obfs, Some(ObfsConfig::Salamander { .. })));
+        #[cfg(feature = "obfs-salamander")]
         config.validate().expect("настройки корректны");
+        #[cfg(not(feature = "obfs-salamander"))]
+        assert!(matches!(config.validate(), Err(Hysteria2Error::Config(_))));
     }
 }

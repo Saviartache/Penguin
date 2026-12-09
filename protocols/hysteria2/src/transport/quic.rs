@@ -14,7 +14,9 @@ use super::obfs::Obfuscator;
 #[cfg(feature = "obfs-salamander")]
 use super::obfs::salamander::Salamander;
 use super::socket::HysteriaSocket;
-use crate::config::{Hysteria2Config, ObfsConfig};
+use crate::config::Hysteria2Config;
+#[cfg(any(feature = "obfs-salamander", test))]
+use crate::config::ObfsConfig;
 use crate::congestion::brutal::{BrutalConfig, BrutalRate};
 use crate::error::{Hysteria2Error, Hysteria2Result};
 use penguin_transport::tls::{ALPN_H3, client_config as tls_client_config};
@@ -45,7 +47,7 @@ pub async fn connect(
     server: SocketAddr,
     server_name: &str,
 ) -> Hysteria2Result<QuicTransport> {
-    let obfs = build_obfuscator(config);
+    let obfs = build_obfuscator(config)?;
     let hop = PortHopper::new(config.endpoint()?.ports, config.hop_interval());
 
     let local = match server.ip() {
@@ -179,17 +181,13 @@ fn transport_config(
 }
 
 /// Собирает обфускатор по настройкам.
-fn build_obfuscator(config: &Hysteria2Config) -> Option<Arc<dyn Obfuscator>> {
-    match &config.obfs {
-        #[cfg(feature = "obfs-salamander")]
-        Some(ObfsConfig::Salamander { password }) => Some(Arc::new(Salamander::new(password))),
-        #[cfg(not(feature = "obfs-salamander"))]
-        Some(ObfsConfig::Salamander { .. }) => {
-            tracing::error!("клиент собран без поддержки Salamander — обфускация не применяется");
-            None
-        }
-        None => None,
+fn build_obfuscator(config: &Hysteria2Config) -> Hysteria2Result<Option<Arc<dyn Obfuscator>>> {
+    config.validate_obfs()?;
+    #[cfg(feature = "obfs-salamander")]
+    if let Some(ObfsConfig::Salamander { password }) = &config.obfs {
+        return Ok(Some(Arc::new(Salamander::new(password))));
     }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -243,13 +241,24 @@ mod tests {
     }
 
     #[test]
-    fn salamander_is_built_from_config() {
+    fn requested_obfuscation_is_never_silently_disabled() {
         let mut config = config();
-        assert!(build_obfuscator(&config).is_none());
+        assert!(matches!(build_obfuscator(&config), Ok(None)));
         config.obfs = Some(ObfsConfig::Salamander {
             password: "key".to_owned(),
         });
-        let obfs = build_obfuscator(&config).expect("обфускатор собран");
-        assert_eq!(obfs.overhead(), 8);
+        let result = build_obfuscator(&config);
+        #[cfg(feature = "obfs-salamander")]
+        assert!(matches!(result, Ok(Some(obfs)) if obfs.overhead() == 8));
+        #[cfg(not(feature = "obfs-salamander"))]
+        assert!(matches!(result, Err(Hysteria2Error::Config(_))));
+
+        config.obfs = Some(ObfsConfig::Salamander {
+            password: String::new(),
+        });
+        assert!(matches!(
+            build_obfuscator(&config),
+            Err(Hysteria2Error::Config(_))
+        ));
     }
 }

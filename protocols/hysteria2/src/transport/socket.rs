@@ -235,6 +235,7 @@ mod tests {
     use penguin_core::endpoint::PortSpec;
 
     use super::*;
+    #[cfg(feature = "obfs-salamander")]
     use crate::transport::obfs::salamander::Salamander;
 
     fn socket_with(hop: Option<PortHopper>, obfs: Option<Arc<dyn Obfuscator>>) -> HysteriaSocket {
@@ -281,10 +282,14 @@ mod tests {
     #[tokio::test]
     async fn overhead_reflects_obfuscation() {
         assert_eq!(socket_with(None, None).overhead(), 0);
-        let obfs: Arc<dyn Obfuscator> = Arc::new(Salamander::new("key"));
-        assert_eq!(socket_with(None, Some(obfs)).overhead(), 8);
+        #[cfg(feature = "obfs-salamander")]
+        {
+            let obfs: Arc<dyn Obfuscator> = Arc::new(Salamander::new("key"));
+            assert_eq!(socket_with(None, Some(obfs)).overhead(), 8);
+        }
     }
 
+    #[cfg(feature = "obfs-salamander")]
     #[tokio::test]
     async fn debug_does_not_leak_the_obfuscation_key() {
         let obfs: Arc<dyn Obfuscator> = Arc::new(Salamander::new("очень секретный ключ"));
