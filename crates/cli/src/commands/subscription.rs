@@ -1,5 +1,6 @@
 //! Подписки Amnezia и HTTPS. Ссылки и устройства остаются в закрытом файле.
 
+mod dns;
 mod refresh;
 mod source;
 mod sync;

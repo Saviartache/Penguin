@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail, ensure};
 use penguin_config::Paths;
 use penguin_config::schema::SubscriptionSettings;
+use penguin_dns::DnsConfig;
 use penguin_subscription::Options;
 use serde::Deserialize;
 
@@ -17,10 +18,14 @@ enum Request {
     Add {
         key: String,
         settings: SubscriptionSettings,
+        #[serde(default)]
+        dns: DnsConfig,
     },
     Update {
         id: String,
         settings: SubscriptionSettings,
+        #[serde(default)]
+        dns: DnsConfig,
     },
     Forget {
         id: String,
@@ -40,16 +45,21 @@ pub(super) fn run(dir: Option<&Path>, format: Format) -> Result<()> {
     let paths = Paths::user_or_rooted(dir)?;
     let options = Options::default();
     let batch = match read(std::io::stdin().lock())? {
-        Request::Add { key, settings } => {
-            source::add(&paths, source::identify(&key)?, &key, settings, &options)?
-        }
-        Request::Update { id, settings } => {
+        Request::Add { key, settings, dns } => source::add(
+            &paths,
+            source::identify(&key)?,
+            &key,
+            settings,
+            &options,
+            &dns,
+        )?,
+        Request::Update { id, settings, dns } => {
             let devices = load_devices(&paths)?;
             let entry = devices
                 .subscriptions
                 .get(&id)
                 .context("нет ключа подписки")?;
-            source::download(id, entry, settings, &options)?
+            source::download(id, entry, settings, &options, &dns)?
         }
         Request::Forget { id } => return forget(&paths, dir, &id),
     };
@@ -78,6 +88,33 @@ fn forget(paths: &Paths, dir: Option<&Path>, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_https_operations_accept_dns_overrides() {
+        for operation in ["add", "update"] {
+            let identity = if operation == "add" { "key" } else { "id" };
+            let input = serde_json::json!({operation: {
+                identity: "example",
+                "settings": {},
+                "dns": {"fake_ip_range": "198.19.0.0/16", "upstreams": []}
+            }});
+            let dns = match read(input.to_string().as_bytes()).unwrap() {
+                Request::Add { dns, .. } | Request::Update { dns, .. } => dns,
+                Request::Forget { .. } => panic!("expected sync"),
+            };
+            assert_eq!(dns.fake_ip_range, "198.19.0.0/16");
+            assert!(dns.upstreams.is_empty());
+        }
+    }
+
+    #[test]
+    fn older_requests_use_default_dns() {
+        let input = br#"{"update":{"id":"https-test","settings":{}}}"#;
+        let Request::Update { dns, .. } = read(&input[..]).unwrap() else {
+            panic!("expected update");
+        };
+        assert_eq!(dns, DnsConfig::default());
+    }
 
     #[test]
     fn malformed_requests_do_not_echo_the_key() {

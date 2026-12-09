@@ -74,6 +74,15 @@ impl BootstrapResolver {
         self
     }
 
+    /// Запрашивает A, затем при необходимости AAAA, без обращения к системному DNS.
+    pub async fn resolve_upstreams(&self, host: &str) -> Vec<IpAddr> {
+        let addresses = self.ask(host, RecordType::A).await;
+        if addresses.is_empty() {
+            return self.ask(host, RecordType::AAAA).await;
+        }
+        addresses
+    }
+
     /// Запасной путь: система может быть подменена нами же, поэтому подставные адреса отбрасываются.
     async fn ask_the_system(&self, host: &str) -> Vec<IpAddr> {
         let Ok(addresses) = SystemResolver.resolve(host).await else {
@@ -124,10 +133,7 @@ impl Resolver for BootstrapResolver {
             return Ok(vec![address]);
         }
 
-        let mut addresses = self.ask(host, RecordType::A).await;
-        if addresses.is_empty() {
-            addresses = self.ask(host, RecordType::AAAA).await;
-        }
+        let mut addresses = self.resolve_upstreams(host).await;
         if addresses.is_empty() {
             tracing::debug!(host, "загрузочные апстримы молчат — спрашиваю систему");
             addresses = self.ask_the_system(host).await;
@@ -183,6 +189,12 @@ mod tests {
 
     fn guarded(upstreams: Vec<Arc<dyn Upstream>>) -> BootstrapResolver {
         resolver(upstreams).rejecting(FakeIpPool::parse("198.18.0.0/15").ok())
+    }
+
+    #[tokio::test]
+    async fn upstream_only_lookup_never_falls_back_to_system_hosts() {
+        let dns = resolver(Vec::new());
+        assert!(dns.resolve_upstreams("localhost").await.is_empty());
     }
 
     #[tokio::test]

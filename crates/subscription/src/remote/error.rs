@@ -31,8 +31,14 @@ pub enum RemoteError {
     #[error("HTTP {0} — {reason}. Время ожидания повторного запроса истекло", reason = status_message(*.0))]
     RetryTimeout(u16),
     /// Имя не разрешается в доступный публичный адрес.
-    #[error("не удалось определить публичный адрес сервера подписки")]
+    #[error("системный DNS не вернул адрес сервера подписки")]
     Dns,
+    /// Тоннель подставил адрес, а защищённый DNS не вернул настоящий.
+    #[error("DNS вернул FakeIP. Не удалось получить настоящий адрес сервера через DNS поверх TLS")]
+    FakeIp,
+    /// Запрещённое назначение после разрешения имени.
+    #[error("DNS вернул непубличный адрес сервера подписки. Подключение отклонено")]
+    NonPublic,
     /// Сервер не прошёл проверку TLS или прервал рукопожатие.
     #[error("не удалось установить защищённое соединение TLS с сервером подписки")]
     Tls,
@@ -78,6 +84,7 @@ impl From<ureq::Error> for RemoteError {
             ureq::Error::Timeout(_) => Self::Timeout,
             ureq::Error::Io(err) if err.kind() == std::io::ErrorKind::TimedOut => Self::Timeout,
             ureq::Error::HostNotFound => Self::Dns,
+            ureq::Error::Other(err) => err.downcast::<Self>().map_or(Self::Network, |e| *e),
             ureq::Error::Tls(_) | ureq::Error::Rustls(_) => Self::Tls,
             ureq::Error::BodyExceedsLimit(_) => Self::TooLarge,
             _ => Self::Network,

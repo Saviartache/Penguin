@@ -81,7 +81,8 @@ fn start(
     if app.state().servers.subscription_busy || !commands::can_save(app) {
         return Task::none();
     }
-    let servers = &mut app.state_mut().servers;
+    let state = app.state_mut();
+    let servers = &mut state.servers;
     servers.subscription_error = None;
     servers.subscription_busy = true;
     let sync = &mut servers.sync;
@@ -92,7 +93,7 @@ fn start(
     sync.serial = sync.serial.wrapping_add(1);
     let serial = sync.serial;
     let (task, handle) = Task::perform(
-        crate::subscription::refresh(id, key, settings),
+        crate::subscription::refresh(id, key, settings, &state.config.dns),
         move |result| Message::Servers(ServersMessage::SubscriptionRefreshed(serial, result)),
     )
     .abortable();

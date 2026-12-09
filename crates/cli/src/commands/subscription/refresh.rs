@@ -27,7 +27,7 @@ pub(super) fn run(
     let (batches, failed) = if let Some(key) = key {
         let id = source::identify(key)?;
         let settings = config.subscriptions.remove(&id).unwrap_or_default();
-        let batch = source::add(&paths, id, key, settings, options)?;
+        let batch = source::add(&paths, id, key, settings, options, &config.dns)?;
         (vec![batch], 0)
     } else {
         existing(&paths, &mut config, only, options)?
@@ -71,7 +71,7 @@ fn existing(
             None if matches!(entry, Entry::Https { .. }) => continue,
             None => Default::default(),
         };
-        match source::download(id, &entry, settings, options) {
+        match source::download(id, &entry, settings, options, &config.dns) {
             Ok(batch) => batches.push(batch),
             Err(error) => {
                 failed += 1;

@@ -6,6 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Result, bail, ensure};
 use penguin_config::Paths;
 use penguin_config::schema::{SubscriptionBatch, SubscriptionSettings};
+use penguin_dns::DnsConfig;
 use penguin_engine::direct::SystemDialer;
 use penguin_engine::outbounds::OutboundPool;
 use penguin_subscription::{Device, Options, SubscriptionKey, feed, remote};
@@ -58,10 +59,11 @@ pub(super) fn add(
     key: &str,
     settings: SubscriptionSettings,
     options: &Options<'_>,
+    dns: &DnsConfig,
 ) -> Result<SubscriptionBatch> {
     ensure!(settings.valid(), "некорректные настройки подписки");
     let entry = register(paths, &id, key)?;
-    let batch = download(id, &entry, settings, options)?;
+    let batch = download(id, &entry, settings, options, dns)?;
     if matches!(entry, Entry::Https { .. }) {
         let _lock = lock_devices(paths)?;
         let mut store = load_devices(paths)?;
@@ -76,10 +78,11 @@ pub(super) fn download(
     entry: &Entry,
     settings: SubscriptionSettings,
     options: &Options<'_>,
+    dns: &DnsConfig,
 ) -> Result<SubscriptionBatch> {
     ensure!(settings.valid(), "некорректные настройки подписки");
     let started = Instant::now();
-    let result = fetch(id, entry, settings, options);
+    let result = fetch(id, entry, settings, options, dns);
     tracing::info!(
         stage = "subscription",
         elapsed_ms = started.elapsed().as_millis() as u64,
@@ -95,6 +98,7 @@ fn fetch(
     entry: &Entry,
     mut settings: SubscriptionSettings,
     options: &Options<'_>,
+    dns: &DnsConfig,
 ) -> Result<SubscriptionBatch> {
     let (profiles, partial) = match entry {
         Entry::Amnezia { device, key } => {
@@ -125,10 +129,11 @@ fn fetch(
                 }),
                 settings.hwid_cookie && settings.send_hwid,
                 settings.timeout_secs,
+                super::dns::resolver(dns),
             )?;
             let (profiles, json) = feed::parse_with_format(&response.body, &id)?;
             settings.xray_json = json;
-            let pool = OutboundPool::new(Arc::new(SystemDialer::bootstrapped(&Default::default())));
+            let pool = OutboundPool::new(Arc::new(SystemDialer::bootstrapped(dns)));
             ensure!(
                 profiles
                     .iter()

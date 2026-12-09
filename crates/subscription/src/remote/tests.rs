@@ -77,7 +77,7 @@ fn bad_requests_fail_before_network_and_redact_input() {
     }
     for timeout in [0, 61] {
         assert!(matches!(
-            fetch(Client::KoalaClash, URL, None, false, timeout),
+            fetch(Client::KoalaClash, URL, None, false, timeout, None),
             Err(RemoteError::TimeoutRange)
         ));
     }

@@ -2,30 +2,51 @@
 
 use std::time::Duration;
 
+use penguin_config::schema::dns::DnsConfig;
 use penguin_config::schema::profile::Profile;
 use penguin_config::schema::{SubscriptionBatch, SubscriptionSettings};
 use serde_json::json;
 
 use crate::forms::subscription::Source;
 
-pub(crate) async fn refresh(
+pub(crate) fn refresh(
     id: Option<String>,
     key: String,
     settings: SubscriptionSettings,
-) -> Result<Box<SubscriptionBatch>, String> {
-    let deadline = match Source::detect(id.as_deref(), &key) {
-        Source::Https => u64::from(settings.timeout_secs) + 10,
-        Source::Amnezia => 300,
-    };
-    let request = match id {
-        Some(id) => json!({"update": {"id": id, "settings": settings}}),
+    dns: &DnsConfig,
+) -> impl Future<Output = Result<Box<SubscriptionBatch>, String>> + use<> {
+    let request = sync_request(id, key, settings, dns);
+    async move {
+        let (request, deadline) = request?;
+        let output = exchange(request, deadline).await?;
+        serde_json::from_slice(&output).map_err(|_| crate::i18n::s().subscription_failed.into())
+    }
+}
+
+fn sync_request(
+    id: Option<String>,
+    key: String,
+    settings: SubscriptionSettings,
+    dns: &DnsConfig,
+) -> Result<(serde_json::Value, u64), String> {
+    let source = Source::detect(id.as_deref(), &key);
+    let (operation, mut body) = match id {
+        Some(id) => ("update", json!({"id": id, "settings": settings})),
         None if key.is_empty() || key.contains(['\n', '\r']) || key.len() > 1024 * 1024 => {
             return Err(crate::i18n::s().subscription_invalid.into());
         }
-        None => json!({"add": {"key": key, "settings": settings}}),
+        None => ("add", json!({"key": key, "settings": settings})),
     };
-    let output = exchange(request, deadline).await?;
-    serde_json::from_slice(&output).map_err(|_| crate::i18n::s().subscription_failed.into())
+    let deadline = match source {
+        Source::Https => {
+            body["dns"] = json!({"fake_ip_range": dns.fake_ip_range, "upstreams": dns.upstreams});
+            u64::from(settings.timeout_secs) + 10
+        }
+        Source::Amnezia => 300,
+    };
+    let mut request = json!({});
+    request[operation] = body;
+    Ok((request, deadline))
 }
 
 pub(crate) async fn forget(id: String) -> Result<(), String> {
@@ -83,7 +104,38 @@ mod tests {
 
     #[tokio::test]
     async fn multiline_key_is_rejected_before_launch() {
-        let result = refresh(None, "first\nsecond".to_owned(), Default::default()).await;
+        let result = refresh(
+            None,
+            "first\nsecond".to_owned(),
+            Default::default(),
+            &DnsConfig::default(),
+        )
+        .await;
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn only_https_forwards_the_fake_ip_range_and_upstreams() {
+        let dns = DnsConfig {
+            fake_ip_range: "198.19.0.0/16".into(),
+            ..Default::default()
+        };
+        for (operation, id, key, https) in [
+            ("add", None, "https://sub.example/key", true),
+            ("update", Some("https-test"), "", true),
+            ("add", None, "vpn://key", false),
+            ("update", Some("amnezia-test"), "", false),
+        ] {
+            let (request, _) =
+                sync_request(id.map(str::to_owned), key.into(), Default::default(), &dns).unwrap();
+            let sent = request[operation].get("dns");
+            if https {
+                let expected =
+                    json!({"fake_ip_range": dns.fake_ip_range, "upstreams": dns.upstreams});
+                assert_eq!(sent, Some(&expected));
+            } else {
+                assert!(sent.is_none());
+            }
+        }
     }
 }

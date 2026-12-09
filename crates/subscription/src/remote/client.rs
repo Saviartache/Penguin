@@ -1,12 +1,13 @@
 //! Запрос к одному поставщику. Переносить HWID на адрес перенаправления нельзя.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ureq::http::Response as HttpResponse;
 use ureq::unversioned::transport::DefaultConnector;
 use ureq::{Agent, Body};
 
-use super::resolver::PublicResolver;
+use super::resolver::{PublicResolver, TunnelDns};
 use super::{Client, DeviceInfo, RemoteError, Response, request, response};
 
 const RETRY_DELAY: Duration = Duration::from_millis(500);
@@ -19,13 +20,15 @@ pub fn fetch(
     device: Option<DeviceInfo<'_>>,
     cookie: bool,
     timeout_secs: u16,
+    dns: Option<Arc<dyn TunnelDns>>,
 ) -> Result<Response, RemoteError> {
     if !(1..=60).contains(&timeout_secs) {
         return Err(RemoteError::TimeoutRange);
     }
     let timeout = Duration::from_secs(u64::from(timeout_secs));
+    let resolver = PublicResolver(dns);
     download(timeout, RETRY_DELAY, |remaining| {
-        send(client, url, device, cookie, remaining)
+        send(client, url, device, cookie, remaining, resolver.clone())
     })
 }
 
@@ -79,6 +82,7 @@ fn send(
     device: Option<DeviceInfo<'_>>,
     cookie: bool,
     timeout: Duration,
+    resolver: PublicResolver,
 ) -> Result<HttpResponse<Body>, RemoteError> {
     let request = request::build(client, url, device, cookie)?;
     let config = Agent::config_builder()
@@ -88,7 +92,7 @@ fn send(
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
         .build();
-    let agent = Agent::with_parts(config, DefaultConnector::new(), PublicResolver);
+    let agent = Agent::with_parts(config, DefaultConnector::new(), resolver);
     Ok(agent.run(request)?)
 }
 

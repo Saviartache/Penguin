@@ -1,14 +1,33 @@
 //! Проверяем именно те адреса, с которыми будет соединяться HTTP-клиент.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::NextTimeout;
 
-#[derive(Debug)]
-pub(super) struct PublicResolver;
+use super::RemoteError;
+
+/// Разрешение имён при перехвате системного DNS тоннелем.
+pub trait TunnelDns: Send + Sync {
+    /// Принадлежит ли адрес подставной подсети тоннеля.
+    fn is_fake(&self, ip: IpAddr) -> bool;
+
+    /// Запрашивает реальные адреса по имени без пути и ключа подписки.
+    fn lookup(&self, host: &str, timeout: Duration) -> Vec<IpAddr>;
+}
+
+#[derive(Clone)]
+pub(super) struct PublicResolver(pub(super) Option<Arc<dyn TunnelDns>>);
+
+impl std::fmt::Debug for PublicResolver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PublicResolver")
+    }
+}
 
 impl Resolver for PublicResolver {
     fn resolve(
@@ -17,11 +36,67 @@ impl Resolver for PublicResolver {
         config: &Config,
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let addresses = DefaultResolver::default().resolve(uri, config, timeout)?;
-        if addresses.iter().any(|addr| !public(addr.ip())) {
-            return Err(ureq::Error::HostNotFound);
+        let started = Instant::now();
+        let addresses = DefaultResolver::default()
+            .resolve(uri, config, timeout)
+            .map_err(|error| match error {
+                ureq::Error::Io(ref err) if err.kind() == std::io::ErrorKind::TimedOut => error,
+                ureq::Error::Io(_) => ureq::Error::HostNotFound,
+                other => other,
+            })?;
+        let remaining = timeout.after.saturating_sub(started.elapsed());
+        self.checked(uri, addresses, remaining)
+            .map_err(|error| ureq::Error::Other(Box::new(error)))
+    }
+}
+
+impl PublicResolver {
+    fn checked(
+        &self,
+        uri: &Uri,
+        addresses: ResolvedSocketAddrs,
+        remaining: Duration,
+    ) -> Result<ResolvedSocketAddrs, RemoteError> {
+        let Some(first) = addresses.first() else {
+            return Err(RemoteError::Dns);
+        };
+        let tunnel = self.0.as_deref();
+        let fake = |ip| tunnel.is_some_and(|dns| dns.is_fake(ip));
+        if addresses.iter().all(|a| public(a.ip()) && !fake(a.ip())) {
+            return Ok(addresses);
         }
-        Ok(addresses)
+        let Some(dns) = tunnel.filter(|_| addresses.iter().all(|a| fake(a.ip()))) else {
+            return Err(RemoteError::NonPublic);
+        };
+        let host = uri.host().ok_or(RemoteError::Url)?;
+        if host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok() {
+            return Err(RemoteError::NonPublic);
+        }
+        if remaining.is_zero() {
+            return Err(RemoteError::Timeout);
+        }
+        let started = Instant::now();
+        let ips = dns.lookup(host, remaining);
+        let valid = !ips.is_empty() && ips.iter().all(|&ip| public(ip) && !fake(ip));
+        tracing::info!(
+            stage = "subscription_dns",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            success = valid,
+            "разрешение имени подписки после FakeIP"
+        );
+        if ips.is_empty() {
+            return Err(RemoteError::FakeIp);
+        }
+        if !valid {
+            return Err(RemoteError::NonPublic);
+        }
+        let mut result = self.empty();
+        for ip in ips {
+            if result.try_push(SocketAddr::new(ip, first.port())).is_err() {
+                break;
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -50,6 +125,9 @@ pub(super) fn public(ip: IpAddr) -> bool {
         }
     }
 }
+
+#[cfg(test)]
+mod tunnel_tests;
 
 #[cfg(test)]
 mod tests {
