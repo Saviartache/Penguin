@@ -1,4 +1,4 @@
-//! UDP: сессия на сокет приложения, умирает от тишины.
+//! UDP: сессия на пару сокетов приложения и назначения, умирает от тишины.
 //!
 //! Назначение у каждой датаграммы своё; запросы к порту 53 обслуживает
 //! перехват DNS и наружу не уходят.
@@ -33,14 +33,17 @@ pub const MAX_DATAGRAM: usize = 65_535;
 /// Сколько датаграмм ждёт сессию, пока она открывается или отправляет предыдущие.
 const SESSION_QUEUE: usize = 256;
 
-/// Ключ сессии: сокет приложения (без назначения).
-type SessionKey = std::net::SocketAddr;
+/// Один сокет может отправлять пакеты через разные маршруты.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SessionKey {
+    app: std::net::SocketAddr,
+    destination: std::net::SocketAddr,
+}
 
-/// Датаграмма приложения к отправке наружу.
-type Outgoing = (Bytes, SocketAddress);
+const MAX_SESSIONS: usize = 4096;
 
 /// Очередь каждой сессии: насос в неё только кладёт и никого не ждёт.
-type Sessions = Arc<RwLock<HashMap<SessionKey, mpsc::Sender<Outgoing>>>>;
+type Sessions = Arc<RwLock<HashMap<SessionKey, mpsc::Sender<Bytes>>>>;
 
 /// Общее для насоса и его сессий.
 #[derive(Clone)]
@@ -97,8 +100,11 @@ pub async fn pump(
             bytes = datagram.payload.len(),
             "датаграмма приложения"
         );
-        let queue = session_for(&shared, &datagram, &cancel);
-        if queue.try_send((datagram.payload, target)).is_err() {
+        let Some(queue) = session_for(&shared, &datagram, target, &cancel) else {
+            tracing::debug!("достигнут предел сессий UDP");
+            continue;
+        };
+        if queue.try_send(datagram.payload).is_err() {
             tracing::debug!(source = %datagram.source, "очередь сессии UDP полна, датаграмма отброшена");
         }
     }
@@ -142,50 +148,63 @@ fn spawn_dns_answer(
 fn session_for(
     shared: &Shared,
     datagram: &Datagram,
+    target: SocketAddress,
     cancel: &CancellationToken,
-) -> mpsc::Sender<Outgoing> {
-    if let Some(existing) = shared.sessions.read().get(&datagram.source)
-        && !existing.is_closed()
+) -> Option<mpsc::Sender<Bytes>> {
+    let key = SessionKey {
+        app: datagram.source,
+        destination: datagram.destination,
+    };
     {
-        return existing.clone();
+        let sessions = shared.sessions.read();
+        if let Some(existing) = sessions.get(&key) {
+            if !existing.is_closed() {
+                return Some(existing.clone());
+            }
+        } else if sessions.len() >= MAX_SESSIONS {
+            return None;
+        }
     }
 
     let (queue, datagrams) = mpsc::channel(SESSION_QUEUE);
-    shared
-        .sessions
-        .write()
-        .insert(datagram.source, queue.clone());
+    shared.sessions.write().insert(key, queue.clone());
 
     let request = InboundRequest {
         source: datagram.source,
-        target: SocketAddress::from(datagram.destination),
+        target,
         sniffed: None,
         network: Network::Udp,
     };
     tokio::spawn(run_session(
+        key,
         request,
         datagrams,
         queue.downgrade(),
         shared.clone(),
         cancel.child_token(),
     ));
-    queue
+    Some(queue)
 }
 
 /// Открывает канал наружу и отправляет в него очередь сессии до её конца.
 async fn run_session(
+    key: SessionKey,
     request: InboundRequest,
-    mut datagrams: mpsc::Receiver<Outgoing>,
-    queue: mpsc::WeakSender<Outgoing>,
+    mut datagrams: mpsc::Receiver<Bytes>,
+    queue: mpsc::WeakSender<Bytes>,
     shared: Shared,
     done: CancellationToken,
 ) {
     let app = request.source;
-    let channel = match shared.pipeline.open_udp(&request).await {
+    let opened = tokio::select! {
+        () = done.cancelled() => return,
+        opened = shared.pipeline.open_udp(&request) => opened,
+    };
+    let channel = match opened {
         Ok(channel) => Arc::<dyn ProxyDatagram>::from(channel),
         Err(err) => {
             tracing::debug!(%app, target = %request.target, %err, "канал UDP не открылся");
-            forget(&shared.sessions, app, &queue);
+            forget(&shared.sessions, key, &queue);
             return;
         }
     };
@@ -193,7 +212,8 @@ async fn run_session(
 
     tokio::spawn(read_answers(
         Arc::clone(&channel),
-        app,
+        key,
+        request.target.host.is_domain(),
         shared.outgoing.clone(),
         done.clone(),
     ));
@@ -204,22 +224,22 @@ async fn run_session(
             () = done.cancelled() => break,
             next = datagrams.recv() => next,
         };
-        let Some((payload, target)) = next else { break };
+        let Some(payload) = next else { break };
 
-        if let Err(err) = channel.send_to(payload, &target).await {
-            tracing::debug!(%app, %target, %err, "датаграмма не отправлена");
+        if let Err(err) = channel.send_to(payload, &request.target).await {
+            tracing::debug!(%app, target = %request.target, %err, "датаграмма не отправлена");
             break;
         }
     }
 
     done.cancel();
-    forget(&shared.sessions, app, &queue);
+    forget(&shared.sessions, key, &queue);
     let _ = channel.close().await;
     tracing::debug!(%app, "сессия UDP закрыта");
 }
 
 /// Убирает сессию из таблицы, если там всё ещё она, а не открытая после неё.
-fn forget(sessions: &Sessions, app: SessionKey, queue: &mpsc::WeakSender<Outgoing>) {
+fn forget(sessions: &Sessions, app: SessionKey, queue: &mpsc::WeakSender<Bytes>) {
     let mut sessions = sessions.write();
     if let (Some(current), Some(mine)) = (sessions.get(&app), queue.upgrade())
         && current.same_channel(&mine)
@@ -232,10 +252,12 @@ fn forget(sessions: &Sessions, app: SessionKey, queue: &mpsc::WeakSender<Outgoin
 /// сессию.
 async fn read_answers(
     channel: Arc<dyn ProxyDatagram>,
-    app: SessionKey,
+    key: SessionKey,
+    fake_ip: bool,
     outgoing: mpsc::Sender<Datagram>,
     done: CancellationToken,
 ) {
+    let app = key.app;
     loop {
         let received = tokio::select! {
             biased;
@@ -255,8 +277,12 @@ async fn read_answers(
             }
         };
 
-        // Ответ с именем вместо адреса в IP-пакет не собрать.
-        let Some(source) = from.as_socket_addr() else {
+        // Приложение ждёт ответ с того же подставного адреса, куда отправило запрос.
+        let source = if fake_ip {
+            key.destination
+        } else if let Some(peer) = from.as_socket_addr() {
+            peer
+        } else {
             continue;
         };
 
@@ -423,10 +449,37 @@ mod tests {
         cancel.cancel();
     }
 
-    #[test]
-    fn session_key_is_the_application_socket() {
-        let first: SessionKey = "10.0.0.2:50000".parse().expect("адрес");
-        let second: SessionKey = "10.0.0.2:50001".parse().expect("адрес");
-        assert_ne!(first, second);
+    #[tokio::test]
+    async fn one_application_socket_cannot_reuse_a_route_for_another_target() {
+        let pipeline = Arc::new(Pipeline::new(
+            Arc::new(penguin_router::Router::passthrough(
+                penguin_router::TunnelMode::Block,
+                "server".into(),
+            )),
+            Arc::new(crate::OutboundPool::new(Arc::new(
+                crate::SystemDialer::new(Arc::new(penguin_dns::SystemResolver)),
+            ))),
+            Arc::new(penguin_process::resolver::NoResolver),
+            crate::Metrics::new(),
+        ));
+        let shared = Shared {
+            sessions: Sessions::default(),
+            pipeline,
+            outgoing: mpsc::channel(1).0,
+        };
+        let cancel = CancellationToken::new();
+        let queue = |port, last| {
+            let datagram = Datagram {
+                source: ([10, 0, 0, 2], port).into(),
+                destination: ([198, 18, 0, last], 443).into(),
+                payload: Bytes::new(),
+            };
+            session_for(&shared, &datagram, datagram.destination.into(), &cancel).unwrap()
+        };
+        let first = queue(50000, 7);
+        assert!(first.same_channel(&queue(50000, 7)));
+        assert!(!first.same_channel(&queue(50000, 8)));
+        assert!(!first.same_channel(&queue(50001, 7)));
+        cancel.cancel();
     }
 }

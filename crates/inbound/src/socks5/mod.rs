@@ -2,32 +2,33 @@
 //! Работает только для приложений, настроенных на прокси; остальное — задача TUN.
 
 pub mod address;
+mod association;
 pub mod auth;
 pub mod handshake;
 pub mod request;
 pub mod udp;
 
+#[cfg(test)]
+mod association_tests;
+
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use bytes::{Bytes, BytesMut};
 use penguin_core::address::SocketAddress;
 use penguin_core::network::Network;
 use penguin_proto::error::ProtocolError;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
-use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 
+use self::association::associate;
 use self::auth::Credentials;
 use self::handshake::Chosen;
 use self::request::Command;
 use crate::error::{InboundError, InboundResult};
 use crate::inbound::{Inbound, InboundHandler, InboundRequest};
 use crate::relay::relay;
-
-/// Наибольший размер датаграммы от приложения.
-const UDP_BUFFER: usize = 65_535;
 
 /// Локальный SOCKS5-прокси.
 pub struct Socks5Inbound {
@@ -157,101 +158,6 @@ async fn connect(
 
     relay(&mut stream, &mut outbound, &request.target).await;
     Ok(())
-}
-
-async fn associate(
-    mut stream: TcpStream,
-    source: SocketAddr,
-    handler: Arc<dyn InboundHandler>,
-    cancel: CancellationToken,
-) -> InboundResult<()> {
-    // Адрес сокета сообщается клиенту, поэтому он на том же интерфейсе, что и TCP.
-    let bind_ip = stream.local_addr()?.ip();
-    let socket = UdpSocket::bind(SocketAddr::new(bind_ip, 0)).await?;
-    let local = socket.local_addr()?;
-
-    // Назначение неизвестно до первой датаграммы.
-    let request = InboundRequest {
-        source,
-        target: SocketAddress::ip(bind_ip, 0),
-        sniffed: None,
-        network: Network::Udp,
-    };
-
-    let outbound = match handler.open_udp(&request).await {
-        Ok(outbound) => outbound,
-        Err(err) => {
-            tracing::debug!(%err, "UDP недоступен");
-            let _ = request::reply_failure(&mut stream, protocol_error_to_reply(&err)).await;
-            return Ok(());
-        }
-    };
-
-    request::reply_success(&mut stream, local).await?;
-
-    let client = Mutex::new(None::<SocketAddr>);
-
-    let uplink = async {
-        let mut buf = vec![0u8; UDP_BUFFER];
-        loop {
-            let Ok((len, from)) = socket.recv_from(&mut buf).await else {
-                break;
-            };
-            let Some(packet) = udp::decode(&buf[..len]) else {
-                continue;
-            };
-            set_client(&client, from);
-
-            if let Err(err) = outbound
-                .send_to(Bytes::copy_from_slice(packet.payload), &packet.target)
-                .await
-            {
-                tracing::debug!(%err, "датаграмма не отправлена");
-            }
-        }
-    };
-
-    let downlink = async {
-        let mut out = BytesMut::new();
-        loop {
-            let Ok((payload, from)) = outbound.recv_from().await else {
-                break;
-            };
-            let Some(to) = get_client(&client) else {
-                continue;
-            };
-            udp::encode_into(&mut out, &from, &payload);
-            if let Err(err) = socket.send_to(&out, to).await {
-                tracing::debug!(%err, "ответ не доставлен приложению");
-                break;
-            }
-        }
-    };
-
-    // Сессия живёт, пока открыто управляющее TCP-соединение: у UDP закрытия нет.
-    let control_closed = async {
-        let mut buf = [0u8; 1];
-        while matches!(stream.read(&mut buf).await, Ok(n) if n > 0) {}
-    };
-
-    tokio::select! {
-        () = uplink => {}
-        () = downlink => {}
-        () = control_closed => {}
-        () = cancel.cancelled() => {}
-    }
-
-    let _ = outbound.close().await;
-    tracing::debug!(%source, "сессия UDP завершена");
-    Ok(())
-}
-
-fn set_client(slot: &Mutex<Option<SocketAddr>>, addr: SocketAddr) {
-    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(addr);
-}
-
-fn get_client(slot: &Mutex<Option<SocketAddr>>) -> Option<SocketAddr> {
-    *slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Переводит ошибку протокола в код ответа SOCKS5.
