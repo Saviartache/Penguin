@@ -92,6 +92,9 @@ pub enum Request {
 /// [`crate::codec::MAX_MESSAGE`].
 pub const GEOIP_CHUNK: usize = 256 * 1024;
 
+/// Предельный размер базы GeoIP или проверяемого выпуска i2pd.
+pub const MAX_UPLOAD_SIZE: u64 = 64 * 1024 * 1024;
+
 impl Request {
     /// Меняет ли запрос состояние системы; только такие пишутся в журнал.
     pub fn is_mutating(&self) -> bool {

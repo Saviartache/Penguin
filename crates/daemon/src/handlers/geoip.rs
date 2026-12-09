@@ -9,9 +9,6 @@ use std::path::Path;
 use penguin_engine::Engine;
 use penguin_ipc::schema::Response;
 
-/// База ~8 МБ; предел с запасом на рост, как у загрузчика.
-const LIMIT: u64 = 64 * 1024 * 1024;
-
 /// Принимает кусок; на последнем загружает базу.
 pub fn put(engine: &Engine, target: &Path, offset: u64, total: u64, data: &[u8]) -> Response {
     match write_chunk(target, offset, total, data) {
@@ -23,21 +20,27 @@ pub fn put(engine: &Engine, target: &Path, offset: u64, total: u64, data: &[u8])
 
 /// Дописывает кусок; `true` — база пришла целиком.
 fn write_chunk(target: &Path, offset: u64, total: u64, data: &[u8]) -> Result<bool, String> {
-    super::upload::write_chunk(&part_of(target), LIMIT, "базы GeoIP", offset, total, data)
+    super::upload::write_chunk(&part_of(target), "базы GeoIP", offset, total, data)
 }
 
 /// Проверяет базу движком и только потом подменяет прежнюю.
 fn install(engine: &Engine, target: &Path) -> Response {
     let part = part_of(target);
-    if let Err(err) = engine.load_geoip(&part) {
-        let _ = std::fs::remove_file(&part);
-        return Response::error(err, false);
-    }
+    let update = match engine.prepare_geoip(&part) {
+        Ok(update) => update,
+        Err(_) => {
+            if let Err(err) = std::fs::remove_file(&part) {
+                tracing::warn!(error_kind = ?err.kind(), "не удалось удалить повреждённую базу");
+            }
+            return Response::error("база GeoIP не прошла проверку", false);
+        }
+    };
     if let Err(err) = std::fs::rename(&part, target) {
-        // База уже в памяти; не переживёт только перезапуск.
-        return Response::error(format!("{}: {err}", target.display()), false);
+        tracing::error!(error_kind = ?err.kind(), "база GeoIP не заменена");
+        return Response::error("не удалось сохранить базу GeoIP", false);
     }
-    tracing::info!(path = %target.display(), "база GeoIP обновлена");
+    update.apply();
+    tracing::info!("база GeoIP обновлена");
     Response::Ok
 }
 
@@ -47,6 +50,8 @@ fn part_of(target: &Path) -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use penguin_ipc::schema::request::MAX_UPLOAD_SIZE;
+
     use super::*;
 
     fn target() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -81,8 +86,12 @@ mod tests {
     #[test]
     fn oversized_input_is_refused() {
         let (_dir, path) = target();
-        assert!(write_chunk(&path, 0, LIMIT + 1, b"a").is_err());
+        assert!(write_chunk(&path, 0, MAX_UPLOAD_SIZE + 1, b"a").is_err());
         assert!(write_chunk(&path, 0, 1, b"ab").is_err());
+        assert!(write_chunk(&path, 0, 0, b"").is_err());
+        assert!(write_chunk(&path, 0, 1, b"").is_err());
+        assert!(write_chunk(&path, 1, 2, b"x").is_err());
+        assert!(!part_of(&path).exists());
     }
 
     #[test]

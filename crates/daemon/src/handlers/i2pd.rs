@@ -9,16 +9,14 @@ use std::path::{Path, PathBuf};
 use penguin_engine::Engine;
 use penguin_ipc::schema::Response;
 
-/// Исполняемый файл ~5–10 МБ; предел с запасом.
-const LIMIT: u64 = 64 * 1024 * 1024;
-
 /// Принимает кусок; на последнем ставит i2pd.
 pub fn put(engine: &Engine, home: &Path, offset: u64, total: u64, data: &[u8]) -> Response {
     let part = part_of(home);
     if let Err(err) = std::fs::create_dir_all(home) {
-        return Response::error(format!("{}: {err}", home.display()), false);
+        tracing::error!(error_kind = ?err.kind(), "каталог i2pd недоступен");
+        return Response::error("каталог i2pd недоступен", false);
     }
-    match super::upload::write_chunk(&part, LIMIT, "i2pd", offset, total, data) {
+    match super::upload::write_chunk(&part, "i2pd", offset, total, data) {
         Ok(false) => Response::Ok,
         Ok(true) => install(engine, &part),
         Err(reason) => Response::error(reason, false),
@@ -27,9 +25,14 @@ pub fn put(engine: &Engine, home: &Path, offset: u64, total: u64, data: &[u8]) -
 
 fn install(engine: &Engine, part: &Path) -> Response {
     let result = std::fs::read(part)
-        .map_err(|err| format!("{}: {err}", part.display()))
+        .map_err(|err| {
+            tracing::error!(error_kind = ?err.kind(), "не удалось прочитать выпуск i2pd");
+            "не удалось прочитать выпуск i2pd".to_owned()
+        })
         .and_then(|bytes| engine.install_i2pd(&bytes).map_err(|err| err.to_string()));
-    let _ = std::fs::remove_file(part);
+    if let Err(err) = std::fs::remove_file(part) {
+        tracing::warn!(error_kind = ?err.kind(), "временный файл i2pd не удалён");
+    }
     match result {
         Ok(()) => {
             tracing::info!("i2pd установлен");
