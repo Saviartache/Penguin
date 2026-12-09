@@ -7,6 +7,7 @@ use penguin_config::{ConfigStore, RootConfig};
 use serde::Serialize;
 
 use crate::output::{Format, emit, fail, ok, table};
+use crate::settings::Settings;
 
 /// Исход одной проверки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -67,21 +68,55 @@ pub struct Report {
 }
 
 /// Выполняет проверки.
-pub fn run(store: &ConfigStore, config: &RootConfig, format: Format) -> Result<()> {
+pub fn run(directory: Option<&std::path::Path>, format: Format) -> Result<()> {
     let mut checks = vec![
-        check_config(store, config),
-        check_profiles(config),
-        check_rules(config),
+        check_service(),
+        check_privileges(),
+        check_driver(),
         check_protocols(),
     ];
-    checks.push(check_driver());
-    checks.push(check_privileges());
+    match Settings::open(directory).and_then(|store| Ok((store.load()?, store))) {
+        Ok((config, store)) => {
+            checks.push(match store {
+                Settings::File(store) => check_config(&store, &config),
+                Settings::Service => Check::pass("настройки", "получены от службы по IPC"),
+            });
+            checks.push(check_profiles(&config));
+            checks.push(check_rules(&config));
+        }
+        Err(err) => checks.push(Check::fail("настройки", format!("{err:#}"))),
+    }
 
     let healthy = checks.iter().all(|c| c.status != Status::Failed);
     let report = Report { checks, healthy };
-
+    tracing::info!(
+        success = healthy,
+        count = report.checks.len(),
+        "проверка окружения"
+    );
     emit(format, &report, render);
     Ok(())
+}
+
+fn check_service() -> Check {
+    use penguin_platform::ServiceStatus;
+    match penguin_platform::service::status() {
+        Ok(ServiceStatus::Running) if penguin_platform::service::registered_verbatim() => {
+            Check::pass("служба", "запущена, зарегистрирована текущая сборка")
+        }
+        Ok(ServiceStatus::Running) => Check::warn(
+            "служба",
+            "регистрация отличается от текущей сборки — penguin service ensure",
+        ),
+        Ok(status) => Check::warn(
+            "служба",
+            format!(
+                "{} · проверка и запуск — penguin service ensure",
+                status.as_str()
+            ),
+        ),
+        Err(err) => Check::fail("служба", err.to_string()),
+    }
 }
 
 fn check_config(store: &ConfigStore, config: &RootConfig) -> Check {
@@ -181,10 +216,7 @@ fn check_privileges() -> Check {
     if penguin_platform::is_elevated() {
         Check::pass("права", "повышенные — тоннель доступен")
     } else {
-        Check::warn(
-            "права",
-            "обычные — прокси-режим работает, тоннелю понадобится запуск от администратора",
-        )
+        Check::pass("права", "обычные — системные операции выполняет служба")
     }
 }
 

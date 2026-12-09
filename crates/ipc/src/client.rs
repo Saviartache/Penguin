@@ -90,23 +90,36 @@ pub const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_millis
 /// Допускает запасной канал, как [`Client::connect`]; для GUI и готовности службы —
 /// [`greet_service`]. Одного соединения мало: зависший демон его принимает и молчит.
 pub async fn greet() -> Option<String> {
-    greet_with(Client::connect()).await
+    greet_with(Client::connect()).await.map(|(_, build)| build)
 }
 
 /// Отпечаток сборки системной службы; `None` — не отвечает за [`ANSWER_TIMEOUT`].
 ///
 /// Только [`Client::connect_service`], без запасного канала.
 pub async fn greet_service() -> Option<String> {
-    greet_with(Client::connect_service()).await
+    greet_with(Client::connect_service())
+        .await
+        .map(|(_, build)| build)
+}
+
+/// Версия и непустой отпечаток должны совпасть одновременно.
+pub fn matches_current(version: &str, build: &str, expected_build: &str) -> bool {
+    version == env!("CARGO_PKG_VERSION") && !build.is_empty() && build == expected_build
+}
+
+/// Проверяет версию и сборку службы через системный канал.
+pub async fn current_service_answers(expected_build: &str) -> bool {
+    greet_with(Client::connect_service())
+        .await
+        .is_some_and(|(version, build)| matches_current(&version, &build, expected_build))
 }
 
 async fn greet_with(
     connect: impl std::future::Future<Output = IpcResult<Client>>,
-) -> Option<String> {
+) -> Option<(String, String)> {
     let greeting = tokio::time::timeout(ANSWER_TIMEOUT, async {
         let mut client = connect.await.ok()?;
-        let (_, build) = client.hello().await.ok()?;
-        Some(build)
+        client.hello().await.ok()
     })
     .await;
 
@@ -145,9 +158,13 @@ impl EventStream {
 fn unexpected(response: &Response) -> IpcError {
     match response {
         Response::Error { message, .. } => IpcError::UnexpectedResponse(message.clone()),
-        other => IpcError::UnexpectedResponse(
-            serde_json::to_string(other).unwrap_or_else(|_| "?".to_owned()),
-        ),
+        Response::Ok => IpcError::UnexpectedResponse("ok".into()),
+        Response::Pong { .. } => IpcError::UnexpectedResponse("pong".into()),
+        Response::Status(_) => IpcError::UnexpectedResponse("status".into()),
+        Response::Config(_) => IpcError::UnexpectedResponse("config".into()),
+        Response::Explanation(_) => IpcError::UnexpectedResponse("explanation".into()),
+        Response::Processes { .. } => IpcError::UnexpectedResponse("processes".into()),
+        Response::Probes { .. } => IpcError::UnexpectedResponse("probes".into()),
     }
 }
 
@@ -156,15 +173,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn service_requires_matching_version_and_known_build() {
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(matches_current(version, "2", "2"));
+        assert!(!matches_current("other", "2", "2"));
+        assert!(!matches_current(version, "1", "2"));
+        assert!(!matches_current(version, "", ""));
+        assert!(!matches_current(version, "", "2"));
+    }
+
+    #[test]
     fn error_response_keeps_the_message() {
         let err = unexpected(&Response::error("неверный пароль", true));
         assert!(err.to_string().contains("неверный пароль"));
     }
 
     #[test]
-    fn other_responses_are_shown_as_json() {
+    fn other_responses_only_name_the_variant() {
         let err = unexpected(&Response::Ok);
         assert!(err.to_string().contains("ok"));
+        let response = Response::Pong {
+            version: "sensitive".into(),
+            build: "private".into(),
+        };
+        assert!(
+            matches!(unexpected(&response), IpcError::UnexpectedResponse(name) if name == "pong")
+        );
+        let config = Response::Config(Box::default());
+        assert!(
+            matches!(unexpected(&config), IpcError::UnexpectedResponse(name) if name == "config")
+        );
     }
 
     #[tokio::test]

@@ -1,81 +1,62 @@
 //! Команды терминала: `socks`, `http`, `rules`, `profiles`, `doctor`.
 //!
-//! Работают сами по себе — без службы, прав и драйвера. Библиотека: роль
-//! выбирает `crates/app`.
+//! Роль выбирает `crates/app`. Модуль `settings` выбирает файл или IPC.
 
 pub mod args;
 pub mod askpass;
 pub mod commands;
 pub mod output;
+mod settings;
 
 use anyhow::{Context, Result};
 use args::Command;
 use output::Format;
-use penguin_config::{ConfigStore, Paths};
+use settings::Settings;
 
 /// Выполняет команду терминала.
 pub fn run(command: &Command, config_dir: Option<&std::path::Path>, json: bool) -> Result<()> {
-    // Настройки не нужны, и битый файл не должен мешать обновиться.
-    if let Command::Update(update) = command {
-        return commands::update::run(update, Format::from_flag(json));
-    }
-    if let Command::Geoip(servers) = command {
-        return commands::geoip::run(servers, Format::from_flag(json));
-    }
-    if let Command::Deploy(args::DeployCommand::Pingwin) = command {
-        return commands::deploy::run(Format::from_flag(json));
-    }
-    if let Command::I2pd(args::I2pdCommand::Install) = command {
-        return commands::i2pd::install(Format::from_flag(json));
-    }
-    // Подписка читает общий (чужой) каталог службы лишь когда сама пишет туда
-    // настройки; окну (оно от пользователя) к нему не дотянуться, и обновление
-    // по подписке в JSON настроек не трогает — поэтому до их чтения.
-    if let Command::Subscription(command) = command {
-        return commands::subscription::run(command, config_dir, Format::from_flag(json));
-    }
-
-    let store = match config_dir {
-        Some(dir) => ConfigStore::new(Paths::rooted(dir)),
-        None => ConfigStore::discover().context("не удалось определить каталог настроек")?,
-    };
-
-    let config = store.load().with_context(|| {
-        format!(
-            "не читаются настройки из {}",
-            store.paths().config_file().display()
-        )
-    })?;
-
     let format = Format::from_flag(json);
-
+    let load = || Settings::open(config_dir)?.load();
+    let paths = || penguin_config::Paths::user_or_rooted(config_dir);
+    tracing::info!(operation = operation(command), "команда клиента");
     match command {
         Command::Socks(socks) => block_on(commands::socks::run(
-            &config,
+            &load()?,
             socks,
             commands::socks::Kind::Socks5,
         )),
         Command::Http(http) => block_on(commands::socks::run(
-            &config,
+            &load()?,
             http,
             commands::socks::Kind::Http,
         )),
-        Command::Profiles(command) => commands::profiles::run(&config, command, format),
-        Command::Rules(command) => commands::rules::run(&config, command, format),
-        Command::Doctor => commands::doctor::run(&store, &config, format),
+        Command::Profiles(command) => commands::profiles::run(&load()?, command, format),
+        Command::Rules(command) => commands::rules::run(&load()?, command, format),
+        Command::Doctor => commands::doctor::run(config_dir, format),
         Command::Update(update) => commands::update::run(update, format),
-        Command::Geoip(servers) => commands::geoip::run(servers, format),
+        Command::Geoip(servers) => commands::geoip::run(servers, &paths()?, format),
         Command::Deploy(args::DeployCommand::Pingwin) => commands::deploy::run(format),
-        Command::I2pd(args::I2pdCommand::Install) => commands::i2pd::install(format),
-        // Разобрана выше, до чтения настроек.
-        Command::Subscription(_) => unreachable!("подписка разобрана до чтения настроек"),
+        Command::I2pd(args::I2pdCommand::Install) => commands::i2pd::install(&paths()?, format),
+        Command::Subscription(command) => commands::subscription::run(command, config_dir, format),
     }
 }
 
-/// Запускает асинхронную команду.
-///
-/// Среда выполнения создаётся только там, где она нужна: `rules` и `doctor`
-/// работают без сети, и поднимать под них пул потоков незачем.
+fn operation(command: &Command) -> &'static str {
+    match command {
+        Command::Socks(_) => "socks",
+        Command::Http(_) => "http",
+        Command::Profiles(_) => "profiles",
+        Command::Rules(_) => "rules",
+        Command::Doctor => "doctor",
+        Command::Update(_) => "update",
+        Command::Geoip(_) => "geoip",
+        Command::Deploy(_) => "deploy",
+        Command::I2pd(_) => "i2pd",
+        Command::Subscription(_) => "subscription",
+    }
+}
+
+/// Пул потоков нужен только локальному прокси.
 fn block_on<F: std::future::Future<Output = Result<()>>>(future: F) -> Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()

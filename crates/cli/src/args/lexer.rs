@@ -9,6 +9,9 @@ use thiserror::Error;
 /// Ошибка разбора аргументов.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ArgsError {
+    /// Опции несовместимы.
+    #[error("несовместимые параметры: {0}")]
+    ConflictingOptions(&'static str),
     /// Неизвестная команда.
     #[error("неизвестная команда '{0}'")]
     UnknownCommand(String),

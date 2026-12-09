@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 #[cfg(feature = "net")]
-use crate::error::{UpdateError, UpdateResult};
+use crate::error::UpdateResult;
 
 /// Имя файла базы в релизе.
 #[cfg(feature = "net")]
@@ -35,23 +35,14 @@ pub fn is_stale(path: &Path, now: SystemTime) -> bool {
     now.duration_since(modified).is_ok_and(|age| age > MAX_AGE)
 }
 
-/// Скачивает базу, сверяет SHA-256 и подменяет `path` целиком.
+/// Возвращает базу после сверки SHA-256.
 #[cfg(feature = "net")]
-pub fn download(path: &Path) -> UpdateResult<()> {
+pub fn download() -> UpdateResult<Vec<u8>> {
     let sums = crate::net::get(&format!("{RELEASES}/checksum/{ASSET}.sha256"), SUMS_LIMIT)?;
     let database = crate::net::get(&format!("{RELEASES}/latest/{ASSET}"), DATABASE_LIMIT)?;
     crate::checksum::verify(&database, &String::from_utf8_lossy(&sums), ASSET)?;
 
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|err| UpdateError::io(dir, err))?;
-    }
-    // Читатель не увидит недописанный файл.
-    let fresh = path.with_extension("mmdb.part");
-    std::fs::write(&fresh, &database).map_err(|err| UpdateError::io(&fresh, err))?;
-    std::fs::rename(&fresh, path).map_err(|err| {
-        let _ = std::fs::remove_file(&fresh);
-        UpdateError::io(path, err)
-    })
+    Ok(database)
 }
 
 #[cfg(test)]

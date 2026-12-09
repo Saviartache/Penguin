@@ -9,7 +9,7 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::path::Path;
 use std::time::SystemTime;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use penguin_config::Paths;
 use penguin_core::address::SocketAddress;
 use penguin_match::address::GeoIpDatabase;
@@ -17,10 +17,8 @@ use penguin_match::address::GeoIpDatabase;
 use crate::output::{Format, emit, table};
 
 /// Выполняет команду: печатает страну каждого сервера, который удалось найти.
-pub fn run(servers: &[String], format: Format) -> Result<()> {
-    let path = Paths::user()
-        .context("каталог данных пользователя неизвестен")?
-        .geoip_file();
+pub fn run(servers: &[String], paths: &Paths, format: Format) -> Result<()> {
+    let path = paths.geoip_file();
     ensure_database(&path)?;
     let database = GeoIpDatabase::open(&path).map_err(anyhow::Error::msg)?;
 
@@ -34,28 +32,68 @@ fn ensure_database(path: &Path) -> Result<()> {
     if !penguin_update::geoip::is_stale(path, SystemTime::now()) {
         return Ok(());
     }
-    match penguin_update::geoip::download(path) {
-        Ok(()) => Ok(()),
-        Err(err) if path.exists() => {
-            eprintln!("база GeoIP не обновлена, берётся прежняя: {err}");
+    let update = penguin_update::geoip::download()
+        .context("загрузка GeoIP")
+        .and_then(|bytes| {
+            penguin_config::write_private(path, &bytes).context("сохранение GeoIP")?;
+            tracing::info!(bytes = bytes.len(), "пользовательская база GeoIP обновлена");
             Ok(())
-        }
-        Err(err) => bail!("база GeoIP не скачана: {err}"),
+        });
+    if update.is_err() && path.is_file() {
+        tracing::warn!("не удалось обновить GeoIP, используется прежняя база");
+        return Ok(());
     }
+    update
 }
 
-/// Страны серверов; резолвит параллельно — медленный DNS не множится на число серверов.
+const MAX_WORKERS: usize = 8;
+
+/// Размер пула ограничен даже для большой подписки.
 fn locate(database: &GeoIpDatabase, servers: &[String]) -> BTreeMap<String, String> {
+    lookup(servers, |server| database.country_of(address_of(server)?))
+}
+
+fn lookup(
+    servers: &[String],
+    resolve: impl Fn(&str) -> Option<String> + Sync,
+) -> BTreeMap<String, String> {
+    let mut unique: Vec<_> = servers.iter().map(String::as_str).collect();
+    unique.sort_unstable();
+    unique.dedup();
+    let workers = unique.len().min(MAX_WORKERS);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let batch = || {
+        let mut results = Vec::new();
+        loop {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(&server) = unique.get(i) else {
+                return results;
+            };
+            if let Some(country) = resolve(server) {
+                results.push((server.to_owned(), country));
+            }
+        }
+    };
+    tracing::debug!(workers, count = unique.len(), "определение стран серверов");
     std::thread::scope(|scope| {
-        let lookups: Vec<_> = servers
-            .iter()
-            .map(|server| scope.spawn(move || (server, address_of(server))))
-            .collect();
-        lookups
-            .into_iter()
-            .filter_map(|lookup| lookup.join().ok())
-            .filter_map(|(server, ip)| Some((server.clone(), database.country_of(ip?)?)))
-            .collect()
+        let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+        for _ in 1..workers {
+            match std::thread::Builder::new().spawn_scoped(scope, batch) {
+                Ok(handle) => handles.push(handle),
+                Err(_) => {
+                    tracing::warn!("не удалось создать дополнительный поток GeoIP");
+                    break;
+                }
+            }
+        }
+        let mut results = BTreeMap::from_iter(batch());
+        for handle in handles {
+            match handle.join() {
+                Ok(rows) => results.extend(rows),
+                Err(_) => tracing::error!("прерван поток GeoIP"),
+            }
+        }
+        results
     })
 }
 
@@ -105,5 +143,19 @@ mod tests {
     fn garbage_is_not_located() {
         assert_eq!(address_of(""), None);
         assert_eq!(address_of("host:notaport"), None);
+    }
+
+    #[test]
+    fn duplicate_servers_are_resolved_once_across_a_bounded_pool() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let inputs: Vec<_> = (0..4096).map(|i| (i % 32).to_string()).collect();
+        let result = lookup(&inputs, |_| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Some("US".to_owned())
+        });
+        assert_eq!(result.len(), 32);
+        assert_eq!(calls.load(Ordering::Relaxed), 32);
+        assert!(lookup(&[], |_| panic!("empty")).is_empty());
     }
 }

@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 penguin-core.workspace = true
+penguin-ipc.workspace = true
 penguin-config.workspace = true
 penguin-engine.workspace = true
 penguin-inbound.workspace = true
@@ -21,8 +22,7 @@ penguin-process.workspace = true
 penguin-dns.workspace = true
 # Страна сервера для флага в окне: та же база и чтение, что у правил GeoIP.
 penguin-match = { workspace = true, features = ["geo"] }
-# Только ради `doctor`: он отвечает на вопрос «почему не работает», а
-# ответ на него — состояние системы, а не клиента.
+# Диагностика TUN и проверка установленной службы.
 penguin-tun.workspace = true
 penguin-platform.workspace = true
 # Единственный путь клиента на GitHub.
@@ -31,12 +31,13 @@ penguin-update = { workspace = true, features = ["net"] }
 penguin-subscription.workspace = true
 # Какой i2pd качать и его сумма (§1.11).
 penguin-i2pd.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"] }
 tokio-util.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+tracing.workspace = true
 
 [features]
 # Набор протоколов задаётся движком; перечисление здесь нужно только затем,

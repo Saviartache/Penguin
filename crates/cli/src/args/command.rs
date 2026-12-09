@@ -45,12 +45,14 @@ pub enum DeployCommand {
 }
 
 /// Команды подписки.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub enum SubscriptionCommand {
     /// Забрать серверы у шлюза; без ключа — обновить все заведённые.
     Refresh {
         /// Ключ подписки `vpn://…`.
         key: Option<String>,
+        /// Прочитать ключ из stdin, не публикуя его в аргументах процесса.
+        key_stdin: bool,
         /// Обновить только одну заведённую подписку по идентификатору.
         id: Option<String>,
         /// Пометить запрос событием подключения (`is_connect_event`).
@@ -69,6 +71,16 @@ pub enum SubscriptionCommand {
         /// Идентификатор подписки.
         id: String,
     },
+}
+
+impl std::fmt::Debug for SubscriptionCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Refresh { .. } => "Refresh(..)",
+            Self::List => "List",
+            Self::Remove { .. } => "Remove(..)",
+        })
+    }
 }
 
 /// Команды обновления.
@@ -201,6 +213,7 @@ fn subscription(mut lx: Lexer) -> Result<Parsed<SubscriptionCommand>, ArgsError>
 
 fn refresh(mut lx: Lexer) -> Result<Parsed<SubscriptionCommand>, ArgsError> {
     let mut key = None;
+    let mut key_stdin = false;
     let mut id = None;
     let mut connect_event = false;
     let mut dev = false;
@@ -209,6 +222,10 @@ fn refresh(mut lx: Lexer) -> Result<Parsed<SubscriptionCommand>, ArgsError> {
     let wanted = walk(
         &mut lx,
         |flag, lx| match flag {
+            "--key-stdin" => {
+                key_stdin = true;
+                Ok(())
+            }
             "--id" => {
                 id = Some(lx.value(flag)?);
                 Ok(())
@@ -233,17 +250,21 @@ fn refresh(mut lx: Lexer) -> Result<Parsed<SubscriptionCommand>, ArgsError> {
         },
         |word| {
             if key.is_some() {
-                return Err(ArgsError::Unexpected(word));
+                return Err(ArgsError::Unexpected("<КЛЮЧ>".into()));
             }
             key = Some(word);
             Ok(())
         },
     )?;
+    if (key.is_some() && key_stdin) || ((key.is_some() || key_stdin) && id.is_some()) {
+        return Err(ArgsError::ConflictingOptions("ключ, --key-stdin или --id"));
+    }
     Ok(done(
         wanted,
         help::SUBSCRIPTION_REFRESH,
         SubscriptionCommand::Refresh {
             key,
+            key_stdin,
             id,
             connect_event,
             dev,
@@ -567,6 +588,7 @@ mod tests {
             run(&["subscription", "refresh"]),
             Ok(Command::Subscription(SubscriptionCommand::Refresh {
                 key: None,
+                key_stdin: false,
                 id: None,
                 connect_event: false,
                 dev: false,
@@ -578,6 +600,7 @@ mod tests {
             run(&["subscription", "refresh", "vpn://abc", "--dev"]),
             Ok(Command::Subscription(SubscriptionCommand::Refresh {
                 key: Some("vpn://abc".into()),
+                key_stdin: false,
                 id: None,
                 connect_event: false,
                 dev: true,
@@ -597,6 +620,7 @@ mod tests {
             ]),
             Ok(Command::Subscription(SubscriptionCommand::Refresh {
                 key: None,
+                key_stdin: false,
                 id: Some("amnezia-1".into()),
                 connect_event: true,
                 dev: false,
@@ -618,6 +642,22 @@ mod tests {
             run(&["subscription"]),
             Err(ArgsError::MissingCommand("subscription"))
         );
+    }
+
+    #[test]
+    fn subscription_key_sources_are_exclusive_and_redacted() {
+        let refresh = ["subscription", "refresh", "--key-stdin"];
+        assert!(matches!(
+            run(&refresh),
+            Ok(Command::Subscription(SubscriptionCommand::Refresh {
+                key_stdin: true,
+                ..
+            }))
+        ));
+        let secret = "vpn://secret";
+        assert!(run(&["subscription", "refresh", "--key-stdin", secret]).is_err());
+        assert!(run(&["subscription", "refresh", "--key-stdin", "--id", "a"]).is_err());
+        assert!(!format!("{:?}", run(&["subscription", "refresh", secret])).contains(secret));
     }
 
     #[test]
