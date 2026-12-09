@@ -17,11 +17,9 @@ use crate::forms::server::Draft;
 
 /// Похожа ли строка на ссылку-приглашение; отличает вставку от набираемого имени.
 pub fn looks_like_link(raw: &str) -> bool {
-    let raw = raw.trim().to_lowercase();
-    protocol::ALL
-        .iter()
-        .flat_map(|spec| spec.schemes)
-        .any(|scheme| raw.len() > scheme.len() && raw.starts_with(scheme))
+    raw.trim()
+        .split_once("://")
+        .is_some_and(|(scheme, rest)| !rest.is_empty() && protocol::by_scheme(scheme).is_some())
 }
 
 /// Разбирает ссылку в черновик; `Err` — текст для показа как есть.
@@ -210,10 +208,7 @@ impl Query {
                 .filter(|pair| !pair.is_empty())
                 .map(|pair| {
                     let (key, value) = split_once(pair, '=');
-                    (
-                        decode_query(key).to_lowercase(),
-                        decode_query(value.unwrap_or_default()),
-                    )
+                    (decode_query(key), decode_query(value.unwrap_or_default()))
                 })
                 .collect(),
         )
@@ -221,12 +216,11 @@ impl Query {
 
     /// Значение параметра, если оно непустое.
     pub fn get(&self, key: &str) -> Option<String> {
-        let key = key.to_lowercase();
         self.0
             .iter()
-            .find(|(name, _)| *name == key)
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+            .filter(|(_, value)| !value.is_empty())
             .map(|(_, value)| value.clone())
-            .filter(|value| !value.is_empty())
     }
 
     /// Признак есть и означает «да»: `insecure=0` не снимает проверку сертификата.

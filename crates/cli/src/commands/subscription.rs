@@ -29,18 +29,27 @@ struct Store {
 }
 
 /// Строка списка подписок/заведённых профилей.
-#[derive(Debug, Serialize)]
-struct Row {
-    subscription: String,
-    profile: String,
-    name: String,
+#[derive(Clone, Copy, Serialize)]
+struct Row<'a> {
+    subscription: &'a str,
+    profile: &'a str,
+    name: &'a str,
+}
+
+impl<'a> From<&'a Profile> for Row<'a> {
+    fn from(profile: &'a Profile) -> Self {
+        Self {
+            subscription: profile.subscription.as_deref().unwrap_or_default(),
+            profile: profile.id.as_str(),
+            name: &profile.name,
+        }
+    }
 }
 
 /// В режиме JSON окно само сохраняет полученные профили через IPC.
 pub fn run(command: &SubscriptionCommand, config_dir: Option<&Path>, format: Format) -> Result<()> {
     match command {
         SubscriptionCommand::Refresh {
-            key,
             key_stdin,
             id,
             connect_event,
@@ -60,11 +69,10 @@ pub fn run(command: &SubscriptionCommand, config_dir: Option<&Path>, format: For
                     .unwrap_or(penguin_subscription::GATEWAY_ENDPOINT),
                 country: country.as_deref(),
             };
-            let input = key_stdin
+            let key = key_stdin
                 .then(|| read_key(std::io::stdin().lock()))
                 .transpose()?;
-            let key = input.as_deref().or(key.as_deref());
-            refresh(config_dir, key, id.as_deref(), &options, format)
+            refresh(config_dir, key.as_deref(), id.as_deref(), &options, format)
         }
         SubscriptionCommand::List => list(config_dir, format),
         SubscriptionCommand::Remove { id } => remove(config_dir, id, format),
@@ -159,7 +167,7 @@ fn refresh(
             if wanted.is_empty() {
                 match only {
                     Some(id) => bail!("подписки `{id}` нет"),
-                    None => bail!("нет заведённых подписок — укажите ключ `vpn://…`"),
+                    None => bail!("нет подписок, передайте ключ через --key-stdin"),
                 }
             }
             wanted
@@ -181,9 +189,7 @@ fn refresh(
         added.extend(profiles);
     }
 
-    // Текстовый путь (пользователь терминала) пишет настройки сам; в JSON
-    // профили забирает окно и сохраняет через демона — файл не трогаем, чтобы
-    // не писать его дважды.
+    // В режиме JSON окно сохраняет профили через IPC.
     if format == Format::Text {
         let store = Settings::open(config_dir)?;
         let mut config = store.load().context("чтение настроек")?;
@@ -199,20 +205,7 @@ fn refresh(
 
 /// Таблица заведённых профилей либо строка «пусто».
 fn render_added(profiles: &[Profile]) -> String {
-    if profiles.is_empty() {
-        return "Серверов не пришло.".to_owned();
-    }
-    let rows: Vec<Vec<String>> = profiles
-        .iter()
-        .map(|profile| {
-            vec![
-                profile.subscription.clone().unwrap_or_default(),
-                profile.id.to_string(),
-                profile.name.clone(),
-            ]
-        })
-        .collect();
-    table(&["подписка", "профиль", "имя"], &rows)
+    render_rows(profiles.iter().map(Row::from), "Серверов не пришло.")
 }
 
 fn list(config_dir: Option<&Path>, format: Format) -> Result<()> {
@@ -221,24 +214,27 @@ fn list(config_dir: Option<&Path>, format: Format) -> Result<()> {
         .load()
         .context("чтение настроек")?;
 
-    let rows: Vec<Row> = devices
-        .subscriptions
-        .keys()
-        .flat_map(|id| {
-            config
-                .profiles
-                .iter()
-                .filter(move |profile| profile.subscription.as_deref() == Some(id))
-                .map(move |profile| Row {
-                    subscription: id.clone(),
-                    profile: profile.id.to_string(),
-                    name: profile.name.clone(),
-                })
-        })
-        .collect();
-
-    emit(format, &rows, |rows| render_rows(rows, "Подписок нет"));
+    let rows = listed_profiles(&config, &devices);
+    emit(format, &rows, |rows| {
+        render_rows(rows.iter().copied(), "Подписок нет")
+    });
     Ok(())
+}
+
+fn listed_profiles<'a>(config: &'a RootConfig, devices: &Store) -> Vec<Row<'a>> {
+    let mut rows: Vec<_> = config
+        .profiles
+        .iter()
+        .filter(|profile| {
+            profile
+                .subscription
+                .as_ref()
+                .is_some_and(|id| devices.subscriptions.contains_key(id))
+        })
+        .map(Row::from)
+        .collect();
+    rows.sort_by_key(|row| row.subscription);
+    rows
 }
 
 fn remove(config_dir: Option<&Path>, id: &str, format: Format) -> Result<()> {
@@ -275,20 +271,13 @@ fn drop_managed(config: &mut RootConfig, id: &str) {
     config.clear_missing_selection();
 }
 
-fn render_rows(rows: &[Row], empty: &str) -> String {
-    if rows.is_empty() {
+fn render_rows<'a>(rows: impl Iterator<Item = Row<'a>>, empty: &str) -> String {
+    let table_rows: Vec<_> = rows
+        .map(|row| vec![row.subscription.into(), row.profile.into(), row.name.into()])
+        .collect();
+    if table_rows.is_empty() {
         return empty.to_owned();
     }
-    let table_rows: Vec<Vec<String>> = rows
-        .iter()
-        .map(|row| {
-            vec![
-                row.subscription.clone(),
-                row.profile.clone(),
-                row.name.clone(),
-            ]
-        })
-        .collect();
     table(&["подписка", "профиль", "имя"], &table_rows)
 }
 
@@ -302,6 +291,35 @@ mod tests {
         let mut profile = Profile::new(id, id, RawOutbound::new("wireguard", json!({})));
         profile.subscription = Some(sub.to_owned());
         profile
+    }
+
+    #[test]
+    fn listing_keeps_device_order_and_omits_secrets_and_unknown_devices() {
+        let mut devices = Store::default();
+        for id in ["b", "a"] {
+            devices.subscriptions.insert(
+                id.into(),
+                Entry {
+                    device: Device::generate().expect("устройство"),
+                    key: "vpn://secret".into(),
+                },
+            );
+        }
+        let mut config = RootConfig::default();
+        config.profiles.extend([
+            managed("b-nl", "b"),
+            managed("x-de", "unknown"),
+            managed("a-us", "a"),
+            managed("a-fr", "a"),
+        ]);
+        let rows = listed_profiles(&config, &devices);
+        assert_eq!(
+            rows.iter().map(|row| row.profile).collect::<Vec<_>>(),
+            ["a-us", "a-fr", "b-nl"]
+        );
+        let output = serde_json::to_string(&rows).expect("json");
+        assert!(!output.contains("secret"));
+        assert!(!output.contains("outbound"));
     }
 
     #[test]

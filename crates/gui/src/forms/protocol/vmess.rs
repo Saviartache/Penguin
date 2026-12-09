@@ -17,12 +17,12 @@ const CIPHERS: &[&str] = &["auto", "aes-128-gcm", "chacha20-poly1305", "none", "
 /// Шифрование до сервера, как у VLESS.
 const SECURITY: &[&str] = &["tls", "none"];
 
-/// `alterId` — число; протокол принимает только `0`, но ошибку лучше показать до сохранения.
-fn check_alter_id(raw: &str) -> Result<(), String> {
-    raw.trim()
-        .parse::<u32>()
-        .map(|_| ())
-        .map_err(|_| crate::i18n::s().bad_alter_id.to_owned())
+/// Только AEAD. Ненулевое значение нельзя молча заменить нулём.
+pub(in crate::forms) fn check_alter_id(value: &serde_json::Value) -> Result<(), String> {
+    if value.as_u64() == Some(0) || value.as_str().is_some_and(|s| s.trim() == "0") {
+        return Ok(());
+    }
+    Err(crate::i18n::s().bad_alter_id.to_owned())
 }
 
 static FIELDS: &[FieldSpec] = &[
@@ -32,7 +32,6 @@ static FIELDS: &[FieldSpec] = &[
         .check(check::server_address),
     // Не `check::uuid`: произвольный текст сервер сворачивает сам (`penguin_vmess::crypto::id::resolve`).
     FieldSpec::secret("id", &["id"], |s| s.vmess_id).required(|s| s.need_vmess_id),
-    FieldSpec::text("alter_id", &["alter_id"], |s| s.alter_id).check(check_alter_id),
     FieldSpec::choice("cipher", &["cipher"], |s| s.method, CIPHERS),
     FieldSpec::choice("security", &["security"], |s| s.security, SECURITY),
     FieldSpec::choice("transport", &["transport"], |s| s.transport, TRANSPORTS),
@@ -56,15 +55,17 @@ pub static SPEC: ProtocolSpec = ProtocolSpec {
 /// (`add`, `port`, `id`, `aid`, `net`, `host`, `path`, `tls`, `sni`).
 ///
 /// Всё лежит внутри base64, поэтому [`crate::forms::link::split`] отдаёт его в
-/// [`Link::host`]. `net` — наш `transport`, `aid` — `alter_id`; `security` формы
+/// [`Link::host`]. `net` — наш `transport`; `security` формы
 /// не равно `security` VMess (там это шифр, [`CIPHERS`]).
 fn from_link(link: &Link) -> Result<Vec<(&'static str, String)>, String> {
     let decoded =
         base64::decode(&link.host).map_err(|_| crate::i18n::s().link_not_a_link.to_owned())?;
-    let text =
-        String::from_utf8(decoded).map_err(|_| crate::i18n::s().link_not_a_link.to_owned())?;
-    let json: serde_json::Value =
-        serde_json::from_str(&text).map_err(|_| crate::i18n::s().link_not_a_link.to_owned())?;
+    let json: serde_json::Value = serde_json::from_slice(&decoded)
+        .map_err(|_| crate::i18n::s().link_not_a_link.to_owned())?;
+
+    if let Some(aid) = json.get("aid") {
+        check_alter_id(aid)?;
+    }
 
     let id = json
         .get("id")
@@ -83,9 +84,6 @@ fn from_link(link: &Link) -> Result<Vec<(&'static str, String)>, String> {
         ("id", id.to_owned()),
     ];
 
-    if let Some(aid) = text_field(&json, "aid") {
-        values.push(("alter_id", aid));
-    }
     // Имя службы gRPC у v2rayN тоже в `path`.
     let net = json.get("net").and_then(serde_json::Value::as_str);
     let transport = carrier::transport(net.unwrap_or_default())?;
@@ -192,22 +190,33 @@ mod tests {
         assert_eq!(value(&values, "host"), Some("cdn.example.com"));
         assert_eq!(value(&values, "sni"), Some("cdn.example.com"));
         assert_eq!(value(&values, "security"), Some("tls"));
-        assert_eq!(value(&values, "alter_id"), Some("0"));
+        assert!(value(&values, "alter_id").is_none());
     }
 
     #[test]
-    fn a_nonzero_alter_id_is_carried_over_and_left_to_the_protocol() {
-        let json = serde_json::json!({
-            "add": "example.com", "port": 443, "id": "id", "aid": 16,
-        });
-        let values = parse(&json);
-        assert_eq!(value(&values, "alter_id"), Some("16"));
+    fn unsupported_or_invalid_alter_id_stops_import() {
+        for aid in serde_json::json!([16, "16", "abc", -1, false, null])
+            .as_array()
+            .expect("массив")
+        {
+            let raw = link_for(&serde_json::json!({
+                "add": "example.com", "port": 443, "id": "id", "aid": aid,
+            }));
+            let error = link::parse(&raw).expect_err("недопустимый alterId");
+            assert!(error.contains("alterId"));
+        }
     }
 
     #[test]
-    fn alter_id_must_be_a_number() {
-        check_alter_id("0").expect("число");
-        check_alter_id("  12 ").expect("число с пробелами");
-        assert!(check_alter_id("не число").is_err());
+    fn aead_links_do_not_add_an_alter_id_field() {
+        for aid in [serde_json::json!(0), serde_json::json!("0")] {
+            let raw = link_for(&serde_json::json!({
+                "add": "example.com", "id": "id", "aid": aid,
+            }));
+            let draft = link::parse(&raw).expect("ссылка AEAD");
+            let profile = draft.to_profile().expect("профиль");
+            assert!(draft.fields().iter().all(|field| field.key != "alter_id"));
+            assert!(profile.outbound.field("alter_id").is_none());
+        }
     }
 }

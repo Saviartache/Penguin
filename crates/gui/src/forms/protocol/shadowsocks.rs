@@ -51,25 +51,18 @@ pub static SPEC: ProtocolSpec = ProtocolSpec {
     from_link: Some(from_link),
 };
 
-/// Как ссылка ложится в поля. Записей две, обе в ходу:
-///
-/// ```text
-///  ss://base64(метод:пароль)@хост:порт#имя     SIP002
-///  ss://base64(метод:пароль@хост:порт)#имя     прежняя
-/// ```
-///
-/// У методов 2022 длина ключа проверяется сразу: сервер с ключом не той длины
-/// молчит, и принятая ссылка выглядела бы рабочей до первого подключения.
+/// SIP002: адрес всегда после `@`, userinfo открытое или в base64.
 fn from_link(link: &Link) -> Result<Vec<(&'static str, String)>, String> {
     let userinfo = link.userinfo();
-    let (credentials, server) = if userinfo.is_empty() {
-        let decoded = decode(&link.host)?;
-        let (credentials, server) = decoded
-            .rsplit_once('@')
-            .ok_or_else(|| crate::i18n::s().link_no_host.to_owned())?;
-        (credentials.to_owned(), with_port(server))
+    if userinfo.is_empty() {
+        return Err(crate::i18n::s().link_not_a_link.to_owned());
+    }
+    let credentials = if userinfo.contains(':') {
+        userinfo
     } else {
-        (decode_or_keep(&userinfo), link.server(DEFAULT_PORT))
+        let invalid = || crate::i18n::s().link_not_a_link.to_owned();
+        let bytes = base64::decode(&userinfo).map_err(|_| invalid())?;
+        String::from_utf8(bytes).map_err(|_| invalid())?
     };
 
     let (method, password) = credentials
@@ -78,53 +71,26 @@ fn from_link(link: &Link) -> Result<Vec<(&'static str, String)>, String> {
     if password.is_empty() {
         return Err(crate::i18n::s().link_no_password.to_owned());
     }
+    let method = method.trim();
+    let method = if method.eq_ignore_ascii_case("chacha20-poly1305") {
+        "chacha20-ietf-poly1305"
+    } else {
+        METHODS
+            .iter()
+            .copied()
+            .find(|name| name.eq_ignore_ascii_case(method))
+            .ok_or_else(|| crate::i18n::s().link_not_a_link.to_owned())?
+    };
     if let Some(key_len) = method2022_key_len(method) {
         base64::decode_exact(password, key_len, "ключ Shadowsocks 2022")
             .map_err(|_| crate::i18n::s().link_not_a_link.to_owned())?;
     }
 
     Ok(vec![
-        ("server", server),
+        ("server", link.server(DEFAULT_PORT)),
         ("method", method.to_owned()),
         ("password", password.to_owned()),
     ])
-}
-
-fn decode(raw: &str) -> Result<String, String> {
-    let bytes = base64::decode(raw).map_err(|_| crate::i18n::s().link_not_a_link.to_owned())?;
-    String::from_utf8(bytes).map_err(|_| crate::i18n::s().link_not_a_link.to_owned())
-}
-
-/// Base64, а если это не он — как есть: userinfo иногда пишут открытым текстом.
-fn decode_or_keep(userinfo: &str) -> String {
-    match decode(userinfo) {
-        Ok(decoded) if decoded.contains(':') => decoded,
-        _ => userinfo.to_owned(),
-    }
-}
-
-/// Дописывает порт по умолчанию. Голый IPv6 (`2001:db8::1`) порта не несёт и
-/// берётся в скобки, иначе он не разберётся.
-fn with_port(server: &str) -> String {
-    if let Some(rest) = server.strip_prefix('[') {
-        return match rest.split_once(']') {
-            Some((_, tail)) if tail.starts_with(':') && tail.len() > 1 => server.to_owned(),
-            _ => format!("{server}:{DEFAULT_PORT}"),
-        };
-    }
-
-    if server.matches(':').count() > 1 {
-        return format!("[{server}]:{DEFAULT_PORT}");
-    }
-
-    match server.rsplit_once(':') {
-        Some((head, tail))
-            if !head.is_empty() && !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            server.to_owned()
-        }
-        _ => format!("{server}:{DEFAULT_PORT}"),
-    }
 }
 
 #[cfg(test)]
@@ -144,10 +110,6 @@ mod tests {
         )
     }
 
-    fn legacy(all: &str) -> String {
-        format!("ss://{}", base64::encode_url(all.as_bytes()))
-    }
-
     #[test]
     fn the_current_form_is_read() {
         let values = parse(&sip002("aes-256-gcm:secret", "example.com:8388"));
@@ -157,11 +119,11 @@ mod tests {
     }
 
     #[test]
-    fn the_older_form_is_read_too() {
-        let values = parse(&legacy("chacha20-ietf-poly1305:secret@example.com:9000"));
-        assert_eq!(value(&values, "server"), Some("example.com:9000"));
-        assert_eq!(value(&values, "method"), Some("chacha20-ietf-poly1305"));
-        assert_eq!(value(&values, "password"), Some("secret"));
+    fn encoded_authority_is_rejected_without_exposing_credentials() {
+        let encoded = base64::encode_url(b"chacha20-ietf-poly1305:secret@example.com:9000");
+        let err = link::parse(&format!("ss://{encoded}")).expect_err("нет разделителя @");
+        assert!(!err.contains(&encoded));
+        assert!(!err.contains("secret"));
     }
 
     #[test]
@@ -172,21 +134,41 @@ mod tests {
     }
 
     #[test]
+    fn a_quoted_password_keeps_its_delimiters() {
+        let values = parse("ss://aes-128-gcm:p%40ss%3Aword@example.com:8388");
+        assert_eq!(value(&values, "password"), Some("p@ss:word"));
+    }
+
+    #[test]
+    fn a_missing_or_unsupported_method_is_rejected() {
+        for credentials in [":secret", "unknown:secret"] {
+            assert!(link::parse(&sip002(credentials, "example.com:8388")).is_err());
+        }
+    }
+
+    #[test]
+    fn supported_spellings_use_the_method_from_the_picker() {
+        for name in ["CHACHA20-IETF-POLY1305", "chacha20-poly1305"] {
+            let values = parse(&sip002(&format!("{name}:secret"), "example.com"));
+            assert_eq!(value(&values, "method"), Some("chacha20-ietf-poly1305"));
+        }
+    }
+
+    #[test]
     fn a_colon_in_the_password_stays_in_the_password() {
         let values = parse(&sip002("aes-256-gcm:раз:два", "example.com:8388"));
         assert_eq!(value(&values, "password"), Some("раз:два"));
     }
 
     #[test]
-    fn the_port_defaults_when_the_older_form_omits_it() {
-        let values = parse(&legacy("aes-256-gcm:secret@example.com"));
+    fn a_missing_port_uses_the_default() {
+        let values = parse(&sip002("aes-256-gcm:secret", "example.com"));
         assert_eq!(value(&values, "server"), Some("example.com:8388"));
     }
 
     #[test]
-    fn an_at_sign_in_the_password_does_not_confuse_the_older_form() {
-        // Адрес отделяется последним `@`.
-        let values = parse(&legacy("aes-256-gcm:па@роль@example.com:8388"));
+    fn an_at_sign_is_part_of_the_password() {
+        let values = parse(&sip002("aes-256-gcm:па@роль", "example.com:8388"));
         assert_eq!(value(&values, "password"), Some("па@роль"));
         assert_eq!(value(&values, "server"), Some("example.com:8388"));
     }
@@ -257,15 +239,22 @@ mod tests {
 
     #[test]
     fn a_port_is_told_apart_from_the_rest_of_the_address() {
-        assert_eq!(with_port("example.com:9000"), "example.com:9000");
-        assert_eq!(with_port("example.com"), "example.com:8388");
-        assert_eq!(with_port("[2001:db8::1]:9000"), "[2001:db8::1]:9000");
-        assert_eq!(with_port("[2001:db8::1]"), "[2001:db8::1]:8388");
+        for (host, expected) in [
+            ("example.com:9000", "example.com:9000"),
+            ("example.com", "example.com:8388"),
+            ("[2001:db8::1]:9000", "[2001:db8::1]:9000"),
+            ("[2001:db8::1]", "[2001:db8::1]:8388"),
+        ] {
+            let values = parse(&sip002("aes-256-gcm:secret", host));
+            assert_eq!(value(&values, "server"), Some(expected));
+        }
     }
 
     #[test]
     fn a_bare_ipv6_gets_its_brackets_back() {
-        assert_eq!(with_port("2001:db8::1"), "[2001:db8::1]:8388");
-        check::server_address(&with_port("2001:db8::1")).expect("разбирается");
+        let values = parse(&sip002("aes-256-gcm:secret", "2001:db8::1"));
+        let server = value(&values, "server").expect("адрес");
+        assert_eq!(server, "[2001:db8::1]:8388");
+        check::server_address(server).expect("разбирается");
     }
 }

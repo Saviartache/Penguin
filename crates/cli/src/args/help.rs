@@ -238,7 +238,7 @@ Options:
 );
 
 pub(super) const SUBSCRIPTION: &str = concat!(
-    "Подписка Amnezia: сервы по ключу vpn://
+    "Подписка Amnezia: серверы по ключу vpn://
 
 Usage: penguin subscription [OPTIONS] <COMMAND>
 
@@ -262,13 +262,10 @@ pub(super) const SUBSCRIPTION_REFRESH: &str = concat!(
 О боевой шлюз (gw.amnezia.org) проверяется пользователем: по умолчанию берётся
 один из двух извлечённых ключей шлюза, боевой из них не подтверждён.
 
-Usage: penguin subscription refresh [OPTIONS] [КЛЮЧ]
-
-Arguments:
-  [КЛЮЧ]  Ключ подписки `vpn://…`. По умолчанию — обновить все заведённые
+Usage: penguin subscription refresh [OPTIONS]
 
 Options:
-      --key-stdin          Прочитать ключ из stdin, не передавая его в командной строке
+      --key-stdin          Прочитать одну строку с ключом из stdin до конца потока
       --id <ID>            Обновить только одну заведённую подписку по идентификатору
       --connect-event      Пометить запрос событием подключения (шлюз держит пир живым)
       --dev                Взять второй (dev) ключ шлюза — если первый даёт 500

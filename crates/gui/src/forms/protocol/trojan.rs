@@ -46,8 +46,7 @@ fn from_link(link: &Link) -> Result<Vec<(&'static str, String)>, String> {
         ("password", password),
     ];
 
-    // `peer` — старое имя `sni`.
-    if let Some(sni) = link.query.get("sni").or_else(|| link.query.get("peer")) {
+    if let Some(sni) = link.query.get("sni") {
         values.push(("sni", sni));
     }
     values.extend(carrier::from_link(link)?);
@@ -111,12 +110,12 @@ mod tests {
     }
 
     #[test]
-    fn both_names_of_the_tls_name_are_understood() {
+    fn only_sni_sets_the_tls_server_name() {
         let values = parse("trojan://secret@example.com:443?sni=cdn.example.com");
         assert_eq!(value(&values, "sni"), Some("cdn.example.com"));
 
         let values = parse("trojan://secret@example.com:443?peer=cdn.example.com");
-        assert_eq!(value(&values, "sni"), Some("cdn.example.com"));
+        assert!(value(&values, "sni").is_none());
     }
 
     #[test]

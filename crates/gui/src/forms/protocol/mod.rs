@@ -29,5 +29,7 @@ pub mod vless;
 pub mod vmess;
 pub mod wireguard;
 
-pub use catalog::{ALL, DEFAULT, GROUPS, Group, by_id, by_scheme};
+#[cfg(test)]
+pub use catalog::ALL;
+pub use catalog::{DEFAULT, GROUPS, Group, by_id, by_scheme};
 pub use spec::{FieldSpec, ProtocolSpec};

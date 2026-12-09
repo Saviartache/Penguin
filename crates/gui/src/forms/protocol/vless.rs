@@ -77,7 +77,7 @@ fn from_link(link: &Link) -> Result<Vec<(&'static str, String)>, String> {
     }
     values.extend(carrier::from_link(link)?);
     // Имя сайта у TLS и Reality — разные поля (`RealityConfig::validate` отказывает при обоих).
-    if let Some(sni) = link.query.get("sni").or_else(|| link.query.get("peer")) {
+    if let Some(sni) = link.query.get("sni") {
         values.push((
             if is_reality {
                 "reality_server_name"

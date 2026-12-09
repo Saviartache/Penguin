@@ -287,6 +287,11 @@ fn params(
     values: &[Value],
     mut out: serde_json::Map<String, serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    if spec.id == protocol::vmess::SPEC.id
+        && let Some(aid) = out.remove("alter_id")
+    {
+        protocol::vmess::check_alter_id(&aid)?;
+    }
     // Сначала все: спутник одного поля не сотрётся следующим.
     for field in spec.fields {
         let companions = field.with.iter().map(|(path, _)| *path);
@@ -444,6 +449,21 @@ mod tests {
             profile.outbound.field("server").and_then(|v| v.as_str()),
             Some("example.com:443")
         );
+    }
+
+    #[test]
+    fn editing_cannot_silently_change_the_vmess_authentication_mode() {
+        for aid in [json!(16), json!("8")] {
+            let outbound = RawOutbound::new(
+                "vmess",
+                json!({ "server": "example.com:443", "id": "id", "alter_id": aid }),
+            );
+            let profile = Profile::new("example", "example", outbound);
+            let draft = Draft::from_profile(&profile);
+            let err = draft.to_profile().expect_err("недопустимый alterId");
+            assert!(err.contains("alterId"));
+            assert_eq!(profile.outbound.field("alter_id"), Some(&aid));
+        }
     }
 
     /// Годное значение обязательного поля; пустая строка — образца нет, и тест

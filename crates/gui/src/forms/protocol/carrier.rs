@@ -8,14 +8,12 @@ pub const TRANSPORTS: &[&str] = &["tcp", "grpc", "xhttp"];
 
 /// Значение поля по имени переноса из ссылки (`type` или `net`).
 ///
-/// `raw` — новое имя `tcp` у Xray, `splithttp` — старое `xhttp`. WebSocket и
-/// `httpupgrade` — это HTTP/1.1, и клиент их не говорит: такая ссылка —
-/// понятная ошибка, а не профиль, который молча не соединится.
+/// `raw` обозначает TCP в ссылках Xray.
 pub fn transport(raw: &str) -> Result<&'static str, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "" | "tcp" | "raw" => Ok("tcp"),
         "grpc" => Ok("grpc"),
-        "xhttp" | "splithttp" => Ok("xhttp"),
+        "xhttp" => Ok("xhttp"),
         _ => Err(crate::i18n::s().link_unsupported_transport.to_owned()),
     }
 }
@@ -49,7 +47,8 @@ mod tests {
     fn link_names_map_to_the_three_carriers() {
         assert_eq!(transport("raw"), Ok("tcp"));
         assert_eq!(transport("GRPC"), Ok("grpc"));
-        assert_eq!(transport("splithttp"), Ok("xhttp"));
+        assert_eq!(transport("xhttp"), Ok("xhttp"));
+        assert!(transport("splithttp").is_err());
         assert!(transport("ws").is_err());
         assert!(transport("httpupgrade").is_err());
     }

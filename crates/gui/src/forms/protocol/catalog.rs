@@ -93,11 +93,11 @@ pub fn by_id(id: &str) -> Option<&'static ProtocolSpec> {
 
 /// Описание по схеме ссылки без `://`: `hy2`, `socks5`.
 pub fn by_scheme(scheme: &str) -> Option<&'static ProtocolSpec> {
-    let scheme = scheme.trim().to_lowercase();
+    let scheme = scheme.trim();
     ALL.iter().copied().find(|spec| {
         spec.schemes
             .iter()
-            .any(|known| known.trim_end_matches("://") == scheme)
+            .any(|known| known.trim_end_matches("://").eq_ignore_ascii_case(scheme))
     })
 }
 

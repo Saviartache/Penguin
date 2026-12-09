@@ -9,6 +9,9 @@ use thiserror::Error;
 /// Ошибка разбора аргументов.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ArgsError {
+    /// Не включать потенциальный секрет в диагностику.
+    #[error("передайте ключ подписки через stdin с флагом --key-stdin")]
+    KeyInArguments,
     /// Опции несовместимы.
     #[error("несовместимые параметры: {0}")]
     ConflictingOptions(&'static str),

@@ -361,9 +361,7 @@ pub struct Strings {
     pub vmess_id: &'static str,
     /// Не задана идентичность VMess.
     pub need_vmess_id: &'static str,
-    /// `alterId` — имя протокола, не переводится.
-    pub alter_id: &'static str,
-    /// Значение `alterId` не число.
+    /// Недопустимый режим VMess.
     pub bad_alter_id: &'static str,
 
     // --- правила ---
@@ -748,7 +746,6 @@ mod tests {
                 table.proxy_udp_plain,
                 table.vmess_id,
                 table.need_vmess_id,
-                table.alter_id,
                 table.bad_alter_id,
                 table.new_server,
                 table.edit_server,
