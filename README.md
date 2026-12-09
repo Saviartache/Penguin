@@ -80,8 +80,8 @@ TrustTunnel, SOCKS5.
 | Канал управления | named pipe | unix socket | unix socket |
 | Системный слой | `windows-rs` | `nix`, `libc` | `nix`, `libc` |
 
-Разбор DNS — `hickory-proto`, асинхронность — `tokio`, интерфейс — `iced` и
-`clap`; везде одинаково.
+Асинхронность — `tokio`, окно — `iced`. Разбор команд находится в
+[`crates/cli/src/args`](crates/cli/src/args).
 
 ---
 
@@ -111,13 +111,18 @@ TrustTunnel, SOCKS5.
 
 ```bash
 git clone --recurse-submodules git@github.com:Saviartache/penguin.git
-cargo build --workspace
-cargo run -p penguin-app
+cargo build --locked --workspace
+cargo run --locked -p penguin-app
 ```
 
-Окно — единственное, что нужно запускать: службу оно ставит само, права
-спрашивает системным окном. Склонированный без submodule'а чинится через
-`git submodule update --init --recursive`.
+Запускайте окно от обычного пользователя. Для первой установки и ремонта
+службы Penguin сам запросит права. На Windows x64 для установки положите
+оригинальную `wintun.dll` 0.14.1 рядом с `penguin.exe`. В архиве выпуска
+она уже есть. Подмодули можно получить через `git submodule update --init --recursive`.
+
+Пользовательские файлы лежат в `Documents\Saviartache's Projects\k7m3v9qx`.
+В папке могут быть ключи подписок. Проверьте настройки облачной синхронизации.
+Служба хранит рабочие настройки отдельно в защищённом системном каталоге.
 
 На Linux значку в лотке нужен gtk — без его заголовков `penguin-gui` не
 соберётся:
@@ -145,6 +150,7 @@ cargo run -p penguin-app -- rules explain steamcontent.com:443 --process steam.e
 
 | Где | О чём |
 |---|---|
+| [Запуск и диагностика](docs/startup.md) | права, служба, перенос данных, журналы и проверка Windows |
 | [`AGENTS.md`](AGENTS.md) | правила репозитория: граф зависимостей, раскладка, ошибки |
 | [`.obsidian-penguin`](.obsidian-penguin/Penguin.md) | база знаний Obsidian: протокол Pingwin, его сервер, проверка interop |
 
