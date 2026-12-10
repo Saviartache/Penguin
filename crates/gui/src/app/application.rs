@@ -18,7 +18,7 @@ use super::{Message, Screen, State, message, placement, state, update};
 use crate::screens;
 
 /// Имя программы: заголовок окна, шапка и подсказка значка в лотке.
-pub const TITLE: &str = "Ostriacki Pingwin";
+pub const TITLE: &str = "Pingwin";
 
 /// Размер содержимого в покое; окно больше на поле тени ([`frame::outer`]).
 pub const COMPACT: Size = Size::new(360.0, 400.0);
