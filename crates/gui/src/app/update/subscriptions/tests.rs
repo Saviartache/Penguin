@@ -215,6 +215,20 @@ fn full_batch(id: &str, keep_active: bool) -> SubscriptionBatch {
 }
 
 #[test]
+fn a_refresh_keeps_the_local_rule_order() {
+    let mut app = app();
+    let id = "https-a";
+    let settings = app.state_mut().config.subscriptions.get_mut(id).unwrap();
+    settings.use_routing = true;
+    settings.rules_before_manual = true;
+    let _ = update(&mut app, id.into());
+    let mut batch = full_batch(id, true);
+    batch.settings.use_routing = true;
+    let _ = refreshed(&mut app, 1, Ok(Box::new(batch)));
+    assert!(app.state().saved.subscriptions[id].rules_before_manual);
+}
+
+#[test]
 fn scheduled_refresh_saves_new_servers_without_interrupting_the_tunnel() {
     for keep_active in [true, false] {
         let mut app = app();

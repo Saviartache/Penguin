@@ -6,6 +6,13 @@ use penguin_core::state::TunnelState;
 
 use super::*;
 
+fn rows(state: &State) -> Vec<Element<'_, Message>> {
+    let mut rows = Vec::new();
+    append(state, true, &mut rows);
+    append(state, false, &mut rows);
+    rows
+}
+
 fn with_provider() -> State {
     let mut state = State::default();
     let rule = SubscriptionRule::new(

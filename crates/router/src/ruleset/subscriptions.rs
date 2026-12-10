@@ -19,7 +19,10 @@ pub(super) type Groups = HashMap<OutboundId, Arc<Group>>;
 
 pub(super) struct Group {
     rules: Vec<Rule>,
-    /// До этого индекса достаточно одного имени. Последним идёт GlobalProxy.
+    before_manual: bool,
+    /// GlobalProxy применяется только после обеих групп.
+    fallback: Rule,
+    /// До этого индекса в правилах подписки достаточно одного имени.
     before_lookup: Option<usize>,
 }
 
@@ -35,7 +38,8 @@ impl RuleSet {
             if settings.use_routing
                 && let Some(source) = &settings.routing
             {
-                groups.insert(id, Arc::new(Group::compile(id, source, ctx)?));
+                let group = Group::compile(id, source, settings.rules_before_manual, ctx)?;
+                groups.insert(id, Arc::new(group));
             }
         }
         for profile in &config.profiles {
@@ -49,10 +53,13 @@ impl RuleSet {
 
     /// Порядок проверки для выбранного сервера с учётом его подписки.
     pub fn for_profile(&self, active: &OutboundId) -> impl Iterator<Item = &Rule> {
-        let group = self.subscriptions.get(active);
-        self.rules
-            .iter()
-            .chain(group.into_iter().flat_map(|g| &g.rules))
+        let manual = self.rules.as_slice();
+        let (first, second, fallback) = match self.subscriptions.get(active) {
+            Some(g) if g.before_manual => (g.rules.as_slice(), manual, Some(&g.fallback)),
+            Some(g) => (manual, g.rules.as_slice(), Some(&g.fallback)),
+            None => (manual, &[][..], None),
+        };
+        first.iter().chain(second).chain(fallback)
     }
 
     pub(crate) fn needs_ip(&self, active: &OutboundId, target: &MatchTarget<'_>) -> bool {
@@ -62,12 +69,18 @@ impl RuleSet {
         let Some(end) = group.before_lookup else {
             return false;
         };
-        self.first_match(target).is_none() && !group.rules[..end].iter().any(|r| r.matches(target))
+        (group.before_manual || self.first_match(target).is_none())
+            && !group.rules[..end].iter().any(|r| r.matches(target))
     }
 }
 
 impl Group {
-    fn compile(id: &str, source: &SubscriptionRouting, ctx: &CompileContext) -> RouterResult<Self> {
+    fn compile(
+        id: &str,
+        source: &SubscriptionRouting,
+        before_manual: bool,
+        ctx: &CompileContext,
+    ) -> RouterResult<Self> {
         let mut rules = Vec::new();
         let mut first_ip = None;
         for (index, item) in source.rules.iter().enumerate().filter(|(_, r)| r.enabled) {
@@ -80,7 +93,7 @@ impl Group {
             let config = RuleConfig {
                 id: format!("subscription/{id}/{index}"),
                 name: item.name.clone(),
-                priority: i32::MAX,
+                priority: if before_manual { i32::MIN } else { i32::MAX },
                 enabled: true,
                 action: item.action.clone(),
                 when,
@@ -95,7 +108,7 @@ impl Group {
             DomainStrategy::IpIfNonMatch => first_ip.map(|_| rules.len()),
             DomainStrategy::IpOnDemand => first_ip,
         };
-        rules.push(Rule {
+        let fallback = Rule {
             id: RuleId::new(format!("subscription/{id}/default")),
             name: "Остальной трафик подписки".into(),
             priority: i32::MAX,
@@ -105,9 +118,11 @@ impl Group {
             } else {
                 Decision::Direct
             },
-        });
+        };
         Ok(Self {
             rules,
+            before_manual,
+            fallback,
             before_lookup,
         })
     }

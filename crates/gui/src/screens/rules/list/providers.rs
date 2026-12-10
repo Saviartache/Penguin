@@ -20,17 +20,17 @@ fn active_group(state: &State) -> Option<&str> {
     profile?.subscription.as_deref()
 }
 
-pub(super) fn rows(state: &State) -> Vec<Element<'_, Message>> {
+pub(super) fn append<'a>(
+    state: &'a State,
+    before_manual: bool,
+    rows: &mut Vec<Element<'a, Message>>,
+) {
     let t = crate::i18n::s();
     let active = active_group(state);
     let blocked = state.config.routing.mode == TunnelMode::Block;
     let query = state.split_tunnel.search.trim();
     let list = SubscriptionList::Rules;
-    let mut rows = Vec::new();
-    for (id, settings) in &state.config.subscriptions {
-        if !settings.use_routing {
-            continue;
-        }
+    for (id, settings) in state.rule_providers(before_manual) {
         let title = group::title(state, id);
         let all = table::matches(query, &[title, t.provider_rules]);
         let Some(routes) = &settings.routing else {
@@ -59,7 +59,7 @@ pub(super) fn rows(state: &State) -> Vec<Element<'_, Message>> {
         }
         let count = rows.len() - start;
         let fallback = fallback_label(routes, blocked);
-        let show_rest = all || table::matches(query, &[t.rest, fallback]);
+        let show_rest = all || table::matches(query, &[t.rest, t.after_all_rules, fallback]);
         if count == 0 && !show_rest {
             continue;
         }
@@ -68,7 +68,6 @@ pub(super) fn rows(state: &State) -> Vec<Element<'_, Message>> {
             rows.push(rest(state, fallback));
         }
     }
-    rows
 }
 
 fn fallback_label(routes: &SubscriptionRouting, blocked: bool) -> &'static str {
@@ -86,7 +85,7 @@ fn rest<'a>(state: &State, fallback: &str) -> Element<'a, Message> {
     let dim = ink::level(&state.palette, ink::SECONDARY);
     let line = columns(
         glyphs(table::cell(crate::i18n::s().rest, NAME_WIDTH), dim),
-        glyphs("", dim),
+        glyphs(crate::i18n::s().after_all_rules, dim),
         None,
         glyphs(lpad(fallback, ACTION_WIDTH), dim),
     );

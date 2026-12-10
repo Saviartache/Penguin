@@ -341,6 +341,8 @@ pub struct SplitTunnelState {
     pub search: String,
     /// Свёрнутые группы правил, независимо от списка серверов.
     pub collapsed: std::collections::BTreeSet<String>,
+    /// Личные правила сворачиваются независимо от подписок.
+    pub manual_collapsed: bool,
     /// Черновик правила в модальном окне; `None` — закрыто.
     pub editor: Option<RuleDraft>,
     /// Открыто окно проверки; поля проверки переживают закрытие.

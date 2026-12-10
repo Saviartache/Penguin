@@ -25,6 +25,7 @@ use crate::screens::table::{
 };
 use crate::ui;
 
+mod manual;
 mod providers;
 
 /// Ширина столбца имени в знаках: имя и есть то, по чему группу узнают.
@@ -155,16 +156,11 @@ fn head(state: &State) -> Element<'_, Message> {
 
 /// Прокручиваемое тело таблицы.
 fn rows(state: &State) -> Element<'_, Message> {
-    let rules = &state.config.routing.rules;
-    // Номер берётся до отбора: он уезжает в сообщение об удалении.
-    let mut shown = rules
-        .iter()
-        .enumerate()
-        .filter(|(_, rule)| found(rule, &state.split_tunnel.search))
-        .map(|(index, rule)| row(state, index, rule))
-        .chain(providers::rows(state))
-        .peekable();
-    if shown.peek().is_none() {
+    let mut shown = Vec::new();
+    providers::append(state, true, &mut shown);
+    manual::append(state, &mut shown);
+    providers::append(state, false, &mut shown);
+    if shown.is_empty() {
         let t = crate::i18n::s();
         let reason = if state.split_tunnel.search.trim().is_empty() {
             t.no_rules

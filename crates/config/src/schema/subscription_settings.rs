@@ -84,6 +84,8 @@ pub struct SubscriptionSettings {
     pub hwid_cookie: bool,
     /// Применять правила поставщика только при выборе сервера этой группы.
     pub use_routing: bool,
+    /// Проверять категории подписки до личных правил. Остальной трафик идёт последним.
+    pub rules_before_manual: bool,
     /// Последний полностью проверенный набор маршрутов без ссылок на базы.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routing: Option<super::SubscriptionRouting>,
@@ -112,6 +114,7 @@ impl Default for SubscriptionSettings {
             send_hwid: true,
             hwid_cookie: false,
             use_routing: false,
+            rules_before_manual: false,
             routing: None,
             timeout_secs: 20,
             updated_at: 0,
@@ -155,6 +158,26 @@ pub struct SubscriptionBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_priority_is_opt_in_and_survives_storage_and_ipc() {
+        let legacy: SubscriptionSettings = toml::from_str("use_routing = true").unwrap();
+        let first: SubscriptionSettings =
+            toml::from_str("use_routing = true\nrules_before_manual = true").unwrap();
+        assert!(!legacy.rules_before_manual);
+        assert!(first.rules_before_manual);
+        let stored = toml::to_string(&first).unwrap();
+        assert_eq!(
+            toml::from_str::<SubscriptionSettings>(&stored).unwrap(),
+            first
+        );
+        let ipc = serde_json::to_value(&first).unwrap();
+        assert_eq!(ipc["rules_before_manual"], true);
+        assert_eq!(
+            serde_json::from_value::<SubscriptionSettings>(ipc).unwrap(),
+            first
+        );
+    }
 
     #[test]
     fn user_agent_is_optional_and_limited_to_known_clients() {

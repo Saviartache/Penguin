@@ -101,7 +101,7 @@ fn persist(
             "подписка удалена"
         );
         if !country {
-            config.set_subscription(batch.id, batch.settings);
+            config.refresh_subscription_settings(batch.id, batch.settings);
         }
         config.merge_subscription(batch.profiles, batch.partial);
     }

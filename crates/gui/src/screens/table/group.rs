@@ -1,4 +1,4 @@
-//! Одинаковая строка подписки в списках серверов и правил.
+//! Общий заголовок группы в списках серверов и правил.
 
 use iced::widget::{button, container};
 use iced::{Alignment, Element, Length};
@@ -19,21 +19,18 @@ pub(in crate::screens) fn title<'a>(state: &'a State, id: &'a str) -> &'a str {
         .unwrap_or(id)
 }
 
-pub(in crate::screens) fn header<'a>(
-    state: &'a State,
-    list: SubscriptionList,
-    id: &str,
-    detail: &str,
+pub(in crate::screens) fn heading<'a>(
+    state: &State,
+    name: &str,
     count: usize,
-) -> Element<'a, Message> {
-    let fold = list.fold(state, id);
-    let sign = match fold {
-        Some(true) => "[+] ",
-        Some(false) => "[-] ",
-        None => "",
+    fold: Option<(bool, Message)>,
+) -> Flex<'a, Message> {
+    let (sign, event) = match fold {
+        Some((true, event)) => ("[+] ", Some(event)),
+        Some((false, event)) => ("[-] ", Some(event)),
+        None => ("", None),
     };
-    let name = clip(title(state, id), 24);
-    let caption = format!("{sign}{name} · {detail} · {count}");
+    let caption = format!("{sign}{name} · {count}");
     let label = container(glyphs(caption, state.palette.primary))
         .width(Length::Fill)
         .clip(true);
@@ -41,14 +38,27 @@ pub(in crate::screens) fn header<'a>(
         .width(Length::Fill)
         .padding(ROW_PADDING)
         .style(uikit::button::ghost)
-        .on_press_maybe(
-            fold.map(|_| Message::Servers(Action::SubscriptionToggle(list, id.into()))),
-        );
-    let mut line = Flex::row()
+        .on_press_maybe(event);
+    Flex::row()
         .w(Size::FILL)
         .push(title)
         .gap(gap::NONE)
-        .align(Alignment::Center);
+        .align(Alignment::Center)
+}
+
+pub(in crate::screens) fn header<'a>(
+    state: &'a State,
+    list: SubscriptionList,
+    id: &str,
+    detail: &str,
+    count: usize,
+) -> Element<'a, Message> {
+    let fold = list.fold(state, id).map(|collapsed| {
+        let event = Message::Servers(Action::SubscriptionToggle(list, id.into()));
+        (collapsed, event)
+    });
+    let name = format!("{} · {detail}", clip(title(state, id), 24));
+    let mut line = heading(state, &name, count, fold);
     if state.can_edit_subscription() {
         let t = crate::i18n::s();
         for (label, event) in [

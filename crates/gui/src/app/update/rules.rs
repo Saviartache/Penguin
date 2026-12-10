@@ -19,6 +19,8 @@ use crate::app::update::{request, save_rules};
 use crate::forms::rule;
 use crate::screens::rules::list;
 
+mod groups;
+
 /// Предел между щелчками двойного: системный по умолчанию на macOS и Windows — около 0,5 с.
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
 
@@ -51,6 +53,17 @@ pub fn handle(app: &mut App, message: SplitTunnelMessage) -> Task<Message> {
             }
             Task::none()
         }
+        SplitTunnelMessage::ManualGroupToggled => {
+            let split = &mut app.state_mut().split_tunnel;
+            if split.search.trim().is_empty() {
+                split.manual_collapsed = !split.manual_collapsed;
+            }
+            Task::none()
+        }
+        SplitTunnelMessage::ManualGroupMoved {
+            subscription,
+            below,
+        } => groups::move_manual(app, &subscription, below),
         SplitTunnelMessage::RuleGrabbed(index) => {
             let split = &mut app.state_mut().split_tunnel;
             split.dragging = Some(index);

@@ -134,7 +134,7 @@ pub(super) fn refreshed(
     retain_tunnel_profile(state, &mut batch);
     let mut next = state.config.clone();
     next.merge_subscription(batch.profiles, batch.partial);
-    next.set_subscription(batch.id.clone(), batch.settings);
+    next.refresh_subscription_settings(batch.id.clone(), batch.settings);
     if !persist::applicable(state, &next) {
         return failed(app, strings.subscription_in_use.into());
     }

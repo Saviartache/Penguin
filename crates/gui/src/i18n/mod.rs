@@ -145,6 +145,14 @@ pub struct Strings {
     pub subscription_routing: &'static str,
     /// Разрешение поставщику назначать в том числе прямые маршруты.
     pub subscription_use_rules: &'static str,
+    /// Группа правил пользователя.
+    pub manual_rules: &'static str,
+    /// Поднять группу на одну позицию.
+    pub move_up: &'static str,
+    /// Опустить группу на одну позицию.
+    pub move_down: &'static str,
+    /// Маршрут подписки для трафика без совпадений в обеих группах.
+    pub after_all_rules: &'static str,
     /// Источник управляемых правил в таблице.
     pub provider_rules: &'static str,
     /// Набор правил выбранного сервера.
@@ -773,6 +781,10 @@ mod tests {
                 table.subscription_seconds,
                 table.subscription_routing,
                 table.subscription_use_rules,
+                table.manual_rules,
+                table.move_up,
+                table.move_down,
+                table.after_all_rules,
                 table.provider_rules,
                 table.provider_active,
                 table.provider_inactive,

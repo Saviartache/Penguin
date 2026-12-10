@@ -86,10 +86,7 @@ fn deleting_one_group_preserves_legacy_devices() -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-#[test]
-fn cli_explains_only_the_active_groups_routes() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = tempfile::tempdir()?;
-    let store = ConfigStore::new(Paths::rooted(dir.path()));
+fn routing_config() -> Result<RootConfig, Box<dyn std::error::Error>> {
     let mut config = RootConfig::default();
     for id in ["first", "second"] {
         let mut profile = Profile::new(id, id, RawOutbound::new("vless", json!({})));
@@ -117,16 +114,28 @@ fn cli_explains_only_the_active_groups_routes() -> Result<(), Box<dyn std::error
             ..Default::default()
         },
     );
+    Ok(config)
+}
+
+fn explain(store: &ConfigStore, target: &str) -> Result<Value, Box<dyn std::error::Error>> {
+    let result = Command::new(env!("CARGO_BIN_EXE_penguin"))
+        .arg("--config-dir")
+        .arg(store.paths().config_dir())
+        .args(["rules", "explain", "--udp", target, "--json"])
+        .output()?;
+    assert!(result.status.success());
+    Ok(serde_json::from_slice(&result.stdout)?)
+}
+
+#[test]
+fn cli_explains_only_the_active_groups_routes() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let store = ConfigStore::new(Paths::rooted(dir.path()));
+    let mut config = routing_config()?;
     for (id, decision) in [("first", "direct"), ("second", "proxy[second]")] {
         config.active_profile = Some(id.into());
         store.save(&config)?;
-        let result = Command::new(env!("CARGO_BIN_EXE_penguin"))
-            .arg("--config-dir")
-            .arg(store.paths().config_dir())
-            .args(["rules", "explain", "--udp", "site.example:443", "--json"])
-            .output()?;
-        assert!(result.status.success());
-        let trace: Value = serde_json::from_slice(&result.stdout)?;
+        let trace = explain(&store, "site.example:443")?;
         assert_eq!(trace["decision"], decision);
         if id == "first" {
             assert_eq!(trace["rules"][0]["condition"], "geoip:test");
@@ -135,5 +144,30 @@ fn cli_explains_only_the_active_groups_routes() -> Result<(), Box<dyn std::error
             assert_eq!(trace["rules"], json!([]));
         }
     }
+    Ok(())
+}
+
+#[test]
+fn cli_respects_saved_group_order_before_fallback() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let store = ConfigStore::new(Paths::rooted(dir.path()));
+    let mut config = routing_config()?;
+    config.active_profile = Some("first".into());
+    config.routing.rules = serde_json::from_value(json!([{
+        "id": "manual", "when": {"dest_port": [443]}, "action": "block"
+    }]))?;
+    for (provider_first, decision) in [(false, "block"), (true, "direct")] {
+        let settings = config.subscriptions.get_mut("https-first").unwrap();
+        settings.rules_before_manual = provider_first;
+        store.save(&config)?;
+        let trace = explain(&store, "site.example:443")?;
+        assert_eq!(trace["decision"], decision);
+        assert_eq!(trace["rules"][0]["decisive"], true);
+        assert_eq!(trace["rules"][usize::from(provider_first)]["id"], "manual");
+    }
+    let trace = explain(&store, "198.51.100.1:443")?;
+    assert_eq!(trace["decision"], "block");
+    assert_eq!(trace["rules"][1]["id"], "manual");
+    assert_eq!(trace["rules"][1]["decisive"], true);
     Ok(())
 }

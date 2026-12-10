@@ -24,6 +24,19 @@ impl RootConfig {
         self.subscriptions.insert(id, settings);
     }
 
+    /// При загрузке подписки порядок групп берём из текущих настроек пользователя.
+    pub fn refresh_subscription_settings(
+        &mut self,
+        id: String,
+        mut settings: super::SubscriptionSettings,
+    ) {
+        settings.rules_before_manual = self
+            .subscriptions
+            .get(&id)
+            .is_some_and(|s| s.rules_before_manual);
+        self.set_subscription(id, settings);
+    }
+
     /// Адрес и редактор профиля скрыты настройками группы.
     pub fn hides_server(&self, profile: &Profile) -> bool {
         profile
