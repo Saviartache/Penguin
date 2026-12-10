@@ -21,7 +21,7 @@ pub struct NetworkConfig {
     pub kill_switch: bool,
     /// Разрешить обмен с локальной сетью мимо тоннеля.
     pub allow_lan: bool,
-    /// Забирать маршрут по умолчанию; выключено — в тоннель идёт только трафик
+    /// Забирать маршрут IPv4 по умолчанию. При отключении в тоннель идёт только трафик
     /// локального прокси (в отличие от [`TunnelMode::Direct`]).
     ///
     /// [`TunnelMode::Direct`]: crate::schema::routing::TunnelMode::Direct
@@ -58,7 +58,7 @@ pub struct TunConfig {
     pub ipv6: Ipv6Addr,
     /// Длина префикса IPv6.
     pub ipv6_prefix: u8,
-    /// Пропускать IPv6 через тоннель; выключено — иначе утечка мимо правил.
+    /// Включить IPv6 во внутреннем стеке TUN. Системные маршруты IPv6 не меняются.
     pub ipv6_enabled: bool,
 }
 

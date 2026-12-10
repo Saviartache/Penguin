@@ -617,7 +617,7 @@ pub struct Strings {
     pub kill_switch: &'static str,
     /// Локальная сеть мимо тоннеля.
     pub allow_lan: &'static str,
-    /// Забирать маршрут по умолчанию.
+    /// Забирать маршрут IPv4 по умолчанию.
     pub capture_default_route: &'static str,
     /// Перехват запросов имён.
     pub dns_hijack: &'static str,
@@ -625,7 +625,7 @@ pub struct Strings {
     pub verbose_log: &'static str,
     /// Язык окна.
     pub language: &'static str,
-    /// IPv6 через тоннель.
+    /// Поддержка IPv6 внутри TUN без установки системных маршрутов.
     pub ipv6: &'static str,
     /// Раздел DNS.
     pub dns: &'static str,
