@@ -4,18 +4,7 @@ use std::net::IpAddr;
 
 use ureq::http::{HeaderValue, Request, Uri};
 
-use super::{RemoteError, resolver};
-
-/// По User-Agent поставщик выбирает формат и набор серверов.
-#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Client {
-    /// Подписки до появления поддержки Mihomo сохраняют прежний запрос Xray.
-    #[default]
-    Happ,
-    /// Заголовки Koala Clash из src/main/config/profile.ts и src/main/utils/userAgent.ts.
-    KoalaClash,
-}
+use super::{Client, RemoteError, resolver};
 
 /// Данные устройства для одного запроса, включая его возможный повтор.
 #[derive(Clone, Copy)]
@@ -36,7 +25,9 @@ pub(super) fn build(
 ) -> Result<Request<()>, RemoteError> {
     let user_agent = match client {
         Client::Happ => concat!("Happ/compatible Penguin/", env!("CARGO_PKG_VERSION")),
+        // Koala Clash: src/main/config/profile.ts и src/main/utils/userAgent.ts.
         Client::KoalaClash => "koala-clash/1.6.1",
+        Client::Penguin => concat!("penguin/", env!("CARGO_PKG_VERSION")),
     };
     let mut request = Request::get(https(url)?)
         .header("User-Agent", user_agent)

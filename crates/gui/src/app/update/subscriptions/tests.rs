@@ -108,6 +108,42 @@ fn disallowing_collapse_reopens_both_tables() {
 }
 
 #[test]
+fn user_agent_changes_only_after_a_successful_refresh_of_its_group() {
+    use penguin_config::schema::SubscriptionUserAgent as Agent;
+
+    let mut app = app();
+    let id = "https-a";
+    let _ = open(&mut app, Some(id.into()));
+    let draft = app
+        .state_mut()
+        .servers
+        .subscription_editor
+        .as_mut()
+        .unwrap();
+    draft.settings.user_agent = Some(Agent::Happ);
+    let _ = submit(&mut app);
+    assert!(app.state().servers.subscription_busy);
+    assert!(app.state().writing.is_none());
+    let _ = refreshed(&mut app, 1, Err("offline".into()));
+    assert_eq!(app.state().config.subscriptions[id].user_agent, None);
+    assert!(app.state().config.profile(&"de".into()).is_some());
+
+    let _ = submit(&mut app);
+    let mut batch = full_batch(id, true);
+    batch.settings.user_agent = Some(Agent::Happ);
+    let _ = refreshed(&mut app, 2, Ok(Box::new(batch)));
+    let _ = commands::saved(&mut app, Ok(()));
+    assert_eq!(
+        app.state().saved.subscriptions[id].user_agent,
+        Some(Agent::Happ)
+    );
+    assert_eq!(app.state().saved.subscriptions["https-b"].user_agent, None);
+    let _ = open(&mut app, Some(id.into()));
+    let _ = submit(&mut app);
+    assert!(!app.state().servers.subscription_busy);
+}
+
+#[test]
 fn enabling_provider_routing_in_an_existing_group_fetches_before_saving() {
     let mut app = app();
     let _ = open(&mut app, Some("https-a".into()));

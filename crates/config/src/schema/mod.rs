@@ -16,4 +16,6 @@ mod subscriptions;
 pub use profile_dpi::DpiSupport;
 pub use root::{RootConfig, SCHEMA_VERSION};
 pub use subscription_routing::{DomainStrategy, SubscriptionRouting, SubscriptionRule};
-pub use subscription_settings::{SubscriptionBatch, SubscriptionSettings, SubscriptionSort};
+pub use subscription_settings::{
+    SubscriptionBatch, SubscriptionSettings, SubscriptionSort, SubscriptionUserAgent,
+};

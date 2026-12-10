@@ -76,6 +76,7 @@ pub static STRINGS: Strings = Strings {
     subscription_timeout: "Истекло время ожидания подписки",
     subscription_hwid: "Отправлять HWID",
     subscription_device: "УСТРОЙСТВО",
+    subscription_saved_agent: "Как раньше",
     subscription_cookie: "Передавать HWID в Cookie",
     subscription_seconds: "Тайм-аут, с",
     subscription_routing: "МАРШРУТИЗАЦИЯ",

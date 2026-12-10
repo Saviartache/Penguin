@@ -15,6 +15,29 @@ const DEVICE: DeviceInfo<'_> = DeviceInfo {
 };
 
 #[test]
+fn subscription_presets_change_only_the_user_agent() {
+    let default = build(Client::KoalaClash, URL, Some(DEVICE), false).unwrap();
+    for (client, value) in [
+        (Client::KoalaClash, "koala-clash/1.6.1"),
+        (
+            Client::Happ,
+            concat!("Happ/compatible Penguin/", env!("CARGO_PKG_VERSION")),
+        ),
+        (
+            Client::Penguin,
+            concat!("penguin/", env!("CARGO_PKG_VERSION")),
+        ),
+    ] {
+        let mut request = build(client, URL, Some(DEVICE), false).unwrap();
+        let headers = request.headers_mut();
+        assert_eq!(headers["user-agent"], value);
+        assert_eq!(headers.get_all("user-agent").iter().count(), 1);
+        headers.insert("user-agent", default.headers()["user-agent"].clone());
+        assert_eq!(headers, default.headers());
+    }
+}
+
+#[test]
 fn identity_is_optional_sensitive_and_sent_exactly_once() {
     let standard = build(Client::KoalaClash, URL, Some(DEVICE), false).expect("request");
     let headers = standard.headers();

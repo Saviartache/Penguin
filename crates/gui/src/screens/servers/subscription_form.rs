@@ -2,7 +2,9 @@
 
 use iced::widget::{Grid, text};
 use iced::{Element, Length};
-use penguin_config::schema::{SubscriptionSettings as Settings, SubscriptionSort as Sort};
+use penguin_config::schema::{
+    SubscriptionSettings as Settings, SubscriptionSort as Sort, SubscriptionUserAgent as Agent,
+};
 use uikit::layout::{Flex, gap};
 use uikit::tokens::type_scale;
 use uikit::widgets::{Checkbox, Select, TextInput};
@@ -24,7 +26,7 @@ pub(super) fn form<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Messag
     let middle = if https {
         grid()
             .push(schedule)
-            .push(section(state, t.subscription_device, device(s)))
+            .push(section(state, t.subscription_device, device(draft)))
             .into()
     } else {
         schedule
@@ -130,8 +132,17 @@ fn display(s: &Settings) -> Element<'_, Message> {
         .build()
 }
 
-fn device(s: &Settings) -> Element<'_, Message> {
+fn device(draft: &Draft) -> Element<'_, Message> {
     let t = crate::i18n::s();
+    let s = &draft.settings;
+    let selected = s
+        .user_agent
+        .or(draft.id.is_none().then_some(Agent::FOR_NEW));
+    let clients = [Agent::KoalaClash, Agent::Happ, Agent::Penguin];
+    let agent = Select::new(clients, selected, move |value| {
+        changed(s, |next| next.user_agent = Some(value))
+    })
+    .placeholder(t.subscription_saved_agent);
     let hwid = toggle(s, t.subscription_hwid, s.send_hwid, |next, value| {
         next.send_hwid = value;
         if !value {
@@ -147,6 +158,7 @@ fn device(s: &Settings) -> Element<'_, Message> {
     });
     Flex::col()
         .gap(gap::MD)
+        .push_auto(ui::form_row("User-Agent", agent))
         .push_auto(hwid)
         .push_auto(cookie)
         .push_auto(ui::form_row(t.subscription_seconds, timeout))

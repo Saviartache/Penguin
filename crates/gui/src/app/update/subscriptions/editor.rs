@@ -53,7 +53,11 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
     }
     let mut settings = draft.settings.clone();
     settings.title = settings.title.trim().to_owned();
-    settings.use_routing &= draft.source() == Source::Https;
+    let https = draft.source() == Source::Https;
+    if !https {
+        settings.user_agent = None;
+        settings.use_routing = false;
+    }
     if !settings.use_routing {
         settings.routing = None;
     }
@@ -77,13 +81,10 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
     if !settings.allow_collapse || !settings.use_routing {
         state.split_tunnel.collapsed.remove(&id);
     }
-    if settings.use_routing
-        && !state
-            .config
-            .subscriptions
-            .get(&id)
-            .is_some_and(|s| s.use_routing)
-    {
+    let previous = state.config.subscriptions.get(&id);
+    let enable_rules = settings.use_routing && !previous.is_some_and(|s| s.use_routing);
+    let change_agent = https && settings.user_agent != previous.and_then(|s| s.user_agent);
+    if enable_rules || change_agent {
         return start(app, Some(id), String::new(), settings);
     }
     state.config.set_subscription(id, settings);

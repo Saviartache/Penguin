@@ -33,7 +33,7 @@ fn register(paths: &Paths, id: &str, key: &str) -> Result<Entry> {
     if key.starts_with("https://") {
         return Ok(Entry::Https {
             url: key.into(),
-            client: remote::Client::KoalaClash,
+            client: remote::Client::FOR_NEW,
         });
     }
     let _lock = lock_devices(paths)?;
@@ -121,7 +121,7 @@ fn fetch(
                 .map_err(|_| anyhow::anyhow!("не удалось определить HWID компьютера"))?;
             let resolver = super::dns::resolver(dns);
             let response = remote::fetch(
-                *client,
+                *settings.user_agent.get_or_insert(*client),
                 url,
                 device.as_ref().map(|device| remote::DeviceInfo {
                     hwid: &device.hwid,

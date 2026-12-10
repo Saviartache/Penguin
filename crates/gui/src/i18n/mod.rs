@@ -133,6 +133,8 @@ pub struct Strings {
     pub subscription_hwid: &'static str,
     /// Раздел параметров устройства.
     pub subscription_device: &'static str,
+    /// До первого обновления старой группы выбор известен только CLI.
+    pub subscription_saved_agent: &'static str,
     /// Отправка идентификатора в cookie.
     pub subscription_cookie: &'static str,
     /// Тайм-аут в секундах.
@@ -763,6 +765,7 @@ mod tests {
                 table.subscription_timeout,
                 table.subscription_hwid,
                 table.subscription_device,
+                table.subscription_saved_agent,
                 table.subscription_cookie,
                 table.subscription_seconds,
                 table.subscription_routing,

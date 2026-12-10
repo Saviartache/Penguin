@@ -4,6 +4,34 @@ use serde::{Deserialize, Serialize};
 
 use super::profile::Profile;
 
+/// Клиент, по которому поставщик выбирает формат HTTPS-подписки.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SubscriptionUserAgent {
+    /// Прежний запрос Xray для записей без поля `client` в хранилище ключей.
+    #[default]
+    Happ,
+    /// Запрос в формате Koala Clash.
+    KoalaClash,
+    /// Собственное имя и версия Penguin.
+    Penguin,
+}
+
+impl SubscriptionUserAgent {
+    /// Клиент новой HTTPS-группы при отсутствии явного выбора.
+    pub const FOR_NEW: Self = Self::KoalaClash;
+}
+
+impl std::fmt::Display for SubscriptionUserAgent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::KoalaClash => "Koala Clash",
+            Self::Happ => "Happ",
+            Self::Penguin => "Penguin",
+        })
+    }
+}
+
 /// Порядок показа внутри одной подписки.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,6 +73,9 @@ pub struct SubscriptionSettings {
     pub hide_servers: bool,
     /// Порядок серверов.
     pub sort: SubscriptionSort,
+    /// Без явного выбора CLI сохраняет прежний User-Agent группы.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<SubscriptionUserAgent>,
     /// Отправлять HWID поставщику HTTPS.
     pub send_hwid: bool,
     /// Использовать Cookie для HWID.
@@ -75,6 +106,7 @@ impl Default for SubscriptionSettings {
             allow_collapse: true,
             hide_servers: false,
             sort: SubscriptionSort::Original,
+            user_agent: None,
             send_hwid: true,
             hwid_cookie: false,
             use_routing: false,
@@ -121,6 +153,24 @@ pub struct SubscriptionBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_agent_is_optional_and_limited_to_known_clients() {
+        let legacy: SubscriptionSettings = toml::from_str("").unwrap();
+        assert_eq!(legacy.user_agent, None);
+        assert!(!toml::to_string(&legacy).unwrap().contains("user_agent"));
+        for value in ["koala-clash", "happ", "penguin"] {
+            let input = format!("user_agent = '{value}'");
+            let settings: SubscriptionSettings = toml::from_str(&input).unwrap();
+            let json = serde_json::to_value(&settings).unwrap();
+            assert_eq!(json["user_agent"], value);
+            assert_eq!(
+                serde_json::from_value::<SubscriptionSettings>(json).unwrap(),
+                settings
+            );
+        }
+        assert!(toml::from_str::<SubscriptionSettings>("user_agent = 'unknown'").is_err());
+    }
 
     #[test]
     fn schedule_is_bounded_and_can_be_disabled() {
