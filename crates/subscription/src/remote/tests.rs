@@ -38,6 +38,45 @@ fn subscription_presets_change_only_the_user_agent() {
 }
 
 #[test]
+fn browser_user_agents_identify_the_platform_without_sending_device_data() {
+    for (client, platform, browser) in [
+        (
+            Client::SafariIos,
+            "iPhone OS 18_5",
+            "Mobile/15E148 Safari/604.1",
+        ),
+        (
+            Client::SafariMacos,
+            "Mac OS X 10_15_7",
+            "Version/18.5 Safari/605.1.15",
+        ),
+        (Client::FirefoxWin, "Windows NT 10.0", "Firefox/144.0"),
+        (Client::FirefoxLinux, "X11; Linux x86_64", "Firefox/144.0"),
+        (
+            Client::ChromeWin,
+            "Windows NT 10.0",
+            "Chrome/144.0.0.0 Safari/537.36",
+        ),
+        (
+            Client::ChromeAndroid,
+            "Android 10; K",
+            "Chrome/144.0.0.0 Mobile Safari/537.36",
+        ),
+    ] {
+        let request = build(client, URL, None, true).unwrap();
+        let headers = request.headers();
+        let ua = headers["user-agent"].to_str().unwrap();
+        assert!(ua.starts_with("Mozilla/5.0 (") && ua.contains(platform) && ua.ends_with(browser));
+        assert_eq!(headers.get_all("user-agent").iter().count(), 1);
+        assert!(!headers.contains_key("x-hwid"));
+        assert!(!headers.contains_key("cookie"));
+        let identified = build(client, URL, Some(DEVICE), true).unwrap();
+        assert_eq!(identified.headers()["user-agent"], ua);
+        assert_eq!(identified.headers()["cookie"], HWID);
+    }
+}
+
+#[test]
 fn identity_is_optional_sensitive_and_sent_exactly_once() {
     let standard = build(Client::KoalaClash, URL, Some(DEVICE), false).expect("request");
     let headers = standard.headers();

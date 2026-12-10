@@ -120,7 +120,7 @@ fn user_agent_changes_only_after_a_successful_refresh_of_its_group() {
         .subscription_editor
         .as_mut()
         .unwrap();
-    draft.settings.user_agent = Some(Agent::Happ);
+    draft.settings.user_agent = Some(Agent::SafariIos);
     let _ = submit(&mut app);
     assert!(app.state().servers.subscription_busy);
     assert!(app.state().writing.is_none());
@@ -130,12 +130,12 @@ fn user_agent_changes_only_after_a_successful_refresh_of_its_group() {
 
     let _ = submit(&mut app);
     let mut batch = full_batch(id, true);
-    batch.settings.user_agent = Some(Agent::Happ);
+    batch.settings.user_agent = Some(Agent::SafariIos);
     let _ = refreshed(&mut app, 2, Ok(Box::new(batch)));
     let _ = commands::saved(&mut app, Ok(()));
     assert_eq!(
         app.state().saved.subscriptions[id].user_agent,
-        Some(Agent::Happ)
+        Some(Agent::SafariIos)
     );
     assert_eq!(app.state().saved.subscriptions["https-b"].user_agent, None);
     let _ = open(&mut app, Some(id.into()));

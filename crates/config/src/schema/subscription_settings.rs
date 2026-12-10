@@ -4,10 +4,22 @@ use serde::{Deserialize, Serialize};
 
 use super::profile::Profile;
 
-/// Клиент, по которому поставщик выбирает формат HTTPS-подписки.
+/// Профиль заголовка User-Agent при запросе HTTPS-подписки.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SubscriptionUserAgent {
+    /// Safari на iPhone.
+    SafariIos,
+    /// Safari на macOS.
+    SafariMacos,
+    /// Firefox на Windows.
+    FirefoxWin,
+    /// Firefox на Linux.
+    FirefoxLinux,
+    /// Chrome на Windows.
+    ChromeWin,
+    /// Chrome на Android.
+    ChromeAndroid,
     /// Прежний запрос Xray для записей без поля `client` в хранилище ключей.
     #[default]
     Happ,
@@ -20,16 +32,6 @@ pub enum SubscriptionUserAgent {
 impl SubscriptionUserAgent {
     /// Клиент новой HTTPS-группы при отсутствии явного выбора.
     pub const FOR_NEW: Self = Self::KoalaClash;
-}
-
-impl std::fmt::Display for SubscriptionUserAgent {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::KoalaClash => "Koala Clash",
-            Self::Happ => "Happ",
-            Self::Penguin => "Penguin",
-        })
-    }
 }
 
 /// Порядок показа внутри одной подписки.
@@ -159,7 +161,17 @@ mod tests {
         let legacy: SubscriptionSettings = toml::from_str("").unwrap();
         assert_eq!(legacy.user_agent, None);
         assert!(!toml::to_string(&legacy).unwrap().contains("user_agent"));
-        for value in ["koala-clash", "happ", "penguin"] {
+        for value in [
+            "koala-clash",
+            "happ",
+            "penguin",
+            "safari-ios",
+            "safari-macos",
+            "firefox-win",
+            "firefox-linux",
+            "chrome-win",
+            "chrome-android",
+        ] {
             let input = format!("user_agent = '{value}'");
             let settings: SubscriptionSettings = toml::from_str(&input).unwrap();
             let json = serde_json::to_value(&settings).unwrap();

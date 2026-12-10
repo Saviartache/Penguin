@@ -121,7 +121,7 @@ fn fetch(
                 .map_err(|_| anyhow::anyhow!("не удалось определить HWID компьютера"))?;
             let resolver = super::dns::resolver(dns);
             let response = remote::fetch(
-                *settings.user_agent.get_or_insert(*client),
+                settings.user_agent.unwrap_or(*client),
                 url,
                 device.as_ref().map(|device| remote::DeviceInfo {
                     hwid: &device.hwid,

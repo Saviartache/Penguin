@@ -76,6 +76,7 @@ pub static STRINGS: Strings = Strings {
     subscription_timeout: "Subscription request timed out",
     subscription_hwid: "Send HWID",
     subscription_device: "DEVICE",
+    subscription_default_agent: "Default",
     subscription_saved_agent: "Keep previous",
     subscription_cookie: "Send HWID in a cookie",
     subscription_seconds: "Timeout, seconds",

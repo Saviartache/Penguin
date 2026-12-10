@@ -21,7 +21,6 @@
 
 pub mod addr;
 pub mod aead;
-pub mod browser;
 pub mod carrier;
 pub mod deadline;
 pub mod desync;
@@ -40,3 +39,4 @@ pub mod varint;
 pub mod xhttp;
 
 pub use error::{TransportError, TransportResult};
+pub use penguin_core::browser;

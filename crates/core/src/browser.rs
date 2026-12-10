@@ -1,4 +1,4 @@
-//! Браузер в заголовках HTTP, как у Xray (`common/utils/browser.go`); опорная версия 144.
+//! Общие заголовки Chrome для транспорта и HTTPS-подписок, как у Xray (`common/utils/browser.go`).
 
 /// Версия Chrome.
 pub const CHROME_VERSION: &str = "144";
