@@ -31,6 +31,8 @@ pub static STRINGS: Strings = Strings {
     bad_alter_id: "Поддерживается только VMess AEAD с alterId = 0",
     theme_failed: "Не удалось сохранить тему окна",
     daemon_offline: "Служба не отвечает",
+    internet_offline: "Нет доступа в интернет на этом устройстве",
+    internet_restored: "Доступ в интернет восстановлен",
     service_starting: "Запускаю службу",
     service_needs_rights: "Запрос прав отменён. Для повтора нажмите «Запустить службу»",
     service_silent: "Время запуска службы истекло. Проверьте журнал службы",

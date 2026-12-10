@@ -1,5 +1,6 @@
 //! Обработчики запросов канала управления.
 
+mod connectivity;
 mod dispatch;
 mod events;
 mod geoip;

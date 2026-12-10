@@ -16,6 +16,12 @@ pub enum Event {
         state: TunnelState,
     },
 
+    /// Результат проверки доступа в интернет вне тоннеля.
+    Connectivity {
+        /// Две последовательные проверки подтвердили потерю доступа.
+        offline: bool,
+    },
+
     /// Очередной замер скорости.
     Throughput {
         /// Мгновенная скорость.
@@ -86,6 +92,7 @@ mod tests {
             Event::State {
                 state: TunnelState::Disconnected,
             },
+            Event::Connectivity { offline: true },
             Event::Throughput {
                 rate: Throughput::default(),
                 total: Traffic::default(),

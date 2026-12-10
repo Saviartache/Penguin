@@ -172,6 +172,17 @@ fn handle_event(app: &mut App, event: Event) -> Task<Message> {
             connection.online = true;
             return on_connect(app, &was, &tunnel);
         }
+        Event::Connectivity { offline } => {
+            if connection.online && connection.internet_offline != offline {
+                connection.internet_offline = offline;
+                let strings = crate::i18n::s();
+                if offline {
+                    connection.push_log(LogLevel::Warning, strings.internet_offline.into());
+                } else {
+                    connection.push_log(LogLevel::Info, strings.internet_restored.into());
+                }
+            }
+        }
         Event::Throughput {
             rate,
             total,

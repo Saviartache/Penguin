@@ -1,25 +1,31 @@
 //! Общий индикатор окна. Постоянные подписки и анимация не считаются работой.
 
-use iced::Element;
-use iced::widget::{Space, button};
+use iced::widget::{Space, button, text, tooltip};
+use iced::{Color, Element};
 use penguin_core::state::TunnelState;
+use uikit::tokens::traffic;
 use uikit::window::TRAFFIC_LIGHT_SIZE;
 use uikit::window::style::TrafficLight;
 
 use super::state::UpdateStatus;
 use super::{Message, Screen, State};
 
+const OFFLINE: Color = Color::from_rgb(0.69, 0.32, 0.87);
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Status {
     Ready,
     Busy,
     Error,
+    NoInternet,
 }
 
 impl State {
     pub(super) fn status(&self) -> Status {
         let connection = &self.connection;
-        if self.busy() {
+        if connection.online && connection.internet_offline {
+            Status::NoInternet
+        } else if self.busy() {
             Status::Busy
         } else if !connection.online
             || matches!(connection.tunnel, TunnelState::Failed { .. })
@@ -56,18 +62,29 @@ impl State {
 }
 
 pub(super) fn indicator(state: &State) -> Element<'static, Message> {
-    let light = match state.status() {
+    let status = state.status();
+    let light = match status {
         Status::Ready => TrafficLight::maximize(),
         Status::Busy => TrafficLight::minimize(),
         Status::Error => TrafficLight::close(),
+        Status::NoInternet => TrafficLight::new(OFFLINE, traffic::hover(OFFLINE)),
     };
-    button(Space::new())
+    let dot = button(Space::new())
         .width(TRAFFIC_LIGHT_SIZE)
         .height(TRAFFIC_LIGHT_SIZE)
         .padding(0)
         .style(move |theme, status| light.style(theme, status))
-        .on_press(Message::Screen(Screen::Logs))
-        .into()
+        .on_press(Message::Screen(Screen::Logs));
+    if status != Status::NoInternet {
+        return dot.into();
+    }
+    tooltip(
+        dot,
+        text(crate::i18n::s().internet_offline).size(12),
+        tooltip::Position::Bottom,
+    )
+    .style(iced::widget::container::rounded_box)
+    .into()
 }
 
 #[cfg(test)]
@@ -77,6 +94,52 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::app::message::{HomeMessage, ServersMessage, ServiceOutcome, UpdateMessage};
+
+    #[test]
+    fn local_outage_overrides_busy_and_restores_the_underlying_status() {
+        use crate::app::message::IpcMessage;
+
+        let report = |offline: bool| {
+            let event = serde_json::from_value(serde_json::json!({
+                "event": "connectivity", "offline": offline,
+            }))
+            .expect("событие доступности интернета");
+            Message::Ipc(IpcMessage::Event(Box::new(event)))
+        };
+        let mut app = App::online_for_test();
+        app.state_mut().connection.set_tunnel(TunnelState::Failed {
+            reason: "сервер не ответил".into(),
+        });
+        assert_eq!(app.state().status(), Status::Error);
+        let _ = app.update(report(true));
+        assert_eq!(app.state().status(), Status::NoInternet);
+        app.state_mut().servers.subscription_busy = true;
+        assert_eq!(app.state().status(), Status::NoInternet);
+        let _ = app.update(report(false));
+        assert_eq!(app.state().status(), Status::Busy);
+        app.state_mut().servers.subscription_busy = false;
+        assert_eq!(app.state().status(), Status::Error);
+    }
+
+    #[test]
+    fn outage_survives_reading_the_log_but_not_losing_the_service() {
+        use penguin_ipc::schema::Event;
+
+        use crate::app::message::IpcMessage;
+
+        let mut app = App::online_for_test();
+        let event = Message::Ipc(IpcMessage::Event(Box::new(Event::Connectivity {
+            offline: true,
+        })));
+        let _ = app.update(event.clone());
+        let _ = app.update(event);
+        assert_eq!(app.state().connection.log.len(), 1);
+        let _ = app.update(Message::Screen(Screen::Logs));
+        assert_eq!(app.state().status(), Status::NoInternet);
+        let _ = app.update(Message::Ipc(IpcMessage::Disconnected("IPC".into())));
+        assert_eq!(app.state().status(), Status::Error);
+        assert!(!app.state().connection.internet_offline);
+    }
 
     #[test]
     fn startup_waits_for_the_snapshot_and_offline_stays_red_after_reading() {

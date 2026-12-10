@@ -43,6 +43,10 @@ pub struct Strings {
     pub theme_failed: &'static str,
     /// Демон не отвечает.
     pub daemon_offline: &'static str,
+    /// Нет доступа в интернет вне тоннеля.
+    pub internet_offline: &'static str,
+    /// Доступ в интернет восстановлен.
+    pub internet_restored: &'static str,
     /// Служба поднимается.
     pub service_starting: &'static str,
     /// Прав не дали.
@@ -725,6 +729,8 @@ mod tests {
             let all = [
                 table.theme_failed,
                 table.daemon_offline,
+                table.internet_offline,
+                table.internet_restored,
                 table.connect,
                 table.disconnect,
                 table.save,

@@ -102,15 +102,31 @@ impl SystemDialer {
         self.interface.store(interface, Ordering::Relaxed);
     }
 
-    /// Привязывает сокет к физическому интерфейсу; отказ набор не прерывает.
-    fn protect(&self, socket: &impl SocketHandle, ipv6: bool) {
+    fn bind_interface(
+        &self,
+        socket: &impl SocketHandle,
+        ipv6: bool,
+    ) -> penguin_platform::PlatformResult<bool> {
         let interface = self.interface.load(Ordering::Relaxed);
         if interface == 0 {
-            return;
+            return Ok(false);
         }
-        if let Err(err) = penguin_platform::bind::to_interface(socket.handle(), interface, ipv6) {
-            tracing::warn!(%err, interface, "сокет не защищён от тоннеля");
+        penguin_platform::bind::to_interface(socket.handle(), interface, ipv6)?;
+        Ok(true)
+    }
+
+    /// Привязывает сокет к физическому интерфейсу; отказ набор не прерывает.
+    fn protect(&self, socket: &impl SocketHandle, ipv6: bool) {
+        if self.bind_interface(socket, ipv6).is_err() {
+            tracing::warn!(stage = "bind", "сокет не защищён от тоннеля");
         }
+    }
+
+    /// Проверка интернета через сам тоннель дала бы ложный результат.
+    pub(crate) fn probe_socket(&self, ipv6: bool, require_interface: bool) -> Option<TcpSocket> {
+        let socket = tcp_socket(ipv6).ok()?;
+        let bound = self.bind_interface(&socket, ipv6).ok()?;
+        (bound || !require_interface).then_some(socket)
     }
 
     /// Локальный адрес для привязки; другое семейство — без привязки.
@@ -120,13 +136,18 @@ impl SystemDialer {
     }
 }
 
+fn tcp_socket(ipv6: bool) -> std::io::Result<TcpSocket> {
+    if ipv6 {
+        TcpSocket::new_v6()
+    } else {
+        TcpSocket::new_v4()
+    }
+}
+
 #[async_trait]
 impl Dialer for SystemDialer {
     async fn dial_tcp(&self, addr: SocketAddr) -> Result<TcpStream, ProtocolError> {
-        let socket = match addr {
-            SocketAddr::V4(_) => TcpSocket::new_v4(),
-            SocketAddr::V6(_) => TcpSocket::new_v6(),
-        }?;
+        let socket = tcp_socket(addr.is_ipv6())?;
 
         // Loopback в тоннель не уходит, а привязку к интерфейсу Windows ему запрещает
         // (WSAEADDRNOTAVAIL): так протокол `i2p` ходит к i2pd.
@@ -315,6 +336,15 @@ mod tests {
 
     fn dialer() -> SystemDialer {
         SystemDialer::new(Arc::new(SystemResolver))
+    }
+
+    #[tokio::test]
+    async fn probe_never_falls_back_to_the_tunnel() {
+        let dialer = dialer();
+        assert!(dialer.probe_socket(false, false).is_some());
+        assert!(dialer.probe_socket(false, true).is_none());
+        dialer.protect_with(u32::MAX);
+        assert!(dialer.probe_socket(false, true).is_none());
     }
 
     // Как у i2pd на Windows: привязка к адресу интерфейса и `127.0.0.1` — WSAEADDRNOTAVAIL.

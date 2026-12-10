@@ -164,6 +164,8 @@ impl Boot {
 pub struct Connection {
     /// Связь с демоном есть.
     pub online: bool,
+    /// Служба подтвердила потерю доступа в интернет вне тоннеля.
+    pub(super) internet_offline: bool,
     /// Служба поднимается: связи нет, но так и задумано.
     pub starting: bool,
     /// Служба гасится вместе с окном.
@@ -286,6 +288,7 @@ impl Connection {
     /// Отмечает потерю связи; «подключено» без демона было бы враньём.
     pub fn mark_offline(&mut self, reason: impl Into<String>) {
         self.online = false;
+        self.internet_offline = false;
         self.reload = None;
         self.error = Some(reason.into());
         self.set_tunnel(TunnelState::Disconnected);

@@ -29,6 +29,7 @@ use crate::pipeline::live::LiveFlows;
 use crate::state::StateMachine;
 use crate::tunnel::TunnelSession;
 
+mod connectivity;
 mod reload;
 
 pub use reload::PreparedReload;

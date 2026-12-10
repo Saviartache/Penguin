@@ -31,6 +31,8 @@ pub static STRINGS: Strings = Strings {
     bad_alter_id: "Only VMess AEAD with alterId = 0 is supported",
     theme_failed: "Could not save the window theme",
     daemon_offline: "Service is not responding",
+    internet_offline: "No internet access on this device",
+    internet_restored: "Internet access restored",
     service_starting: "Starting the service",
     service_needs_rights: "Permission request cancelled. Click Start service to retry",
     service_silent: "Service startup timed out. Check the service log",

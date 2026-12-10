@@ -47,6 +47,11 @@ impl DaemonHandler {
         cancel: CancellationToken,
     ) -> Arc<Self> {
         let events = events::forward(engine.events(), cancel.clone());
+        tokio::spawn(super::connectivity::monitor(
+            Arc::clone(&engine),
+            events.clone(),
+            cancel.clone(),
+        ));
         Arc::new(Self {
             engine,
             store,
