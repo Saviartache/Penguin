@@ -1,6 +1,6 @@
 //! Общий индикатор окна. Постоянные подписки и анимация не считаются работой.
 
-use iced::widget::{Space, button, text, tooltip};
+use iced::widget::{Space, button};
 use iced::{Color, Element};
 use penguin_core::state::TunnelState;
 use uikit::tokens::traffic;
@@ -62,29 +62,19 @@ impl State {
 }
 
 pub(super) fn indicator(state: &State) -> Element<'static, Message> {
-    let status = state.status();
-    let light = match status {
+    let light = match state.status() {
         Status::Ready => TrafficLight::maximize(),
         Status::Busy => TrafficLight::minimize(),
         Status::Error => TrafficLight::close(),
         Status::NoInternet => TrafficLight::new(OFFLINE, traffic::hover(OFFLINE)),
     };
-    let dot = button(Space::new())
+    button(Space::new())
         .width(TRAFFIC_LIGHT_SIZE)
         .height(TRAFFIC_LIGHT_SIZE)
         .padding(0)
         .style(move |theme, status| light.style(theme, status))
-        .on_press(Message::Screen(Screen::Logs));
-    if status != Status::NoInternet {
-        return dot.into();
-    }
-    tooltip(
-        dot,
-        text(crate::i18n::s().internet_offline).size(12),
-        tooltip::Position::Bottom,
-    )
-    .style(iced::widget::container::rounded_box)
-    .into()
+        .on_press(Message::Screen(Screen::Logs))
+        .into()
 }
 
 #[cfg(test)]
@@ -94,6 +84,14 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::app::message::{HomeMessage, ServersMessage, ServiceOutcome, UpdateMessage};
+
+    #[test]
+    fn outage_keeps_the_indicator_button_without_a_tooltip() {
+        let mut app = App::online_for_test();
+        let button = indicator(app.state()).as_widget().tag();
+        app.state_mut().connection.internet_offline = true;
+        assert_eq!(indicator(app.state()).as_widget().tag(), button);
+    }
 
     #[test]
     fn local_outage_overrides_busy_and_restores_the_underlying_status() {
