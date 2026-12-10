@@ -160,6 +160,69 @@ fn global_autoconnect_waits_for_the_opening_refresh_and_uses_cache_on_error() {
     assert_eq!(app.state().config.profiles.len(), 2);
 }
 
+fn full_batch(id: &str, keep_active: bool) -> SubscriptionBatch {
+    let mut profiles = vec![profile("fr", id)];
+    if keep_active {
+        let mut active = profile("de", id);
+        active.name = "updated".into();
+        profiles.push(active);
+    }
+    SubscriptionBatch {
+        id: id.into(),
+        partial: false,
+        profiles,
+        settings: SubscriptionSettings {
+            updated_at: now(),
+            ..Default::default()
+        },
+    }
+}
+
+#[test]
+fn scheduled_refresh_saves_new_servers_without_interrupting_the_tunnel() {
+    for keep_active in [true, false] {
+        let mut app = app();
+        let id = "https-a";
+        let tunnel = TunnelState::Connected {
+            profile: "de".into(),
+            uptime_secs: 300,
+        };
+        let state = app.state_mut();
+        state.connection.set_tunnel(tunnel.clone());
+        state.config.profiles.push(profile("old", id));
+        state.config.subscriptions.get_mut(id).unwrap().auto_update = true;
+        let batch = full_batch(id, keep_active);
+        let tick = || Message::Servers(ServersMessage::SubscriptionTick);
+        assert_eq!(app.update(tick()).units(), 1);
+        assert_eq!(app.state().servers.sync.target.as_deref(), Some(id));
+        assert_eq!(app.update(tick()).units(), 0);
+        let _ = refreshed(&mut app, 1, Ok(Box::new(batch.clone())));
+        assert!(app.state().writing.is_some());
+        assert_eq!(commands::saved(&mut app, Ok(())).units(), 0);
+        let state = app.state();
+        assert_eq!(state.connection.tunnel, tunnel);
+        assert_eq!(state.connection.pending_requests, 0);
+        assert_eq!(state.saved.subscriptions[id], batch.settings);
+        let active = state.saved.active().unwrap();
+        assert_eq!(active.id.as_str(), "de");
+        assert_eq!(active.name, if keep_active { "updated" } else { "de" });
+        assert!(state.saved.profile(&"fr".into()).is_some());
+        assert!(state.saved.profile(&"old".into()).is_none());
+        assert!(state.saved.profile(&"nl".into()).is_some());
+
+        app.state_mut()
+            .connection
+            .set_tunnel(TunnelState::Disconnected);
+        let _ = update(&mut app, id.into());
+        let _ = refreshed(&mut app, 2, Ok(Box::new(batch)));
+        assert!(app.state().writing.is_some());
+        assert_eq!(
+            app.state().saved.profile(&"de".into()).is_some(),
+            keep_active
+        );
+    }
+}
+
 #[test]
 fn a_refresh_is_logged_once_after_confirmation_without_a_dismiss_timer() {
     let mut app = app();

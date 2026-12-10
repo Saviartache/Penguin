@@ -114,7 +114,7 @@ pub(super) fn refreshed(
         sync.attempted.insert(id.clone(), Instant::now());
     }
     let strings = crate::i18n::s();
-    let batch = match result {
+    let mut batch = match result {
         Err(reason) => return failed(app, format!("{}: {reason}", strings.subscription_failed)),
         Ok(batch) => *batch,
     };
@@ -131,6 +131,7 @@ pub(super) fn refreshed(
         return failed(app, strings.subscription_failed.into());
     }
     let count = batch.profiles.len();
+    retain_tunnel_profile(state, &mut batch);
     let mut next = state.config.clone();
     next.merge_subscription(batch.profiles, batch.partial);
     next.set_subscription(batch.id.clone(), batch.settings);
@@ -144,6 +145,19 @@ pub(super) fn refreshed(
     });
     state.config = next;
     commands::save(app)
+}
+
+// Если поставщик убрал работающий сервер, он выпадет из группы при первой
+// полной синхронизации после отключения. Остальные серверы обновляем сразу.
+fn retain_tunnel_profile(state: &State, batch: &mut SubscriptionBatch) {
+    if !batch.partial
+        && let Some(id) = state.connection.tunnel.profile()
+        && let Some(profile) = state.config.profile(id)
+        && profile.subscription.as_ref() == Some(&batch.id)
+        && !batch.profiles.iter().any(|p| p.id == *id)
+    {
+        batch.profiles.push(profile.clone());
+    }
 }
 
 fn failed(app: &mut App, reason: String) -> Task<Message> {
