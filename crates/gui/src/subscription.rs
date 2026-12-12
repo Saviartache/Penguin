@@ -14,8 +14,9 @@ pub(crate) fn refresh(
     key: String,
     settings: SubscriptionSettings,
     dns: &DnsConfig,
+    recovery: bool,
 ) -> impl Future<Output = Result<Box<SubscriptionBatch>, String>> + use<> {
-    let request = sync_request(id, key, settings, dns);
+    let request = sync_request(id, key, settings, dns, recovery);
     async move {
         let (request, deadline) = request?;
         let output = exchange(request, deadline).await?;
@@ -28,6 +29,7 @@ fn sync_request(
     key: String,
     settings: SubscriptionSettings,
     dns: &DnsConfig,
+    recovery: bool,
 ) -> Result<(serde_json::Value, u64), String> {
     let source = Source::detect(id.as_deref(), &key);
     let (operation, mut body) = match id {
@@ -40,6 +42,9 @@ fn sync_request(
     let deadline = match source {
         Source::Https => {
             body["dns"] = json!({"fake_ip_range": dns.fake_ip_range, "upstreams": dns.upstreams});
+            if recovery && operation == "update" {
+                body["recovery"] = json!(true);
+            }
             // Две базы по 30 секунд и запас на запуск процесса и сборку условий.
             u64::from(settings.timeout_secs) + if settings.use_routing { 70 } else { 10 }
         }
@@ -120,6 +125,7 @@ mod tests {
                 String::new(),
                 settings,
                 &DnsConfig::default(),
+                false,
             )
             .unwrap();
             assert_eq!(seconds, deadline);
@@ -134,6 +140,7 @@ mod tests {
             "first\nsecond".to_owned(),
             Default::default(),
             &DnsConfig::default(),
+            false,
         )
         .await;
         assert!(result.is_err());
@@ -151,8 +158,18 @@ mod tests {
             ("add", None, "vpn://key", false),
             ("update", Some("amnezia-test"), "", false),
         ] {
-            let (request, _) =
-                sync_request(id.map(str::to_owned), key.into(), Default::default(), &dns).unwrap();
+            let (request, _) = sync_request(
+                id.map(str::to_owned),
+                key.into(),
+                Default::default(),
+                &dns,
+                true,
+            )
+            .unwrap();
+            assert_eq!(
+                request[operation].get("recovery").is_some(),
+                https && operation == "update"
+            );
             let sent = request[operation].get("dns");
             if https {
                 let expected =

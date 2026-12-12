@@ -3,7 +3,7 @@
 use iced::Task;
 use penguin_ipc::schema::LogLevel;
 
-use super::{App, Change, Message, commands, exists, failed, persist, start};
+use super::{App, Change, Message, Refresh, commands, exists, failed, persist, start};
 use crate::forms::subscription::{Draft, Source};
 
 pub(in crate::app::update) fn open(app: &mut App, id: Option<String>) -> Task<Message> {
@@ -70,7 +70,7 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
     }
     let Some(id) = draft.id.clone() else {
         let key = draft.key().trim().to_owned();
-        return start(app, None, key, settings);
+        return start(app, None, key, settings, Refresh::Regular);
     };
     if !exists(state, &id) {
         return failed(app, crate::i18n::s().subscription_failed.into());
@@ -85,7 +85,7 @@ pub(in crate::app::update) fn submit(app: &mut App) -> Task<Message> {
     let enable_rules = settings.use_routing && !previous.is_some_and(|s| s.use_routing);
     let change_agent = https && settings.user_agent != previous.and_then(|s| s.user_agent);
     if enable_rules || change_agent {
-        return start(app, Some(id), String::new(), settings);
+        return start(app, Some(id), String::new(), settings, Refresh::Regular);
     }
     state.config.set_subscription(id, settings);
     let _ = close(app);

@@ -47,6 +47,10 @@ impl std::fmt::Debug for TunnelSession {
 }
 
 impl TunnelSession {
+    pub(crate) fn recovery(&self) -> &Arc<crate::pipeline::recovery::Recovery> {
+        &self.pipeline.recovery
+    }
+
     /// Поднимает всё, что нужно тоннелю.
     pub async fn start(
         config: &RootConfig,

@@ -26,6 +26,8 @@ enum Request {
         settings: SubscriptionSettings,
         #[serde(default)]
         dns: DnsConfig,
+        #[serde(default)]
+        recovery: bool,
     },
     Forget {
         id: String,
@@ -53,13 +55,19 @@ pub(super) fn run(dir: Option<&Path>, format: Format) -> Result<()> {
             &options,
             &dns,
         )?,
-        Request::Update { id, settings, dns } => {
+        Request::Update {
+            id,
+            settings,
+            dns,
+            recovery,
+        } => {
             let devices = load_devices(&paths)?;
             let entry = devices
                 .subscriptions
                 .get(&id)
                 .context("нет ключа подписки")?;
-            source::download(id, entry, settings, &options, &dns)?
+            let recovery = recovery && dir.is_none() && settings.auto_update;
+            source::download(id, entry, settings, &options, &dns, recovery)?
         }
         Request::Forget { id } => return forget(&paths, dir, &id),
     };
@@ -110,10 +118,22 @@ mod tests {
     #[test]
     fn older_requests_use_default_dns() {
         let input = br#"{"update":{"id":"https-test","settings":{}}}"#;
-        let Request::Update { dns, .. } = read(&input[..]).unwrap() else {
+        let Request::Update { dns, recovery, .. } = read(&input[..]).unwrap() else {
             panic!("expected update");
         };
         assert_eq!(dns, DnsConfig::default());
+        assert!(!recovery);
+    }
+
+    #[test]
+    fn only_a_refresh_can_request_recovery() {
+        let update = br#"{"update":{"id":"https-test","settings":{},"recovery":true}}"#;
+        assert!(matches!(
+            read(&update[..]),
+            Ok(Request::Update { recovery: true, .. })
+        ));
+        let add = br#"{"add":{"key":"https-test","settings":{},"recovery":true}}"#;
+        assert!(read(&add[..]).is_err());
     }
 
     #[test]

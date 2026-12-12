@@ -101,6 +101,56 @@ impl OutboundPool {
         self.build(profile).await
     }
 
+    /// Меняет работающее направление подписки и отдаёт прежнее для закрытия вне замка.
+    /// После подтверждённого обрыва `force` позволяет заново открыть тот же сервер.
+    pub(crate) async fn replace_managed(
+        &self,
+        profile: &Profile,
+        force: bool,
+    ) -> Result<Option<Arc<dyn Outbound>>, ProtocolError> {
+        let id = OutboundId::from(profile.id.clone());
+        let _guard = self.building.lock().await;
+        let Some(old) = self.get(&id) else {
+            return Ok(None);
+        };
+        if id.is_direct() || old.protocol() == OutboundId::DIRECT {
+            return Ok(None);
+        }
+        let replace = self.profiles.read().get(&id).is_some_and(|current| {
+            current
+                .subscription
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+                && current.subscription == profile.subscription
+                && (force || current.outbound != profile.outbound)
+        });
+        if !replace {
+            return Ok(None);
+        }
+
+        self.validate(profile)?;
+        let candidate = self.create(profile).await?;
+        if candidate.protocol() == "vless" {
+            // Рукопожатие транспорта не проверяет UUID. Не задерживаем другие профили.
+            drop(_guard);
+            if !crate::engine::health::confirm(candidate.as_ref()).await {
+                candidate.close().await?;
+                return Err(ProtocolError::Connect(
+                    "нет ответа через новый сервер".into(),
+                ));
+            }
+            let _guard = self.building.lock().await;
+            if !self.get(&id).is_some_and(|now| Arc::ptr_eq(&now, &old)) {
+                candidate.close().await?;
+                return Err(ProtocolError::Disconnected("направление сменилось".into()));
+            }
+            self.publish(profile, candidate);
+        } else {
+            self.publish(profile, candidate);
+        }
+        Ok(Some(old))
+    }
+
     /// Живое направление: умершее соединение пересоздаётся по тому же профилю.
     ///
     /// Без этого после обрыва (сон, смена сети, перезапуск сервера) тоннель
@@ -143,12 +193,17 @@ impl OutboundPool {
 
     /// Строит направление и кладёт в пул; вызывается под замком `building`.
     async fn build(&self, profile: &Profile) -> Result<Arc<dyn Outbound>, ProtocolError> {
-        let id = OutboundId::from(profile.id.clone());
+        let outbound = self.create(profile).await?;
+        self.publish(profile, Arc::clone(&outbound));
+        Ok(outbound)
+    }
+
+    async fn create(&self, profile: &Profile) -> Result<Arc<dyn Outbound>, ProtocolError> {
         let ctx = BuildContext {
-            id: id.clone(),
+            id: profile.id.clone().into(),
             dialer: self.dpi.dialer(&self.dialer, profile.dpi_support()),
         };
-        tracing::debug!(%id, protocol = profile.outbound.protocol, "направление поднимается");
+        tracing::debug!(id = %ctx.id, protocol = profile.outbound.protocol, "направление поднимается");
 
         // Пакетный протокол приезжает в мосте и неотличим от обычного.
         let outbound: Arc<dyn Outbound> = if profile.outbound.protocol == OutboundId::DIRECT {
@@ -162,14 +217,18 @@ impl OutboundPool {
             factory.build(ctx, &profile.outbound.params).await?
         };
 
+        Ok(outbound)
+    }
+
+    fn publish(&self, profile: &Profile, outbound: Arc<dyn Outbound>) {
+        let id = OutboundId::from(profile.id.clone());
         tracing::info!(
             profile = %profile.id,
             protocol = profile.outbound.protocol,
             "направление поднято"
         );
         self.profiles.write().insert(id.clone(), profile.clone());
-        self.active.write().insert(id, Arc::clone(&outbound));
-        Ok(outbound)
+        self.active.write().insert(id, outbound);
     }
 
     /// Направление по идентификатору, если оно уже поднято.
@@ -203,13 +262,25 @@ impl OutboundPool {
 
     /// Закрывает направление профиля.
     pub async fn close(&self, id: &OutboundId) {
+        self.close_if(id, || true).await;
+    }
+
+    pub(crate) async fn close_if(&self, id: &OutboundId, can_close: impl FnOnce() -> bool) {
         if id.is_direct() {
             return;
         }
         // Ждёт идущую сборку: иначе пересозданное направление пережило бы отключение.
         let _guard = self.building.lock().await;
+        // Connect публикует Connecting перед чтением active. До удаления запись
+        // не должна попасть в начавшееся одновременно подключение.
+        let removed = {
+            let mut active = self.active.write();
+            if !can_close() {
+                return;
+            }
+            active.remove(id)
+        };
         self.profiles.write().remove(id);
-        let removed = self.active.write().remove(id);
         let Some(outbound) = removed else { return };
         match outbound.close().await {
             Ok(()) => tracing::debug!(%id, "направление закрыто"),
@@ -470,6 +541,7 @@ mod tests {
     struct Mortal {
         builds: AtomicUsize,
         alive: Arc<AtomicBool>,
+        fail_once: AtomicBool,
     }
 
     struct MortalOutbound {
@@ -489,9 +561,15 @@ mod tests {
         async fn build(
             &self,
             _ctx: BuildContext,
-            _params: &serde_json::Value,
+            params: &serde_json::Value,
         ) -> Result<Arc<dyn Outbound>, ProtocolError> {
             self.builds.fetch_add(1, Ordering::SeqCst);
+            if params["stall"] == true {
+                std::future::pending::<()>().await;
+            }
+            if self.fail_once.swap(false, Ordering::SeqCst) {
+                return Err(ProtocolError::Connect("сбой подключения".into()));
+            }
             self.alive.store(true, Ordering::SeqCst);
             Ok(Arc::new(MortalOutbound {
                 alive: Arc::clone(&self.alive),
@@ -534,9 +612,89 @@ mod tests {
         let mortal = Arc::new(Mortal {
             builds: AtomicUsize::new(0),
             alive: Arc::new(AtomicBool::new(true)),
+            fail_once: AtomicBool::new(false),
         });
         pool.registry.register(Arc::clone(&mortal) as _);
         (pool, mortal)
+    }
+
+    fn managed() -> Profile {
+        let mut profile = profile("mortal", json!({ "server": "first.example:443" }));
+        profile.subscription = Some("https-a".into());
+        profile
+    }
+
+    #[tokio::test]
+    async fn rotation_with_a_stable_id_replaces_the_live_outbound() {
+        let (pool, _) = mortal_pool();
+        let mut profile = managed();
+        let old = pool.get_or_connect(&profile).await.unwrap();
+        profile.outbound.params["server"] = json!("next.example:443");
+        let replaced = pool.replace_managed(&profile, false).await.unwrap();
+        assert!(replaced.is_some_and(|prior| Arc::ptr_eq(&old, &prior)));
+        let current = pool.get_or_connect(&profile).await.unwrap();
+        assert!(!Arc::ptr_eq(&old, &current));
+        profile.name = "Новое имя".into();
+        let unchanged = pool.replace_managed(&profile, false).await.unwrap();
+        assert!(unchanged.is_none());
+        let forced = pool.replace_managed(&profile, true).await.unwrap();
+        assert!(forced.is_some_and(|prior| Arc::ptr_eq(&current, &prior)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_and_failure_keep_the_original_and_allow_retry() {
+        let (pool, factory) = mortal_pool();
+        let mut profile = managed();
+        let old = pool.get_or_connect(&profile).await.unwrap();
+        profile.outbound.params = json!({ "stall": true });
+        let deadline = std::time::Duration::from_secs(5);
+        let attempt = pool.replace_managed(&profile, false);
+        assert!(tokio::time::timeout(deadline, attempt).await.is_err());
+        assert!(Arc::ptr_eq(&old, &pool.get(&old.id()).unwrap()));
+        profile.outbound.params = json!({ "server": "next.example:443" });
+        factory.fail_once.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            pool.replace_managed(&profile, false).await,
+            Err(ProtocolError::Connect(_))
+        ));
+        assert!(Arc::ptr_eq(&old, &pool.get(&old.id()).unwrap()));
+        let replaced = pool.replace_managed(&profile, false).await.unwrap();
+        assert!(replaced.is_some_and(|prior| Arc::ptr_eq(&old, &prior)));
+    }
+
+    #[tokio::test]
+    async fn forced_replacement_respects_subscription_ownership_and_rejects_direct() {
+        let (pool, _) = mortal_pool();
+        let mut profile = managed();
+        let old = pool.get_or_connect(&profile).await.unwrap();
+        for group in [None, Some(String::new()), Some("https-b".into())] {
+            profile.subscription = group;
+            let result = pool.replace_managed(&profile, true).await.unwrap();
+            assert!(result.is_none());
+        }
+        profile = managed();
+        profile.outbound = RawOutbound::new("direct", json!({}));
+        assert!(matches!(
+            pool.replace_managed(&profile, true).await,
+            Err(ProtocolError::InvalidConfig(_))
+        ));
+        assert!(Arc::ptr_eq(&old, &pool.get(&old.id()).unwrap()));
+    }
+
+    #[tokio::test]
+    async fn a_replacement_queued_after_disconnect_cannot_reopen_the_profile() {
+        let (pool, _) = mortal_pool();
+        let profile = managed();
+        let id = pool.get_or_connect(&profile).await.unwrap().id();
+        let guard = pool.building.lock().await;
+        let ((), replacement, ()) = tokio::join!(
+            biased;
+            pool.close(&id),
+            pool.replace_managed(&profile, true),
+            async { drop(guard) }
+        );
+        assert!(replacement.unwrap().is_none());
+        assert!(pool.get(&id).is_none());
     }
 
     #[tokio::test]

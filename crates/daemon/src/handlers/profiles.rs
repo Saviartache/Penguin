@@ -102,7 +102,7 @@ async fn probe_one(
 
     // Направление, поднятое ради замера, не копится в пуле
     if !was_pooled {
-        engine.outbounds().close(&id).await;
+        engine.release_probe(&profile.id).await;
     }
 
     match outcome {

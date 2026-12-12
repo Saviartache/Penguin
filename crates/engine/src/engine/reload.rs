@@ -94,7 +94,7 @@ impl PreparedReload<'_> {
         }
         let count = engine.router.rule_count();
         engine.outbounds.dpi.install(self.dpi);
-        engine.config.store(self.config);
+        engine.config.send_replace(self.config);
         let revoked = engine
             .flows
             .revise(|flow| engine.router.evaluate(flow).decision);

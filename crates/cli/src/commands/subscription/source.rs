@@ -63,7 +63,7 @@ pub(super) fn add(
 ) -> Result<SubscriptionBatch> {
     ensure!(settings.valid(), "некорректные настройки подписки");
     let entry = register(paths, &id, key)?;
-    let batch = download(id, &entry, settings, options, dns)?;
+    let batch = download(id, &entry, settings, options, dns, false)?;
     if matches!(entry, Entry::Https { .. }) {
         let _lock = lock_devices(paths)?;
         let mut store = load_devices(paths)?;
@@ -79,10 +79,11 @@ pub(super) fn download(
     settings: SubscriptionSettings,
     options: &Options<'_>,
     dns: &DnsConfig,
+    recovery: bool,
 ) -> Result<SubscriptionBatch> {
     ensure!(settings.valid(), "некорректные настройки подписки");
     let started = Instant::now();
-    let result = fetch(id, entry, settings, options, dns);
+    let result = fetch(id, entry, settings, options, dns, recovery);
     tracing::info!(
         stage = "subscription",
         elapsed_ms = started.elapsed().as_millis() as u64,
@@ -99,6 +100,7 @@ fn fetch(
     mut settings: SubscriptionSettings,
     options: &Options<'_>,
     dns: &DnsConfig,
+    recovery: bool,
 ) -> Result<SubscriptionBatch> {
     let (profiles, partial) = match entry {
         Entry::Amnezia { device, key } => {
@@ -119,7 +121,8 @@ fn fetch(
                 .then(penguin_platform::subscription_device)
                 .transpose()
                 .map_err(|_| anyhow::anyhow!("не удалось определить HWID компьютера"))?;
-            let resolver = super::dns::resolver(dns);
+            let resolver = super::dns::resolver(dns, recovery.then_some(id.as_str()));
+            let rules_dns = if recovery { None } else { resolver.clone() };
             let response = remote::fetch(
                 settings.user_agent.unwrap_or(*client),
                 url,
@@ -130,7 +133,7 @@ fn fetch(
                 }),
                 settings.hwid_cookie && settings.send_hwid,
                 settings.timeout_secs,
-                resolver.clone(),
+                resolver,
             )?;
             let (profiles, json) = feed::parse_with_format(&response.body, &id)?;
             settings.xray_json = json;
@@ -142,7 +145,10 @@ fn fetch(
                 "сборка не поддерживает конфигурацию VLESS Reality"
             );
             let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-            response.update_routing(&mut settings, now, resolver)?;
+            // Сторонние базы не получают временный маршрут к поставщику.
+            if !recovery || !settings.use_routing {
+                response.update_routing(&mut settings, now, rules_dns)?;
+            }
             if settings.title.is_empty() {
                 settings.title = response.title.unwrap_or_default();
             }

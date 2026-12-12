@@ -4,6 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub(super) use penguin_core::public_ip::public;
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
@@ -18,6 +19,9 @@ pub trait TunnelDns: Send + Sync {
 
     /// Запрашивает реальные адреса по имени без пути и ключа подписки.
     fn lookup(&self, host: &str, timeout: Duration) -> Vec<IpAddr>;
+
+    /// Подготавливает маршрут восстановления после проверки всех адресов HTTPS.
+    fn prepare_https(&self, _addresses: &[SocketAddr]) {}
 }
 
 #[derive(Clone)]
@@ -45,8 +49,13 @@ impl Resolver for PublicResolver {
                 other => other,
             })?;
         let remaining = timeout.after.saturating_sub(started.elapsed());
-        self.checked(uri, addresses, remaining)
-            .map_err(|error| ureq::Error::Other(Box::new(error)))
+        let checked = self
+            .checked(uri, addresses, remaining)
+            .map_err(|error| ureq::Error::Other(Box::new(error)))?;
+        if let Some(dns) = &self.0 {
+            dns.prepare_https(&checked);
+        }
+        Ok(checked)
     }
 }
 
@@ -97,32 +106,6 @@ impl PublicResolver {
             }
         }
         Ok(result)
-    }
-}
-
-pub(super) fn public(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
-        IpAddr::V4(v4) => {
-            let [a, b, c, _] = v4.octets();
-            !(a == 0
-                || a >= 224
-                || v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || v4.is_documentation()
-                || matches!(
-                    (a, b, c),
-                    (100, 64..=127, _) | (198, 18..=19, _) | (192, 0, 0) | (192, 88, 99)
-                ))
-        }
-        IpAddr::V6(v6) => {
-            let [a, b, ..] = v6.segments();
-            // Только глобальный unicast, кроме специальных сетей и 6to4.
-            (0x2000..=0x3fff).contains(&a)
-                && a != 0x2002
-                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
-                && !(a == 0x3fff && b < 0x1000)
-        }
     }
 }
 

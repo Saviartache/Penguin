@@ -24,6 +24,10 @@ const DIR_MODE: u32 = 0o751;
 
 const SOCKET_MODE: u32 = 0o660;
 
+pub(crate) fn peer_pid(stream: &Stream) -> Option<u32> {
+    stream.peer_cred().ok()?.pid()?.try_into().ok()
+}
+
 /// Принимающая сторона; убирает файл сокета при закрытии.
 pub struct Listener {
     inner: tokio::net::UnixListener,

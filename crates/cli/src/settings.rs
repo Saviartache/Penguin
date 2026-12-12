@@ -58,13 +58,18 @@ impl Settings {
 }
 
 fn exchange(request: Request) -> Result<Response> {
+    exchange_open(request, Duration::from_secs(10)).map(|(_, response)| response)
+}
+
+/// Возвращает также канал для операций, живущих до его закрытия.
+pub(crate) fn exchange_open(request: Request, timeout: Duration) -> Result<(Client, Response)> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let operation = request.name();
     tracing::info!(operation, "обращение к службе");
     let response = runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(timeout, async {
             let mut client = Client::connect_service().await?;
             let (version, build) = client.hello().await?;
             let expected = penguin_platform::build_stamp();
@@ -73,7 +78,8 @@ fn exchange(request: Request) -> Result<Response> {
                     "устаревшая сборка службы",
                 ));
             }
-            client.request(request).await
+            let response = client.request(request).await?;
+            Ok((client, response))
         })
         .await
     });

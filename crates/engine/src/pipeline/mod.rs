@@ -17,6 +17,7 @@
 
 pub mod copy;
 pub mod live;
+pub(crate) mod recovery;
 pub mod revocable;
 pub mod tcp;
 pub mod udp;
@@ -53,6 +54,7 @@ pub struct Pipeline {
     metrics: Arc<Metrics>,
     /// Живые соединения: после смены правил обрываются те, чьё решение изменилось.
     flows: Arc<LiveFlows>,
+    pub(crate) recovery: Arc<recovery::Recovery>,
     /// Искать ли владельца соединения (системный вызов на каждое).
     resolve_process: bool,
     /// Шина решений; в проверках её нет.
@@ -83,6 +85,7 @@ impl Pipeline {
             processes,
             metrics,
             flows: LiveFlows::new(),
+            recovery: Arc::default(),
             resolve_process: true,
             events: None,
         }
@@ -105,7 +108,17 @@ impl Pipeline {
         if let Some(dns) = &self.routing_dns {
             dns.resolve(&self.router, &mut flow).await;
         }
-        let verdict = self.router.resolve(&flow);
+        let mut verdict = self.router.resolve(&flow);
+        if request.network == penguin_core::network::Network::Tcp
+            && self.recovery.stalled()
+            && let ResolvedDecision::Tunnel(id) = &verdict.decision
+            && *id == self.router.active()
+            && let Some(target) = request.target.as_socket_addr()
+            && self.recovery.permits(request.source, target)
+        {
+            verdict.decision = ResolvedDecision::Direct;
+            return (flow, verdict);
+        }
         self.announce(&flow, &verdict);
         (flow, verdict)
     }
@@ -229,8 +242,10 @@ impl InboundHandler for Pipeline {
             .connect_tcp(target.as_ref().unwrap_or(&request.target))
             .await?;
         let id = Self::outbound_id(&verdict.decision);
+        let lease =
+            self.flows
+                .register_outbound(flow, verdict.decision, &outbound, &self.outbounds)?;
         let metered = Metered::new(stream, Arc::clone(&self.metrics), id);
-        let lease = self.flows.register(flow, verdict.decision);
         Ok(Box::new(RevocableStream::new(metered, lease)))
     }
 
@@ -256,10 +271,12 @@ impl InboundHandler for Pipeline {
         }
         let channel = outbound.bind_udp().await?;
         let id = Self::outbound_id(&verdict.decision);
-        let metered = MeteredDatagram::new(channel, Arc::clone(&self.metrics), &id);
         let pin =
             pinned_target(request, &flow, &verdict).map(|target| (request.target.clone(), target));
-        let lease = self.flows.register(flow, verdict.decision);
+        let lease =
+            self.flows
+                .register_outbound(flow, verdict.decision, &outbound, &self.outbounds)?;
+        let metered = MeteredDatagram::new(channel, Arc::clone(&self.metrics), &id);
         Ok(Box::new(
             RevocableDatagram::new(Box::new(metered), lease).with_pin(pin),
         ))
@@ -303,6 +320,39 @@ mod tests {
             sniffed: None,
             network: Network::Tcp,
         }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    #[tokio::test]
+    async fn recovery_routes_only_the_requesting_socket_and_respects_blocks() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = tokio::net::TcpStream::connect(server.local_addr().unwrap())
+            .await
+            .unwrap();
+        let _peer = server.accept().await.unwrap();
+        let mut flow = request("1.1.1.1:443");
+        flow.source = client.local_addr().unwrap();
+        let target = flow.target.as_socket_addr().unwrap();
+        let vpn = pipeline(TunnelMode::Tunnel).with_process_lookup(false);
+        vpn.recovery.set_stalled(true);
+        let register = |p: &Pipeline| {
+            p.recovery
+                .register(std::process::id(), vec![target])
+                .unwrap()
+        };
+        let original = ResolvedDecision::Tunnel(OutboundId::new("home"));
+        assert_eq!(vpn.route(&flow).await.1.decision, original);
+        let guard = register(&vpn);
+        assert_eq!(vpn.route(&flow).await.1.decision, ResolvedDecision::Direct);
+        let blocked = pipeline(TunnelMode::Block);
+        blocked.recovery.set_stalled(true);
+        let _block_guard = register(&blocked);
+        assert_eq!(
+            blocked.route(&flow).await.1.decision,
+            ResolvedDecision::Block
+        );
+        drop(guard);
+        assert_eq!(vpn.route(&flow).await.1.decision, original);
     }
 
     /// Запоминает, куда направление пыталось соединиться, и отказывает.
@@ -446,6 +496,33 @@ mod tests {
         assert!(matches!(opened, Err(ProtocolError::Unsupported("UDP"))));
     }
 
+    #[test]
+    fn rotation_revokes_only_the_old_instance_and_refuses_a_late_handshake() {
+        let pipeline = pipeline(TunnelMode::Tunnel);
+        let old: Arc<dyn Outbound> = Arc::new(TcpOnly);
+        let new: Arc<dyn Outbound> = Arc::new(TcpOnly);
+        let register = |outbound: &Arc<dyn Outbound>| {
+            pipeline.flows.register_outbound(
+                pipeline.context_of(&request("example.org:443")),
+                ResolvedDecision::Tunnel(outbound.id()),
+                outbound,
+                &pipeline.outbounds,
+            )
+        };
+        pipeline.outbounds.insert(Arc::clone(&old));
+        let before = register(&old).unwrap();
+        pipeline.outbounds.insert(Arc::clone(&new));
+        let after = register(&new).unwrap();
+        assert_eq!(pipeline.flows.revoke_tunnel(&old), 1);
+        assert!(before.revoked().is_cancelled());
+        assert!(!after.revoked().is_cancelled());
+        assert!(matches!(
+            register(&old),
+            Err(ProtocolError::Disconnected(_))
+        ));
+        assert_eq!(pipeline.flows.len(), 2);
+    }
+
     #[tokio::test]
     async fn context_carries_the_target() {
         let pipeline = pipeline(TunnelMode::Direct);
@@ -468,6 +545,7 @@ mod tests {
             processes: Arc::new(NoResolver),
             metrics: Metrics::new(),
             flows: LiveFlows::new(),
+            recovery: Arc::default(),
             resolve_process: false,
             events: None,
         };

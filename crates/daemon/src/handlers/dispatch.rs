@@ -140,13 +140,23 @@ impl Handler for DaemonHandler {
                 .await
             }
 
-            // Обрабатывается сервером
+            // Обрабатываются сервером. Без подтверждённого PID маршрут не выдаётся.
+            Request::SubscriptionRoute { .. } => Response::error("маршрут недоступен", false),
             Request::Subscribe => Response::Ok,
         }
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
+    }
+
+    fn subscription_route(
+        &self,
+        pid: u32,
+        id: &str,
+        targets: Vec<std::net::SocketAddr>,
+    ) -> Option<Box<dyn Send>> {
+        self.engine.subscription_route(pid, id, targets)
     }
 }
 

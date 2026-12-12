@@ -1,7 +1,9 @@
 //! Одна загрузка за раз. Результат применяется только к существующей группе.
 
 mod actions;
+mod automatic;
 mod editor;
+mod identity;
 mod persist;
 #[cfg(test)]
 mod tests;
@@ -14,10 +16,11 @@ use penguin_ipc::schema::LogLevel;
 
 use super::{commands, connection, profiles};
 use crate::app::message::{Message, ServersMessage};
-use crate::app::schedule::Change;
+use crate::app::schedule::{Change, Refresh};
 use crate::app::{App, State};
 
 pub(super) use actions::startup;
+pub(super) use automatic::{stalled, tick};
 pub(super) use editor::{close, open, remove, service_result, submit};
 pub(super) use persist::{forgotten, saved};
 
@@ -26,25 +29,6 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-
-pub(super) fn tick(app: &mut App) -> Task<Message> {
-    let state = app.state();
-    let servers = &state.servers;
-    if !state.connection.online
-        || state.connection.stopping
-        || state.connection.reload.is_some()
-        || state.writing.is_some()
-        || servers.subscription_locked()
-        || servers.importing_conf
-        || servers.editor.is_some()
-    {
-        return Task::none();
-    }
-    let Some(id) = servers.sync.next(&state.config, now(), Instant::now()) else {
-        return Task::none();
-    };
-    update(app, id)
 }
 
 fn exists(state: &State, id: &str) -> bool {
@@ -57,6 +41,10 @@ fn exists(state: &State, id: &str) -> bool {
 }
 
 pub(super) fn update(app: &mut App, id: String) -> Task<Message> {
+    update_with(app, id, Refresh::Regular)
+}
+
+fn update_with(app: &mut App, id: String, refresh: Refresh) -> Task<Message> {
     let state = app.state();
     if !exists(state, &id) {
         return Task::none();
@@ -67,7 +55,7 @@ pub(super) fn update(app: &mut App, id: String) -> Task<Message> {
         .get(&id)
         .cloned()
         .unwrap_or_default();
-    start(app, Some(id), String::new(), settings)
+    start(app, Some(id), String::new(), settings, refresh)
 }
 
 fn start(
@@ -75,6 +63,7 @@ fn start(
     id: Option<String>,
     key: String,
     settings: SubscriptionSettings,
+    refresh: Refresh,
 ) -> Task<Message> {
     if app.state().servers.subscription_busy || !commands::can_save(app) {
         return Task::none();
@@ -84,13 +73,15 @@ fn start(
     servers.subscription_busy = true;
     let sync = &mut servers.sync;
     if let Some(id) = &id {
-        sync.attempted.insert(id.clone(), Instant::now());
+        sync.begin(id, refresh, Instant::now());
     }
+    let recovery = matches!(refresh, Refresh::Recovery { .. })
+        && id.as_deref().is_some_and(|id| id.starts_with("https-"));
     sync.target = id.clone();
     sync.serial = sync.serial.wrapping_add(1);
     let serial = sync.serial;
     let (task, handle) = Task::perform(
-        crate::subscription::refresh(id, key, settings, &state.config.dns),
+        crate::subscription::refresh(id, key, settings, &state.config.dns, recovery),
         move |result| Message::Servers(ServersMessage::SubscriptionRefreshed(serial, result)),
     )
     .abortable();
@@ -110,8 +101,7 @@ pub(super) fn refreshed(
     }
     let target = sync.target.take();
     if let Some(id) = &target {
-        sync.opening.remove(id);
-        sync.attempted.insert(id.clone(), Instant::now());
+        sync.finished(id, Instant::now());
     }
     let strings = crate::i18n::s();
     let mut batch = match result {
@@ -131,33 +121,29 @@ pub(super) fn refreshed(
         return failed(app, strings.subscription_failed.into());
     }
     let count = batch.profiles.len();
-    retain_tunnel_profile(state, &mut batch);
+    identity::retain_tunnel_profile(state, &mut batch);
     let mut next = state.config.clone();
     next.merge_subscription(batch.profiles, batch.partial);
     next.refresh_subscription_settings(batch.id.clone(), batch.settings);
     if !persist::applicable(state, &next) {
         return failed(app, strings.subscription_in_use.into());
     }
+    let rotated = state
+        .connection
+        .tunnel
+        .profile()
+        .and_then(|id| state.config.profile(id).zip(next.profile(id)))
+        .is_some_and(|(old, new)| {
+            old.subscription.as_ref() == Some(&batch.id) && old.outbound != new.outbound
+        });
     state.servers.subscription_editor = None;
     state.servers.sync.pending = Some(Change::Refresh {
         id: batch.id,
         count,
+        rotated,
     });
     state.config = next;
     commands::save(app)
-}
-
-// Если поставщик убрал работающий сервер, он выпадет из группы при первой
-// полной синхронизации после отключения. Остальные серверы обновляем сразу.
-fn retain_tunnel_profile(state: &State, batch: &mut SubscriptionBatch) {
-    if !batch.partial
-        && let Some(id) = state.connection.tunnel.profile()
-        && let Some(profile) = state.config.profile(id)
-        && profile.subscription.as_ref() == Some(&batch.id)
-        && !batch.profiles.iter().any(|p| p.id == *id)
-    {
-        batch.profiles.push(profile.clone());
-    }
 }
 
 fn failed(app: &mut App, reason: String) -> Task<Message> {

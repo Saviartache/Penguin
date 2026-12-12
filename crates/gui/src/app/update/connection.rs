@@ -172,6 +172,9 @@ fn handle_event(app: &mut App, event: Event) -> Task<Message> {
             connection.online = true;
             return on_connect(app, &was, &tunnel);
         }
+        Event::SubscriptionStalled { profile } => {
+            return super::subscriptions::stalled(app, &profile);
+        }
         Event::Connectivity { offline } => {
             if connection.online && connection.internet_offline != offline {
                 connection.internet_offline = offline;

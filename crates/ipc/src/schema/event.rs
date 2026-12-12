@@ -2,6 +2,7 @@
 //!
 //! Своя копия, а не тип движка: канал лежит ниже движка, а формат провода меняется медленнее.
 
+use penguin_core::id::ProfileId;
 use penguin_core::state::TunnelState;
 use penguin_core::stats::{Throughput, Traffic};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,12 @@ pub enum Event {
     Connectivity {
         /// Две последовательные проверки подтвердили потерю доступа.
         offline: bool,
+    },
+
+    /// Через активный профиль подписки перестали приходить ответы.
+    SubscriptionStalled {
+        /// Профиль проверенного сеанса.
+        profile: ProfileId,
     },
 
     /// Очередной замер скорости.
@@ -93,6 +100,9 @@ mod tests {
                 state: TunnelState::Disconnected,
             },
             Event::Connectivity { offline: true },
+            Event::SubscriptionStalled {
+                profile: "de".into(),
+            },
             Event::Throughput {
                 rate: Throughput::default(),
                 total: Traffic::default(),

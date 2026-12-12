@@ -85,6 +85,14 @@ pub enum Request {
         #[serde(with = "super::hex")]
         data: Vec<u8>,
     },
+
+    /// Временный маршрут для обновления подписки. После ответа канал не принимает команд.
+    SubscriptionRoute {
+        /// Идентификатор подписки.
+        id: String,
+        /// Адреса и порты назначения для процесса, открывшего канал.
+        targets: Vec<std::net::SocketAddr>,
+    },
 }
 
 /// Наибольший кусок базы GeoIP: в hex он вдвое длиннее и обязан влезть в
@@ -99,7 +107,11 @@ impl Request {
     pub fn is_mutating(&self) -> bool {
         matches!(
             self,
-            Self::Connect { .. } | Self::Disconnect | Self::SetConfig { .. } | Self::Shutdown
+            Self::Connect { .. }
+                | Self::Disconnect
+                | Self::SetConfig { .. }
+                | Self::Shutdown
+                | Self::SubscriptionRoute { .. }
         )
     }
 
@@ -135,6 +147,7 @@ impl Request {
             Self::Shutdown => "shutdown",
             Self::PutGeoIp { .. } => "put_geoip",
             Self::PutI2pd { .. } => "put_i2pd",
+            Self::SubscriptionRoute { .. } => "subscription_route",
         }
     }
 }
@@ -158,6 +171,21 @@ mod tests {
         };
         assert!(explain.does_work());
         assert!(!explain.is_mutating());
+    }
+
+    #[test]
+    fn subscription_route_has_no_client_supplied_pid() {
+        let json = serde_json::json!({
+            "request": "subscription_route",
+            "id": "test",
+            "targets": ["192.0.2.1:443", "[2001:db8::1]:443"],
+        });
+        let mut with_pid = json.clone();
+        with_pid["pid"] = serde_json::json!(42);
+        let request: Request = serde_json::from_value(with_pid).expect("запрос маршрута");
+        assert_eq!(request.name(), "subscription_route");
+        assert!(request.is_mutating());
+        assert_eq!(serde_json::to_value(request).expect("запрос"), json);
     }
 
     #[test]

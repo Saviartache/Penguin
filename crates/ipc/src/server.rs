@@ -1,8 +1,9 @@
 //! Серверная сторона: приём соединений и диспетчеризация.
 //!
-//! Соединение — «запрос, ответ» либо, после [`Request::Subscribe`], только
-//! события; на проводе они неразличимы, режимы смешивать нельзя.
+//! После [`Request::Subscribe`] соединение передаёт только события, после
+//! [`Request::SubscriptionRoute`] лишь удерживает временный маршрут.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,6 +18,8 @@ use crate::schema::{Event, Request, Response};
 use crate::transport::Listener;
 
 mod connection;
+#[cfg(test)]
+mod subscription_tests;
 
 const MAX_CLIENTS: usize = 32;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -29,6 +32,17 @@ pub trait Handler: Send + Sync + 'static {
 
     /// Подписка на события для нового клиента.
     fn subscribe(&self) -> broadcast::Receiver<Event>;
+
+    /// Временный маршрут для обновления подписки. PID клиента удостоверяет ОС.
+    /// При отказе возвращает `None`, при успехе маршрут снимается с удалением объекта.
+    fn subscription_route(
+        &self,
+        _pid: u32,
+        _id: &str,
+        _targets: Vec<SocketAddr>,
+    ) -> Option<Box<dyn Send>> {
+        None
+    }
 }
 
 /// Сервер канала управления.
@@ -152,7 +166,7 @@ mod tests {
         }
     }
 
-    fn handler() -> (Arc<dyn Handler>, broadcast::Sender<Event>) {
+    pub(super) fn handler() -> (Arc<dyn Handler>, broadcast::Sender<Event>) {
         let (events, _) = broadcast::channel(16);
         (
             Arc::new(Echo {

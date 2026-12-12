@@ -10,6 +10,7 @@ pub mod id;
 pub mod identity;
 pub mod network;
 pub mod path;
+pub mod public_ip;
 pub mod state;
 pub mod stats;
 pub mod time;

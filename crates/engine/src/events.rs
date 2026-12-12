@@ -3,7 +3,7 @@
 //! Канал широковещательный и с потерями: отставший подписчик пропускает
 //! события, а не задерживает движок.
 
-use penguin_core::id::{OutboundId, RuleId};
+use penguin_core::id::{OutboundId, ProfileId, RuleId};
 use penguin_core::state::TunnelState;
 use penguin_core::stats::{Throughput, Traffic};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,12 @@ pub enum Event {
     State {
         /// Новое состояние.
         state: TunnelState,
+    },
+
+    /// Через профиль подписки дважды не прошла проверка обмена данными.
+    SubscriptionStalled {
+        /// Профиль проверенного сеанса.
+        profile: ProfileId,
     },
 
     /// Очередной замер скорости.

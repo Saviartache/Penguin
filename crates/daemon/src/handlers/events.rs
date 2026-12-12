@@ -35,6 +35,7 @@ pub(super) fn forward(bus: &EventBus, cancel: CancellationToken) -> broadcast::S
 fn translate(event: Inner) -> Option<Event> {
     Some(match event {
         Inner::State { state } => Event::State { state },
+        Inner::SubscriptionStalled { profile } => Event::SubscriptionStalled { profile },
         Inner::Throughput {
             rate,
             total,

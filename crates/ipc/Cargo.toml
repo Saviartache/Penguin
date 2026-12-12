@@ -30,9 +30,13 @@ windows = { workspace = true, features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
 
 [target.'cfg(unix)'.dependencies]
 # `fs` — chown каталога канала.
 nix = { workspace = true, features = ["user", "socket", "fs"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

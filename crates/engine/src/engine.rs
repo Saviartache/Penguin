@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 
-use arc_swap::ArcSwap;
 use penguin_config::RootConfig;
 use penguin_config::schema::profile::Profile;
 use penguin_core::id::{OutboundId, ProfileId};
@@ -15,7 +14,7 @@ use penguin_process::resolver::FlowOwnerResolver;
 use penguin_proto::dialer::Dialer;
 use penguin_router::engine::Router;
 use penguin_router::ruleset::CompileContext;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::direct::SystemDialer;
@@ -30,7 +29,12 @@ use crate::state::StateMachine;
 use crate::tunnel::TunnelSession;
 
 mod connectivity;
+pub(crate) mod health;
 mod reload;
+mod rotation;
+#[cfg(test)]
+#[cfg(feature = "vless")]
+mod rotation_tests;
 
 pub use reload::PreparedReload;
 
@@ -39,7 +43,7 @@ const METRICS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Движок клиента.
 pub struct Engine {
-    config: ArcSwap<RootConfig>,
+    config: watch::Sender<Arc<RootConfig>>,
     router: Arc<Router>,
     routing_dns: Arc<crate::routing::RoutingDns>,
     outbounds: Arc<OutboundPool>,
@@ -101,7 +105,7 @@ impl Engine {
 
         Ok(Arc::new(Self {
             routing_dns: Arc::new(crate::routing::RoutingDns::new(&config)),
-            config: ArcSwap::from_pointee(config),
+            config: watch::Sender::new(Arc::new(config)),
             router,
             outbounds,
             dialer,
@@ -148,9 +152,18 @@ impl Engine {
         &self.outbounds
     }
 
+    /// Замер задержки мог поднять направление одновременно с подключением.
+    pub async fn release_probe(&self, profile: &ProfileId) {
+        self.outbounds
+            .close_if(&profile.clone().into(), || {
+                self.state().profile() != Some(profile)
+            })
+            .await;
+    }
+
     /// Текущие настройки.
     pub fn config(&self) -> Arc<RootConfig> {
-        self.config.load_full()
+        Arc::clone(&self.config.borrow())
     }
 
     /// Каталог i2pd службы: исполняемый файл, данные, журнал.
@@ -299,6 +312,7 @@ impl Engine {
 
         match started {
             Ok(started) => {
+                self.watch_subscription(profile, started.recovery(), cancel.clone());
                 *session = Some(started);
                 self.state.connected(profile_id);
                 self.spawn_metrics_ticker(cancel);

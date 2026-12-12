@@ -9,14 +9,14 @@
 use std::ffi::c_void;
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::IntoRawHandle;
+use std::os::windows::io::{AsRawHandle, IntoRawHandle};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer, ServerOptions};
-use windows::Win32::Foundation::{FALSE, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{FALSE, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
@@ -24,6 +24,7 @@ use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_WRITE_DATA, SECURITY_IDENTIFICATION,
 };
+use windows::Win32::System::Pipes::GetNamedPipeClientProcessId;
 use windows::core::PCWSTR;
 
 use crate::error::{IpcError, IpcResult};
@@ -180,6 +181,16 @@ pub enum Stream {
     Server(NamedPipeServer),
     /// Открытое клиентом.
     Client(NamedPipeClient),
+}
+
+pub(crate) fn peer_pid(stream: &Stream) -> Option<u32> {
+    let Stream::Server(server) = stream else {
+        return None;
+    };
+    let mut pid = 0;
+    // SAFETY: принятый канал открыт весь вызов, pid указывает на локальную переменную.
+    unsafe { GetNamedPipeClientProcessId(HANDLE(server.as_raw_handle()), &mut pid) }.ok()?;
+    Some(pid)
 }
 
 impl AsyncRead for Stream {

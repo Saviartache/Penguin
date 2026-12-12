@@ -71,7 +71,7 @@ fn existing(
             None if matches!(entry, Entry::Https { .. }) => continue,
             None => Default::default(),
         };
-        match source::download(id, &entry, settings, options, &config.dns) {
+        match source::download(id, &entry, settings, options, &config.dns, false) {
             Ok(batch) => batches.push(batch),
             Err(error) => {
                 failed += 1;

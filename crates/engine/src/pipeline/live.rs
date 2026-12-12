@@ -3,13 +3,17 @@
 //! адресу, имени — по чему угодно, что смотрит маршрутизатор.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 
 use parking_lot::Mutex;
+use penguin_proto::error::ProtocolError;
+use penguin_proto::outbound::Outbound;
 use penguin_router::context::FlowContext;
 use penguin_router::decision::ResolvedDecision;
 use tokio_util::sync::CancellationToken;
+
+use crate::outbounds::OutboundPool;
 
 /// Живые соединения конвейера.
 #[derive(Debug, Default)]
@@ -22,6 +26,7 @@ pub struct LiveFlows {
 struct Flow {
     context: FlowContext,
     decision: ResolvedDecision,
+    tunnel: Option<Weak<dyn Outbound>>,
     revoked: CancellationToken,
 }
 
@@ -41,6 +46,34 @@ impl LiveFlows {
 
     /// Записывает соединение с решением, по которому оно открыто.
     pub fn register(self: &Arc<Self>, context: FlowContext, decision: ResolvedDecision) -> Lease {
+        self.track(context, decision, None)
+    }
+
+    pub(super) fn register_outbound(
+        self: &Arc<Self>,
+        context: FlowContext,
+        decision: ResolvedDecision,
+        outbound: &Arc<dyn Outbound>,
+        pool: &OutboundPool,
+    ) -> Result<Lease, ProtocolError> {
+        let ResolvedDecision::Tunnel(id) = &decision else {
+            return Ok(self.register(context, decision));
+        };
+        let id = id.clone();
+        let lease = self.track(context, decision, Some(Arc::downgrade(outbound)));
+        // Если ротация уже прошла, отказываем здесь. Если ещё нет, она увидит запись.
+        if pool.get(&id).is_some_and(|now| Arc::ptr_eq(&now, outbound)) {
+            return Ok(lease);
+        }
+        Err(ProtocolError::Disconnected("направление сменилось".into()))
+    }
+
+    fn track(
+        self: &Arc<Self>,
+        context: FlowContext,
+        decision: ResolvedDecision,
+        tunnel: Option<Weak<dyn Outbound>>,
+    ) -> Lease {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let revoked = CancellationToken::new();
         self.flows.lock().insert(
@@ -48,6 +81,7 @@ impl LiveFlows {
             Flow {
                 context,
                 decision,
+                tunnel,
                 revoked: revoked.clone(),
             },
         );
@@ -60,10 +94,19 @@ impl LiveFlows {
 
     /// Обрывает соединения, которым `decide` даёт другое решение; возвращает их число.
     pub fn revise(&self, decide: impl Fn(&FlowContext) -> ResolvedDecision) -> usize {
+        self.revoke(|flow| decide(&flow.context) != flow.decision)
+    }
+
+    pub(crate) fn revoke_tunnel(&self, old: &Arc<dyn Outbound>) -> usize {
+        let old = Arc::downgrade(old);
+        self.revoke(|flow| flow.tunnel.as_ref().is_some_and(|t| t.ptr_eq(&old)))
+    }
+
+    fn revoke(&self, should_revoke: impl Fn(&Flow) -> bool) -> usize {
         let flows = self.flows.lock();
         let mut revoked = 0;
         for flow in flows.values() {
-            if !flow.revoked.is_cancelled() && decide(&flow.context) != flow.decision {
+            if !flow.revoked.is_cancelled() && should_revoke(flow) {
                 flow.revoked.cancel();
                 revoked += 1;
             }

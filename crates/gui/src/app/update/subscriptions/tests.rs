@@ -214,6 +214,99 @@ fn full_batch(id: &str, keep_active: bool) -> SubscriptionBatch {
     }
 }
 
+fn connected() -> App {
+    let mut app = app();
+    let state = app.state_mut();
+    state.config.active_profile = Some("nl".into());
+    state.connection.set_tunnel(TunnelState::Connected {
+        profile: "de".into(),
+        uptime_secs: 300,
+    });
+    for settings in state.config.subscriptions.values_mut() {
+        settings.auto_update = true;
+        settings.updated_at = now() - 3500;
+    }
+    app
+}
+
+#[test]
+fn early_refresh_is_only_for_the_connected_auto_updating_group() {
+    let mut app = connected();
+    let tunnel = app.state().connection.tunnel.clone();
+    app.state_mut()
+        .connection
+        .set_tunnel(TunnelState::Disconnected);
+    assert_eq!(tick(&mut app).units(), 0);
+    app.state_mut().connection.set_tunnel(tunnel);
+    let settings = &mut app.state_mut().config.subscriptions;
+    settings.get_mut("https-a").unwrap().auto_update = false;
+    assert_eq!(tick(&mut app).units(), 0);
+    let settings = &mut app.state_mut().config.subscriptions;
+    settings.get_mut("https-a").unwrap().auto_update = true;
+    assert_eq!(tick(&mut app).units(), 1);
+    assert_eq!(app.state().servers.sync.target.as_deref(), Some("https-a"));
+    assert_eq!(tick(&mut app).units(), 0);
+}
+
+#[test]
+fn only_a_confirmed_change_of_the_running_outbound_cancels_the_hourly_check() {
+    let id = "https-a";
+    for (rotated, accepted) in [(true, true), (true, false), (false, true)] {
+        let mut app = connected();
+        let deadline = app.state().config.subscriptions[id].updated_at + 3600;
+        assert_eq!(tick(&mut app).units(), 1);
+        let mut batch = full_batch(id, true);
+        if rotated {
+            batch.profiles[1].outbound.params = serde_json::json!({"server": "vpn.example:443"});
+        }
+        let _ = refreshed(&mut app, 1, Ok(Box::new(batch)));
+        assert!(app.state().writing.is_some());
+        let _ = commands::saved(&mut app, accepted.then_some(()).ok_or("error".into()));
+        let state = app.state();
+        let due = state.servers.sync.active_due(
+            id,
+            &state.config.subscriptions[id],
+            deadline,
+            Instant::now(),
+        );
+        assert_eq!(due.is_none(), rotated && accepted);
+    }
+}
+
+#[test]
+fn stalled_events_require_the_same_live_auto_updated_profile_and_ignore_duplicates() {
+    use penguin_ipc::schema::Event;
+
+    use crate::app::message::IpcMessage;
+
+    let mut app = connected();
+    let stalled = |app: &mut App, id: &str| {
+        let event = Event::SubscriptionStalled { profile: id.into() };
+        app.update(Message::Ipc(IpcMessage::Event(Box::new(event))))
+            .units()
+    };
+    let config = &mut app.state_mut().config;
+    config.subscriptions.get_mut("https-a").unwrap().updated_at = now();
+    config.subscriptions.get_mut("https-b").unwrap().updated_at = now();
+    assert_eq!(stalled(&mut app, "nl"), 0);
+    app.state_mut().connection.internet_offline = true;
+    assert_eq!(stalled(&mut app, "de"), 0);
+    app.state_mut().connection.internet_offline = false;
+    let _ = open(&mut app, None);
+    assert_eq!(stalled(&mut app, "de"), 0);
+    let _ = close(&mut app);
+    let settings = &mut app.state_mut().config.subscriptions;
+    settings.get_mut("https-a").unwrap().auto_update = false;
+    assert_eq!(stalled(&mut app, "de"), 0);
+    let settings = &mut app.state_mut().config.subscriptions;
+    settings.get_mut("https-a").unwrap().auto_update = true;
+    assert_eq!(stalled(&mut app, "de"), 1);
+    assert_eq!(app.state().servers.sync.target.as_deref(), Some("https-a"));
+    assert_eq!(stalled(&mut app, "de"), 0);
+    let _ = refreshed(&mut app, 1, Err("offline".into()));
+    assert_eq!(stalled(&mut app, "de"), 0);
+}
+
 #[test]
 fn a_refresh_keeps_the_local_rule_order() {
     let mut app = app();
@@ -226,6 +319,32 @@ fn a_refresh_keeps_the_local_rule_order() {
     batch.settings.use_routing = true;
     let _ = refreshed(&mut app, 1, Ok(Box::new(batch)));
     assert!(app.state().saved.subscriptions[id].rules_before_manual);
+}
+
+#[test]
+fn a_renamed_https_server_keeps_its_id_when_the_endpoint_later_rotates() {
+    let mut app = connected();
+    let id = "https-a";
+    let old = &mut app.state_mut().config.profiles[0];
+    old.country = Some("DE".into());
+    old.outbound.params = serde_json::json!({"server": "de.example:443"});
+    for (serial, address) in [(1, "de.example:443"), (2, "fresh.example:443")] {
+        let mut batch = full_batch(id, false);
+        let mut renamed = profile("renamed", id);
+        renamed.country = Some("DE".into());
+        renamed.outbound.params = serde_json::json!({"server": address});
+        batch.profiles.push(renamed);
+        let _ = update(&mut app, id.into());
+        let _ = refreshed(&mut app, serial, Ok(Box::new(batch)));
+        assert!(app.state().writing.is_some());
+        let _ = commands::saved(&mut app, Ok(()));
+        let config = &app.state().saved;
+        let running = config.profile(&"de".into()).unwrap();
+        assert_eq!(running.name, "renamed");
+        assert_eq!(running.outbound.params["server"], address);
+        assert!(config.profile(&"renamed".into()).is_none());
+        assert_eq!(config.active().unwrap().id.as_str(), "nl");
+    }
 }
 
 #[test]

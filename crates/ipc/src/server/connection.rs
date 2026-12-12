@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use tokio::io::AsyncReadExt;
 use tokio::sync::broadcast;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
@@ -11,9 +12,10 @@ use super::Handler;
 use crate::error::{IpcError, IpcResult};
 use crate::schema::{Event, Request, Response};
 use crate::transport::Stream;
-use crate::{auth, codec};
+use crate::{auth, codec, transport};
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
+const ROUTE_TIMEOUT: Duration = Duration::from_secs(65);
 
 pub(super) async fn serve(
     mut stream: Stream,
@@ -38,19 +40,48 @@ pub(super) async fn serve(
 
         let operation = request.name();
         let started = request.is_mutating().then(Instant::now);
-        let response = handler.handle(request).await;
-        if let Some(started) = started {
-            tracing::info!(
-                operation,
-                success = !response.is_error(),
-                elapsed_ms = started.elapsed().as_millis() as u64,
-                "выполнена команда IPC"
-            );
+        if let Request::SubscriptionRoute { id, targets } = request {
+            let route = transport::peer_pid(&stream)
+                .filter(|&pid| pid != 0)
+                .and_then(|pid| handler.subscription_route(pid, &id, targets));
+            log_command(operation, started, route.is_some());
+            let Some(_guard) = route else {
+                let denied = Response::error("маршрут обновления подписки недоступен", false);
+                return send(&mut stream, &denied).await;
+            };
+            return hold_route(&mut stream, cancel).await;
         }
+
+        let response = handler.handle(request).await;
+        log_command(operation, started, !response.is_error());
         send(&mut stream, &response).await?;
     }
 
     Ok(())
+}
+
+fn log_command(operation: &str, started: Option<Instant>, success: bool) {
+    if let Some(started) = started {
+        tracing::info!(
+            operation,
+            success,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "выполнена команда IPC"
+        );
+    }
+}
+
+async fn hold_route(stream: &mut Stream, cancel: CancellationToken) -> IpcResult<()> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Ok(()),
+        () = tokio::time::sleep(ROUTE_TIMEOUT) => Ok(()),
+        result = async {
+            send(stream, &Response::Ok).await?;
+            // И закрытие канала, и первый лишний байт снимают маршрут.
+            stream.read(&mut [0]).await.map(|_| ()).map_err(IpcError::Io)
+        } => result,
+    }
 }
 
 async fn receive(stream: &mut Stream, first: bool) -> IpcResult<Request> {

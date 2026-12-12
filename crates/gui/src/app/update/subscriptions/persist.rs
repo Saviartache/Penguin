@@ -57,7 +57,10 @@ pub(in crate::app::update) fn saved(app: &mut App, ok: bool) -> Task<Message> {
         servers.probe.cancel();
     }
     match change {
-        Change::Refresh { id, count } => {
+        Change::Refresh { id, count, rotated } => {
+            if rotated {
+                servers.sync.rotated(&id);
+            }
             let message = format!("{}: {count}", crate::i18n::s().subscription_updated);
             state.connection.push_log(LogLevel::Info, message);
             let notify = state
@@ -75,9 +78,7 @@ pub(in crate::app::update) fn saved(app: &mut App, ok: bool) -> Task<Message> {
         Change::Remove(id) => {
             servers.collapsed.remove(&id);
             state.split_tunnel.collapsed.remove(&id);
-            servers.sync.attempted.remove(&id);
-            servers.sync.opening.remove(&id);
-            servers.sync.ping.remove(&id);
+            servers.sync.forget(&id);
             servers.subscription_busy = true;
             servers.sync.forgetting = true;
             Task::perform(crate::subscription::forget(id), |result| {
