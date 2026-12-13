@@ -56,7 +56,7 @@ const DASH: char = '─';
 /// Длина заполнителя в знаках: с запасом больше любого окна, режется контейнером.
 const FILLER: usize = 240;
 
-/// За сколько поток набирается по ячейкам.
+/// Время плавного появления лент трафика.
 const STREAM_REVEAL: Duration = Duration::from_secs(2);
 
 /// Насколько зазор под потоком шире зазора над ним (подобрано на экране).
@@ -280,13 +280,13 @@ fn duo<'a, Message: Clone + 'a>(
     line.push_auto(value).gap(CELL).build()
 }
 
-/// Поток данных во всю оставшуюся высоту — `BitStream` кита.
+/// Ленты трафика занимают свободную высоту консоли.
 ///
 /// Снизу отступ шире на [`STREAM_SKEW`]: иначе зазор под потоком выходит меньше верхнего.
 fn stream<'a, Message: 'a>(load: f32) -> Element<'a, Message> {
     container(
         BitStream::new(load)
-            .bytes()
+            .ribbons()
             .reveal(STREAM_REVEAL)
             .w(Size::FILL)
             .h(Size::FILL),

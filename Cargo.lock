@@ -4801,7 +4801,7 @@ dependencies = [
 
 [[package]]
 name = "rust-ui-kit"
-version = "0.20.0"
+version = "0.25.0"
 dependencies = [
  "gtk",
  "iced",
