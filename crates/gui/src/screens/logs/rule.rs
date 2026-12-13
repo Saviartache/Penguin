@@ -56,14 +56,16 @@ pub fn view<'a>(state: &'a State, window: &'a FlowRule) -> Element<'a, Message> 
         .gap(gap::SM)
         .build();
 
-    let form = Flex::col()
+    let mut form = Flex::col()
         .push_auto(connection(state, window))
         .push_auto(table::divider(palette))
         .push_auto(grid)
-        .gap(gap::MD)
-        .build();
+        .gap(gap::MD);
+    if state.dirty {
+        form = form.push_auto(text(strings.save_all_rules).size(type_scale::BODY));
+    }
 
-    let mut modal = Modal::new(form)
+    let mut modal = Modal::new(form.build())
         .title(strings.flow_rule)
         .max_width(WIDTH)
         .on_close(Message::Logs(LogsMessage::RuleClosed))
@@ -79,18 +81,7 @@ fn connection<'a>(state: &'a State, window: &'a FlowRule) -> Element<'a, Message
     let strings = crate::i18n::s();
     let flow = &window.flow;
     let who = flow.process.as_deref().unwrap_or("?");
-    let reason = flow
-        .rule
-        .as_ref()
-        .and_then(|id| {
-            state
-                .config
-                .routing
-                .rules
-                .iter()
-                .find(|rule| &rule.id == id)
-        })
-        .map_or(strings.rest, |rule| rule.name.as_str());
+    let reason = decision_label(state, flow.rule.as_deref());
 
     // Без стрелки: её нет в шрифте, и запасной знак налезал на адрес.
     let route = Flex::row()
@@ -113,6 +104,26 @@ fn connection<'a>(state: &'a State, window: &'a FlowRule) -> Element<'a, Message
         ))
         .gap(gap::XS)
         .build()
+}
+
+fn decision_label<'a>(state: &'a State, id: Option<&'a str>) -> &'a str {
+    let Some(id) = id else {
+        return crate::i18n::s().rest;
+    };
+    if let Some(rule) = state.saved.routing.rules.iter().find(|r| r.id == id) {
+        return if rule.name.is_empty() { id } else { &rule.name };
+    }
+    if let Some((_, index)) = id
+        .strip_prefix("subscription/")
+        .and_then(|s| s.rsplit_once('/'))
+    {
+        return if index == "default" {
+            crate::i18n::s().rest
+        } else {
+            crate::i18n::s().provider_rules
+        };
+    }
+    id
 }
 
 /// Строка сетки: подпись в колонке слева, выбор справа.
@@ -223,10 +234,22 @@ fn target<'a>(window: &FlowRule, groups: &[(usize, &str, Action)]) -> Element<'a
         .find(|choice| choice.target == window.target)
         .cloned();
 
-    Select::new(choices, chosen, |picked: Choice| {
+    let selector = Select::new(choices, chosen, |picked: Choice| {
         Message::Logs(LogsMessage::TargetSelected(picked.target))
     })
-    .view()
+    .view();
+    if window.target.is_some() {
+        return selector;
+    }
+    Flex::row()
+        .push(selector)
+        .push_auto(
+            Checkbox::new(strings.pin_rule, window.pinned)
+                .on_toggle(|on| Message::Logs(LogsMessage::PinNewRule(on))),
+        )
+        .align(Alignment::Center)
+        .gap(gap::SM)
+        .build()
 }
 
 /// Куда отправить: три кнопки, выбранная — акцентом.
@@ -259,6 +282,22 @@ mod tests {
             decision: "proxy[hysteria]".to_owned(),
             rule: None,
         })
+    }
+
+    #[test]
+    fn provider_category_is_distinct_from_unmatched_traffic() {
+        let state = State::default();
+        let t = crate::i18n::s();
+        assert_eq!(
+            decision_label(&state, Some("subscription/a/2")),
+            t.provider_rules
+        );
+        assert_eq!(
+            decision_label(&state, Some("subscription/a/default")),
+            t.rest
+        );
+        assert_eq!(decision_label(&state, None), t.rest);
+        assert_eq!(decision_label(&state, Some("removed")), "removed");
     }
 
     #[test]

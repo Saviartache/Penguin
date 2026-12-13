@@ -147,6 +147,16 @@ pub struct Strings {
     pub subscription_use_rules: &'static str,
     /// Группа правил пользователя.
     pub manual_rules: &'static str,
+    /// Правила перед всеми группами.
+    pub pinned_rules: &'static str,
+    /// Закрепить исключение перед всеми группами.
+    pub pin_rule: &'static str,
+    /// Вернуть правило в личные.
+    pub unpin_rule: &'static str,
+    /// Применить маршрут подписки для оставшегося трафика.
+    pub provider_default: &'static str,
+    /// Проверка в службе не учитывает черновик.
+    pub probe_saved: &'static str,
     /// Поднять группу на одну позицию.
     pub move_up: &'static str,
     /// Опустить группу на одну позицию.
@@ -577,6 +587,8 @@ pub struct Strings {
     pub add: &'static str,
     /// Строка журнала после добавления.
     pub added_to_group: &'static str,
+    /// Предупреждение о применении черновика при сохранении из журнала.
+    pub save_all_rules: &'static str,
 
     // --- журнал ---
     /// Метка ошибки.
@@ -782,6 +794,11 @@ mod tests {
                 table.subscription_routing,
                 table.subscription_use_rules,
                 table.manual_rules,
+                table.pinned_rules,
+                table.pin_rule,
+                table.unpin_rule,
+                table.provider_default,
+                table.probe_saved,
                 table.move_up,
                 table.move_down,
                 table.after_all_rules,
@@ -985,6 +1002,7 @@ mod tests {
                 table.new_group,
                 table.add,
                 table.added_to_group,
+                table.save_all_rules,
                 table.level_error,
                 table.level_warning,
                 table.on,

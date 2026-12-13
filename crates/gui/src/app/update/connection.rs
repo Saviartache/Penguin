@@ -1,6 +1,7 @@
 //! Подключение, отключение, смена профиля.
 
 use iced::Task;
+use penguin_config::schema::rule::RuleConfig;
 use penguin_core::id::ProfileId;
 use penguin_core::state::TunnelState;
 use penguin_ipc::schema::{Event, LogLevel, Request, Response};
@@ -16,7 +17,7 @@ use crate::screens::compact::menu;
 pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
     if matches!(
         message,
-        IpcMessage::Response(_) | IpcMessage::ConnectFailed(..)
+        IpcMessage::Response(_) | IpcMessage::ConnectFailed(..) | IpcMessage::RuleExplanation(..)
     ) {
         let pending = &mut app.state_mut().connection.pending_requests;
         *pending = pending.saturating_sub(1);
@@ -59,6 +60,12 @@ pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
             ])
         }
         IpcMessage::Response(response) => handle_response(app, *response),
+        IpcMessage::RuleExplanation(serial, result) => {
+            if app.state().split_tunnel.probe_serial != serial {
+                return Task::none();
+            }
+            handle_response(app, Response::Explanation(result))
+        }
         IpcMessage::ProbeResponse(serial, response) => queued_probe(app, serial, *response),
         IpcMessage::Event(event) => handle_event(app, *event),
         IpcMessage::Disconnected(reason) => {
@@ -106,7 +113,8 @@ fn handle_response(app: &mut App, response: Response) -> Task<Message> {
             return on_connect(app, &was, &status.state);
         }
         Response::Config(_) if state.writing.is_some() => {}
-        Response::Config(config) => {
+        Response::Config(mut config) => {
+            config.routing.rules.sort_by_key(RuleConfig::order_key);
             let language = config.app.language;
             let pending = state.dirty && state.config.routing != config.routing;
             if pending {
@@ -618,6 +626,31 @@ mod tests {
 
         let _ = handle_response(&mut app, Response::Config(Box::default()));
         assert!(!app.state().dirty);
+    }
+
+    #[test]
+    fn config_response_shows_effective_order_and_preserves_ties() {
+        let mut app = app();
+        let mut config = penguin_config::RootConfig::default();
+        config.routing.rules = serde_json::from_value(serde_json::json!([
+            {"id":"last", "priority":4, "when":{"dest_port":[80]}, "action":"direct"},
+            {"id":"b", "priority":-2, "when":{"dest_port":[80]}, "action":"direct"},
+            {"id":"p", "pinned":true, "priority":10, "when":{"dest_port":[80]}, "action":"block"},
+            {"id":"a", "priority":-2, "when":{"dest_port":[80]}, "action":"block"}
+        ]))
+        .unwrap();
+        let _ = handle_response(&mut app, Response::Config(Box::new(config)));
+        let state = app.state();
+        let ids: Vec<_> = state
+            .config
+            .routing
+            .rules
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(ids, ["p", "b", "a", "last"]);
+        assert_eq!(state.saved.routing, state.config.routing);
+        assert!(!state.dirty);
     }
 
     #[test]

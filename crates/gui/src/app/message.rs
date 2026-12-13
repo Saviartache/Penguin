@@ -95,6 +95,8 @@ pub enum LogsMessage {
     CatchApp(bool),
     /// Действие новой группы.
     ActionSelected(DraftAction),
+    /// Создать закреплённое правило по соединению.
+    PinNewRule(bool),
     /// Куда вписать: группа или `None` — новая.
     TargetSelected(Option<usize>),
     /// Добавить и сохранить.
@@ -189,6 +191,8 @@ pub enum IpcMessage {
     },
     /// Демон ответил.
     Response(Box<Response>),
+    /// Решение для конкретной проверки правил в окне.
+    RuleExplanation(u64, Box<penguin_ipc::schema::Explanation>),
     /// Ответ очереди замеров, которая ведёт свой учёт отмены и завершения.
     ProbeResponse(u64, Box<Response>),
     /// Пришло событие.
@@ -349,6 +353,24 @@ pub enum SplitTunnelMessage {
     SearchChanged(String),
     /// Свернуть или раскрыть личные правила.
     ManualGroupToggled,
+    /// Свернуть или раскрыть закреплённые правила.
+    PinnedGroupToggled,
+    /// Закрепить правило перед всеми группами или вернуть его в личные.
+    RulePinned {
+        /// Индекс в полном списке.
+        index: usize,
+        /// Идентификатор для проверки актуальности позиции.
+        id: String,
+        /// Новое состояние закрепления.
+        pinned: bool,
+    },
+    /// Выбор маршрута для оставшегося трафика активной подписки.
+    FallbackSelected {
+        /// Подписка на момент открытия списка.
+        subscription: String,
+        /// Без явного выбора действует настройка поставщика.
+        mode: Option<TunnelMode>,
+    },
     /// Переместить личные правила через соседнюю подписку.
     ManualGroupMoved {
         /// Идентификатор соседней группы на момент нажатия.
@@ -387,7 +409,7 @@ pub enum SplitTunnelMessage {
     ProbeDestinationChanged(String),
     /// Изменено приложение для проверки.
     ProbeProcessChanged(String),
-    /// Запущена проверка; ответ приходит как [`IpcMessage::Response`].
+    /// Запущена проверка; решение приходит как [`IpcMessage::RuleExplanation`].
     ProbeRequested,
     /// Открыть окно группы: новой или правила с этим номером.
     EditorOpened(Option<usize>),
@@ -413,6 +435,8 @@ pub enum SplitTunnelMessage {
     DraftValueRemoved(String),
     /// Выбрано действие группы.
     DraftActionSelected(DraftAction),
+    /// Закрепить новое правило перед всеми группами.
+    PinNewRule(bool),
     /// Выбран вид трафика группы; `None` — любой.
     DraftNetworkSelected(Option<Network>),
     /// Группа добавлена в список или заменила прежнюю.

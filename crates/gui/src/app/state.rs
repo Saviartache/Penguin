@@ -343,6 +343,8 @@ pub struct SplitTunnelState {
     pub collapsed: std::collections::BTreeSet<String>,
     /// Личные правила сворачиваются независимо от подписок.
     pub manual_collapsed: bool,
+    /// Закреплённые правила сворачиваются отдельно от остальных личных.
+    pub pinned_collapsed: bool,
     /// Черновик правила в модальном окне; `None` — закрыто.
     pub editor: Option<RuleDraft>,
     /// Открыто окно проверки; поля проверки переживают закрытие.
@@ -351,6 +353,8 @@ pub struct SplitTunnelState {
     pub probe_destination: String,
     /// Приложение для проверки.
     pub probe_process: String,
+    /// Номер проверки меняется и при правке полей до следующего запроса.
+    pub(super) probe_serial: u64,
     /// Ответ проверки.
     pub probe_result: Option<Explanation>,
     /// Запущенные приложения — для выбора.

@@ -102,6 +102,8 @@ pub struct FlowRule {
     pub width: usize,
     /// Ловить приложение.
     pub catch_app: bool,
+    /// Закрепить новую группу перед всеми остальными правилами.
+    pub pinned: bool,
     /// Действие новой группы.
     pub action: Action,
     /// Куда вписать: номер группы в наборе; `None` — новая группа.
@@ -121,6 +123,7 @@ impl FlowRule {
             catch_host: true,
             width: 0,
             catch_app: false,
+            pinned: false,
             action,
             target: None,
         }
@@ -166,6 +169,7 @@ impl FlowRule {
             }
             None => Draft {
                 name: self.name(),
+                pinned: self.pinned,
                 action: self.action,
                 ..Draft::default()
             },

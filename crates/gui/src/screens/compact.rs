@@ -143,7 +143,7 @@ fn details(state: &State, profile: &Profile) -> [Line; menu::ROWS] {
         pair(strings.latency, latency(state, &profile.id)),
         pair(
             strings.mode,
-            crate::i18n::mode_label(state.config.routing.mode).to_owned(),
+            crate::i18n::mode_label(state.effective_mode()).to_owned(),
         ),
         pair(strings.rules, state.config.routing.rules.len().to_string()),
     ]

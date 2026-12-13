@@ -10,7 +10,7 @@
 //! а спрятанную группу ищут и не находят.
 
 use iced::widget::{Id, button, mouse_area};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Padding};
 use penguin_config::schema::rule::RuleConfig;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
 use uikit::tokens::ink;
@@ -25,6 +25,7 @@ use crate::screens::table::{
 };
 use crate::ui;
 
+mod fallback;
 mod manual;
 mod providers;
 
@@ -35,6 +36,9 @@ const NAME_WIDTH: usize = 26;
 
 /// Самая длинная подпись маршрута — «through the tunnel».
 const ACTION_WIDTH: usize = 18;
+
+/// Кнопка закрепления за столбцом маршрута.
+const PIN_WIDTH: f32 = 88.0;
 
 /// Зазор между столбцами в знаках: в один знак соседние столбцы читаются
 /// одной фразой.
@@ -148,8 +152,18 @@ fn head(state: &State) -> Element<'_, Message> {
         glyphs(lpad(strings.action, ACTION_WIDTH), dim),
     );
 
-    iced::widget::container(titles)
-        .padding(ROW_PADDING)
+    without_pin(
+        iced::widget::container(titles)
+            .padding(ROW_PADDING)
+            .width(Length::Fill)
+            .into(),
+    )
+}
+
+/// У заголовка и правил провайдера маршрут на одной вертикали с личными.
+fn without_pin<'a, M: 'a>(line: Element<'a, M>) -> Element<'a, M> {
+    iced::widget::container(line)
+        .padding(Padding::ZERO.right(PIN_WIDTH))
         .width(Length::Fill)
         .into()
 }
@@ -157,9 +171,11 @@ fn head(state: &State) -> Element<'_, Message> {
 /// Прокручиваемое тело таблицы.
 fn rows(state: &State) -> Element<'_, Message> {
     let mut shown = Vec::new();
+    manual::append(state, true, &mut shown);
     providers::append(state, true, &mut shown);
-    manual::append(state, &mut shown);
+    manual::append(state, false, &mut shown);
     providers::append(state, false, &mut shown);
+    fallback::append(state, &mut shown);
     if shown.is_empty() {
         let t = crate::i18n::s();
         let reason = if state.split_tunnel.search.trim().is_empty() {
@@ -188,10 +204,7 @@ pub fn found(rule: &RuleConfig, query: &str) -> bool {
     table::matches(query, &fields)
 }
 
-/// Строка группы, всё — мышью: щелчок включает и выключает, двойной открывает
-/// правку, удержание тащит, правая кнопка удаляет. Правило, написанное в файле
-/// руками, форма не откроет.
-fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, Message> {
+fn rule_cells<'a>(state: &State, rule: &'a RuleConfig) -> Element<'a, Message> {
     let palette = &state.palette;
     let action = describe_action(&rule.action);
 
@@ -218,7 +231,7 @@ fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, 
         )
     });
 
-    let cells = columns(
+    columns(
         glyphs(cell(name, NAME_WIDTH), name_ink),
         glyphs(describe_condition(&rule.when), condition_ink),
         off,
@@ -226,12 +239,15 @@ fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, 
             lpad(&table::clip(&action, ACTION_WIDTH), ACTION_WIDTH),
             action_ink,
         ),
-    );
+    )
+}
 
+/// Закрепление стоит за пределами области перетаскивания и удаления.
+fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, Message> {
     // Без `on_press`: нажатие ловит зона перетаскивания вокруг, кнопка его съела бы.
     // Волна помечает включённое и взятое.
     let held = state.split_tunnel.dragging == Some(index);
-    let line = button(cells)
+    let line = button(rule_cells(state, rule))
         .width(Length::Fill)
         .height(px(ROW_HEIGHT))
         .padding(ROW_PADDING)
@@ -249,9 +265,26 @@ fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, 
         )));
     }
 
-    mouse_area(zone.build())
-        .on_right_press(Message::SplitTunnel(SplitTunnelMessage::RuleRemoved(index)))
-        .into()
+    let body = mouse_area(zone.build())
+        .on_right_press(Message::SplitTunnel(SplitTunnelMessage::RuleRemoved(index)));
+    let t = crate::i18n::s();
+    let label = if rule.pinned {
+        t.unpin_rule
+    } else {
+        t.pin_rule
+    };
+    let pin = Message::SplitTunnel(SplitTunnelMessage::RulePinned {
+        index,
+        id: rule.id.clone(),
+        pinned: !rule.pinned,
+    });
+    Flex::row()
+        .w(Size::FILL)
+        .push(body)
+        .push_auto(table::action(label, PIN_WIDTH, pin))
+        .gap(gap::NONE)
+        .align(Alignment::Center)
+        .build()
 }
 
 /// Ряд ячеек — общий для шапки и строк, чтобы столбцы не разъезжались.

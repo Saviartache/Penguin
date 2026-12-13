@@ -20,6 +20,7 @@ use crate::forms::rule;
 use crate::screens::rules::list;
 
 mod groups;
+mod priority;
 
 /// Предел между щелчками двойного: системный по умолчанию на macOS и Windows — около 0,5 с.
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
@@ -53,12 +54,24 @@ pub fn handle(app: &mut App, message: SplitTunnelMessage) -> Task<Message> {
             }
             Task::none()
         }
-        SplitTunnelMessage::ManualGroupToggled => {
+        SplitTunnelMessage::ManualGroupToggled | SplitTunnelMessage::PinnedGroupToggled => {
             let split = &mut app.state_mut().split_tunnel;
             if split.search.trim().is_empty() {
-                split.manual_collapsed = !split.manual_collapsed;
+                let folded = if matches!(message, SplitTunnelMessage::PinnedGroupToggled) {
+                    &mut split.pinned_collapsed
+                } else {
+                    &mut split.manual_collapsed
+                };
+                *folded = !*folded;
             }
             Task::none()
+        }
+        SplitTunnelMessage::RulePinned { index, id, pinned } => {
+            priority::pin(app.state_mut(), index, &id, pinned);
+            Task::none()
+        }
+        SplitTunnelMessage::FallbackSelected { subscription, mode } => {
+            groups::set_fallback(app, &subscription, mode)
         }
         SplitTunnelMessage::ManualGroupMoved {
             subscription,
@@ -99,20 +112,22 @@ pub fn handle(app: &mut App, message: SplitTunnelMessage) -> Task<Message> {
             }
             Task::none()
         }
-        SplitTunnelMessage::ProbeOpened => {
-            app.state_mut().split_tunnel.probe_open = true;
-            Task::none()
-        }
-        SplitTunnelMessage::ProbeClosed => {
-            app.state_mut().split_tunnel.probe_open = false;
+        SplitTunnelMessage::ProbeOpened | SplitTunnelMessage::ProbeClosed => {
+            let split = &mut app.state_mut().split_tunnel;
+            split.probe_open = matches!(message, SplitTunnelMessage::ProbeOpened);
+            invalidate_probe(split);
             Task::none()
         }
         SplitTunnelMessage::ProbeDestinationChanged(value) => {
-            app.state_mut().split_tunnel.probe_destination = value;
+            let split = &mut app.state_mut().split_tunnel;
+            split.probe_destination = value;
+            invalidate_probe(split);
             Task::none()
         }
         SplitTunnelMessage::ProbeProcessChanged(value) => {
-            app.state_mut().split_tunnel.probe_process = value;
+            let split = &mut app.state_mut().split_tunnel;
+            split.probe_process = value;
+            invalidate_probe(split);
             Task::none()
         }
         SplitTunnelMessage::ProbeRequested => probe(app),
@@ -166,6 +181,14 @@ pub fn handle(app: &mut App, message: SplitTunnelMessage) -> Task<Message> {
         SplitTunnelMessage::DraftActionSelected(action) => {
             if let Some(draft) = app.state_mut().split_tunnel.editor.as_mut() {
                 draft.action = action;
+            }
+            Task::none()
+        }
+        SplitTunnelMessage::PinNewRule(pinned) => {
+            if let Some(draft) = app.state_mut().split_tunnel.editor.as_mut()
+                && draft.index.is_none()
+            {
+                draft.pinned = pinned;
             }
             Task::none()
         }
@@ -249,12 +272,18 @@ pub fn send_geoip(app: &mut App) -> Task<Message> {
     })
 }
 
+fn invalidate_probe(split: &mut SplitTunnelState) {
+    split.probe_serial = split.probe_serial.wrapping_add(1);
+    split.probe_result = None;
+}
+
 fn probe(app: &mut App) -> Task<Message> {
-    let state = &app.state().split_tunnel;
+    let state = &mut app.state_mut().split_tunnel;
     if state.probe_destination.trim().is_empty() {
         return Task::none();
     }
 
+    invalidate_probe(state);
     let process = Some(state.probe_process.trim().to_owned()).filter(|value| !value.is_empty());
 
     let query = Request::Explain {
@@ -340,9 +369,7 @@ fn save_draft(app: &mut App) -> Task<Message> {
     Task::none()
 }
 
-/// Ставит группу в набор: новую — первой, правленую — на своё место с прежними
-/// идентификатором, включённостью и приоритетом. `false` — условий нет, а
-/// такое правило совпало бы со всем подряд.
+/// Новое правило открывает свою группу, правленое сохраняет место и закрепление.
 pub fn store_draft(app: &mut App, draft: &rule::Draft) -> bool {
     let rules = &app.state().config.routing.rules;
     let previous = draft.index.and_then(|index| rules.get(index));
@@ -351,20 +378,16 @@ pub fn store_draft(app: &mut App, draft: &rule::Draft) -> bool {
     let Some(mut built) = draft.build(id) else {
         return false;
     };
-    match previous {
-        Some(previous) => {
-            built.enabled = previous.enabled;
-            built.priority = previous.priority;
-        }
-        // При равном приоритете решает место в файле — первое.
-        None => built.priority = rules.iter().map(|rule| rule.priority).min().unwrap_or(0),
-    }
-    let place = previous.and(draft.index);
-
-    let rules = &mut app.state_mut().config.routing.rules;
-    match place {
-        Some(index) => rules[index] = built,
-        None => rules.insert(0, built),
+    if let Some(index) = draft.index {
+        let Some(previous) = previous else {
+            return false;
+        };
+        built.enabled = previous.enabled;
+        built.priority = previous.priority;
+        built.pinned = previous.pinned;
+        app.state_mut().config.routing.rules[index] = built;
+    } else {
+        priority::insert_first(app.state_mut(), built);
     }
     app.state_mut().dirty = true;
     true
@@ -406,7 +429,13 @@ fn apply_import(app: &mut App, list: Imported) -> String {
     let strings = crate::i18n::s();
     let added = list.rules.len();
     let routing = &mut app.state_mut().config.routing;
+    let priority = routing
+        .rules
+        .last()
+        .filter(|r| !r.pinned)
+        .map_or(0, |r| r.priority);
     for mut imported in list.rules {
+        imported.priority = priority;
         imported.id = rule::unique_id(&routing.rules);
         if imported.name.is_empty() {
             strings.unnamed_rule.clone_into(&mut imported.name);
@@ -455,24 +484,6 @@ fn export_report(exported: &Exported) -> String {
         ));
     }
     report
-}
-
-/// Меняет местами два правила; приоритет остаётся за местом, иначе перестановка
-/// не изменила бы порядок проверки.
-fn move_rule(rules: &mut [RuleConfig], from: usize, to: usize) -> bool {
-    if from == to || from >= rules.len() || to >= rules.len() {
-        return false;
-    }
-    let priorities: Vec<i32> = rules.iter().map(|rule| rule.priority).collect();
-    if from < to {
-        rules[from..=to].rotate_left(1);
-    } else {
-        rules[to..=from].rotate_right(1);
-    }
-    for (rule, priority) in rules.iter_mut().zip(priorities) {
-        rule.priority = priority;
-    }
-    true
 }
 
 /// Отпускание над строкой. Без сдвига это щелчок: он включает или выключает
@@ -530,7 +541,7 @@ fn dragged_over(app: &mut App, to: usize) {
     let Some(from) = state.split_tunnel.dragging else {
         return;
     };
-    if move_rule(&mut state.config.routing.rules, from, to) {
+    if priority::move_rule(&mut state.config.routing.rules, from, to) {
         state.split_tunnel.dragging = Some(to);
         state.split_tunnel.pressed = None;
         state.dirty = true;
@@ -746,7 +757,7 @@ mod tests {
     #[test]
     fn an_imported_list_joins_the_end_of_the_set() {
         let mut app = app_with_rules(json!([
-            { "id": "rule-1", "when": { "dest_port": [443] }, "action": "direct" }
+            { "id": "rule-1", "priority": 50, "when": { "dest_port": [443] }, "action": "direct" }
         ]));
         let list = parse_surge(
             "[Rule]\nDOMAIN-SUFFIX,a.example,DIRECT\n# Почта\nDOMAIN,b.example,PROXY\n\
@@ -763,6 +774,7 @@ mod tests {
             .map(|r| r.id.as_str())
             .collect();
         assert_eq!(ids, ["rule-1", "rule-2", "rule-3"]);
+        assert!(state.config.routing.rules.is_sorted_by_key(|r| r.priority));
         assert_eq!(
             state.config.routing.rules[1].name,
             crate::i18n::s().unnamed_rule
@@ -974,6 +986,52 @@ mod tests {
         );
         assert!(app.state().split_tunnel.probe_result.is_none());
         assert!(!app.state().busy());
+    }
+
+    #[test]
+    fn a_late_explanation_cannot_replace_the_current_probe() {
+        use crate::app::message::IpcMessage;
+        use penguin_ipc::schema::Explanation;
+
+        let mut app = app_with_rules(json!([]));
+        let _ = handle(&mut app, SplitTunnelMessage::ProbeOpened);
+        app.state_mut().split_tunnel.probe_destination = "a.example:443".into();
+        let reply = |serial, decision: &str| {
+            Message::Ipc(IpcMessage::RuleExplanation(
+                serial,
+                Box::new(Explanation {
+                    decision: decision.into(),
+                    reason: String::new(),
+                    rules: Vec::new(),
+                }),
+            ))
+        };
+        for change in [
+            SplitTunnelMessage::ProbeDestinationChanged("b.example:443".into()),
+            SplitTunnelMessage::ProbeProcessChanged("app.exe".into()),
+            SplitTunnelMessage::ProbeClosed,
+        ] {
+            let _ = handle(&mut app, SplitTunnelMessage::ProbeRequested);
+            let old = app.state().split_tunnel.probe_serial;
+            let _ = handle(&mut app, change);
+            if !app.state().split_tunnel.probe_open {
+                let _ = handle(&mut app, SplitTunnelMessage::ProbeOpened);
+            }
+            let _ = app.update(reply(old, "direct"));
+            assert!(app.state().split_tunnel.probe_result.is_none());
+            assert!(!app.state().busy());
+        }
+
+        let _ = handle(&mut app, SplitTunnelMessage::ProbeRequested);
+        let old = app.state().split_tunnel.probe_serial;
+        let _ = handle(&mut app, SplitTunnelMessage::ProbeRequested);
+        let current = app.state().split_tunnel.probe_serial;
+        let _ = app.update(reply(current, "block"));
+        assert!(app.state().busy());
+        let _ = app.update(reply(old, "direct"));
+        assert!(!app.state().busy());
+        let result = app.state().split_tunnel.probe_result.as_ref().unwrap();
+        assert_eq!(result.decision, "block");
     }
 
     #[test]

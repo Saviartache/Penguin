@@ -1,8 +1,8 @@
 //! Только подписи категорий. Содержимое баз остаётся сжатым до сборки маршрутов.
 
 use iced::Element;
+use penguin_config::schema::SubscriptionRule;
 use penguin_config::schema::routing::TunnelMode;
-use penguin_config::schema::{SubscriptionRouting, SubscriptionRule};
 use uikit::tokens::ink;
 
 use super::{ACTION_WIDTH, NAME_WIDTH, columns, describe_action};
@@ -11,22 +11,13 @@ use crate::app::state::State;
 use crate::app::subscription_list::SubscriptionList;
 use crate::screens::table::{self, glyphs, group, lpad};
 
-fn active_group(state: &State) -> Option<&str> {
-    let config = &state.config;
-    let profile = match state.connection.tunnel.profile() {
-        Some(id) => config.profile(id),
-        None => config.active(),
-    };
-    profile?.subscription.as_deref()
-}
-
 pub(super) fn append<'a>(
     state: &'a State,
     before_manual: bool,
     rows: &mut Vec<Element<'a, Message>>,
 ) {
     let t = crate::i18n::s();
-    let active = active_group(state);
+    let active = state.active_rule_provider().map(|(id, _)| id);
     let blocked = state.config.routing.mode == TunnelMode::Block;
     let query = state.split_tunnel.search.trim();
     let list = SubscriptionList::Rules;
@@ -39,10 +30,9 @@ pub(super) fn append<'a>(
             }
             continue;
         };
-        let selected = active == Some(id.as_str()) && !blocked;
         let status = if blocked {
             t.provider_blocked
-        } else if selected {
+        } else if active == Some(id.as_str()) {
             t.provider_active
         } else {
             t.provider_inactive
@@ -58,38 +48,10 @@ pub(super) fn append<'a>(
             }
         }
         let count = rows.len() - start;
-        let fallback = fallback_label(routes, blocked);
-        let show_rest = all || table::matches(query, &[t.rest, t.after_all_rules, fallback]);
-        if count == 0 && !show_rest {
-            continue;
-        }
-        rows.insert(start, group::header(state, list, id, status, count));
-        if show_rest {
-            rows.push(rest(state, fallback));
+        if count > 0 || all {
+            rows.insert(start, group::header(state, list, id, status, count));
         }
     }
-}
-
-fn fallback_label(routes: &SubscriptionRouting, blocked: bool) -> &'static str {
-    let t = crate::i18n::s();
-    if blocked {
-        t.action_block
-    } else if routes.global_proxy {
-        t.action_tunnel
-    } else {
-        t.action_direct
-    }
-}
-
-fn rest<'a>(state: &State, fallback: &str) -> Element<'a, Message> {
-    let dim = ink::level(&state.palette, ink::SECONDARY);
-    let line = columns(
-        glyphs(table::cell(crate::i18n::s().rest, NAME_WIDTH), dim),
-        glyphs(crate::i18n::s().after_all_rules, dim),
-        None,
-        glyphs(lpad(fallback, ACTION_WIDTH), dim),
-    );
-    table::selectable(line, false, None)
 }
 
 fn rule_row<'a>(
@@ -124,7 +86,7 @@ fn rule_row<'a>(
         (!rule.enabled).then(|| glyphs(t.rule_off, dim)),
         glyphs(lpad(&describe_action(&rule.action), ACTION_WIDTH), color),
     );
-    table::selectable(line, rule.enabled, toggle)
+    super::without_pin(table::selectable(line, rule.enabled, toggle))
 }
 
 #[cfg(test)]

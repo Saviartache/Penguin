@@ -22,6 +22,7 @@ pub fn handle(app: &mut App, message: LogsMessage) -> Task<Message> {
             rule.catch_host = true;
         }),
         LogsMessage::CatchApp(on) => edit(app, |rule| rule.catch_app = on),
+        LogsMessage::PinNewRule(on) => edit(app, |rule| rule.pinned = on),
         // Действие выбирают только новой группе: у существующей оно своё.
         LogsMessage::ActionSelected(action) => edit(app, |rule| {
             rule.action = action;
@@ -158,6 +159,18 @@ mod tests {
         assert!(app.state().logs.rule.is_none());
         let _ = handle(&mut app, LogsMessage::LinePressed(1, mouse::Button::Right));
         assert!(app.state().logs.rule.is_some());
+    }
+
+    #[test]
+    fn an_exception_created_from_the_log_can_be_pinned_at_once() {
+        let mut app = app_with_flow();
+        let _ = handle(&mut app, LogsMessage::LinePressed(1, mouse::Button::Right));
+        let _ = handle(&mut app, LogsMessage::PinNewRule(true));
+        let _ = handle(&mut app, LogsMessage::RuleSaved);
+        let rules = &app.state().saved.routing.rules;
+        assert_eq!(rules.len(), 2);
+        assert!(rules[0].pinned);
+        assert!(!rules[1].pinned);
     }
 
     #[test]

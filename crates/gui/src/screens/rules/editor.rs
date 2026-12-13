@@ -49,12 +49,23 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
         .gap(gap::SM)
         .build();
 
-    let form = Flex::col()
-        .push_auto(
+    let mut name = Flex::row()
+        .push(
             TextInput::new(strings.rule_name, &draft.name)
                 .on_input(|value| Message::SplitTunnel(SplitTunnelMessage::DraftNameChanged(value)))
                 .build(),
         )
+        .gap(gap::MD)
+        .align(iced::Alignment::Center);
+    if draft.index.is_none() {
+        name = name.push_auto(
+            Checkbox::new(strings.pin_rule, draft.pinned)
+                .on_toggle(|on| Message::SplitTunnel(SplitTunnelMessage::PinNewRule(on))),
+        );
+    }
+
+    let form = Flex::col()
+        .push_auto(name.build())
         .push_auto(catches)
         .push_auto(section(palette, strings.traffic, traffic(draft)))
         .push_auto(section(palette, strings.action, actions(draft)))

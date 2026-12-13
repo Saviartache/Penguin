@@ -46,11 +46,11 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .align(Alignment::Center)
         .build();
 
-    let content = Flex::col()
-        .push_auto(form)
-        .push_auto(result(state))
-        .gap(gap::MD)
-        .build();
+    let mut content = Flex::col().push_auto(form);
+    if let Some(notice) = saved_notice(state) {
+        content = content.push_auto(text(notice).size(type_scale::BODY));
+    }
+    let content = content.push_auto(result(state)).gap(gap::MD).build();
 
     let mut modal = Modal::new(content)
         .title(crate::i18n::s().rule_probe)
@@ -64,6 +64,10 @@ pub fn view(state: &State) -> Element<'_, Message> {
     }
 
     modal.build().into()
+}
+
+fn saved_notice(state: &State) -> Option<&'static str> {
+    (state.dirty || state.writing.is_some()).then_some(crate::i18n::s().probe_saved)
 }
 
 /// Ответ проверки; до первой проверки — строка о том, чего ждут.
@@ -152,6 +156,20 @@ mod tests {
         let mut state = State::default();
         state.split_tunnel.probe_result = Some(explanation());
         let _ = view(&state);
+    }
+
+    #[test]
+    fn saved_rules_notice_stays_until_the_write_is_acknowledged() {
+        let mut state = State::default();
+        let notice = Some(crate::i18n::s().probe_saved);
+        assert_eq!(saved_notice(&state), None);
+        state.dirty = true;
+        assert_eq!(saved_notice(&state), notice);
+        state.dirty = false;
+        state.writing = Some(Default::default());
+        assert_eq!(saved_notice(&state), notice);
+        state.writing = None;
+        assert_eq!(saved_notice(&state), None);
     }
 
     #[test]

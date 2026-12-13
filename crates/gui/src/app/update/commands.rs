@@ -148,6 +148,7 @@ pub fn save_rules(app: &mut App) -> Task<Message> {
 /// Отправляет запрос; ошибка связи становится ответом об ошибке.
 pub fn request(app: &mut App, request: Request) -> Task<Message> {
     app.state_mut().connection.pending_requests += 1;
+    let probe_serial = app.state().split_tunnel.probe_serial;
     let profile = match &request {
         Request::Connect { profile } => profile.clone(),
         _ => None,
@@ -158,6 +159,9 @@ pub fn request(app: &mut App, request: Request) -> Task<Message> {
             Message::Ipc(match (&profile, response) {
                 (Some(id), Response::Error { message, .. }) => {
                     IpcMessage::ConnectFailed(id.clone(), message)
+                }
+                (_, Response::Explanation(result)) => {
+                    IpcMessage::RuleExplanation(probe_serial, result)
                 }
                 (_, other) => IpcMessage::Response(Box::new(other)),
             })
