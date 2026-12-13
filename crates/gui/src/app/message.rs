@@ -347,7 +347,7 @@ pub enum DeployMessage {
 /// Раздельное тоннелирование.
 #[derive(Debug, Clone)]
 pub enum SplitTunnelMessage {
-    /// Выбрано, куда идёт всё остальное.
+    /// Выбран общий режим для трафика без совпадений.
     ModeSelected(TunnelMode),
     /// Изменён поиск по списку правил.
     SearchChanged(String),
@@ -363,13 +363,6 @@ pub enum SplitTunnelMessage {
         id: String,
         /// Новое состояние закрепления.
         pinned: bool,
-    },
-    /// Выбор маршрута для оставшегося трафика активной подписки.
-    FallbackSelected {
-        /// Подписка на момент открытия списка.
-        subscription: String,
-        /// Без явного выбора действует настройка поставщика.
-        mode: Option<TunnelMode>,
     },
     /// Переместить личные правила через соседнюю подписку.
     ManualGroupMoved {

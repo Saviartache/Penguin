@@ -6,7 +6,7 @@ use penguin_core::network::Network;
 use serde_json::json;
 
 use super::*;
-use crate::{FlowContext, ResolvedDecision, Router, explain};
+use crate::{FlowContext, Reason, ResolvedDecision, Router, explain};
 
 fn config(strategy: DomainStrategy) -> RootConfig {
     let mut config = RootConfig::default();
@@ -182,33 +182,35 @@ fn dns_for_a_missed_exception_does_not_change_the_provider_domain_decision() {
 }
 
 #[test]
-fn local_fallback_is_last_and_only_affects_its_subscription() {
+fn only_the_global_mode_decides_unmatched_traffic_in_either_group_order() {
     let mut config = provider_first(DomainStrategy::AsIs);
-    for (mode, expected) in [
-        (Some(TunnelMode::Tunnel), "proxy[one]"),
-        (Some(TunnelMode::Block), "block"),
-        (Some(TunnelMode::Direct), "direct"),
-        (None, "direct"),
-    ] {
-        config
-            .subscriptions
-            .get_mut("https-test")
-            .unwrap()
-            .fallback_override = mode;
-        let r = router(&config);
-        assert_eq!(explain(&r, &flow("192.0.2.1:443")).decision, "direct");
-        assert_eq!(explain(&r, &flow("203.0.113.1:443")).decision, "block");
-        let rest = flow("203.0.113.1:80");
-        let trace = explain(&r, &rest);
-        assert_eq!(trace.decision, expected);
-        assert!(trace.rules.last().unwrap().decisive);
-        r.set_active("other".into());
-        assert_eq!(explain(&r, &rest).decision, "proxy[other]");
+    let rest = flow("203.0.113.1:80");
+    for before_manual in [false, true] {
+        for (mode, expected) in [
+            (TunnelMode::Tunnel, ResolvedDecision::Tunnel("one".into())),
+            (TunnelMode::Direct, ResolvedDecision::Direct),
+        ] {
+            config.routing.mode = mode;
+            let settings = config.subscriptions.get_mut("https-test").unwrap();
+            settings.rules_before_manual = before_manual;
+            settings.routing.as_mut().unwrap().global_proxy = mode == TunnelMode::Direct;
+            let r = router(&config);
+            let verdict = r.resolve(&rest);
+            assert_eq!(verdict.decision, expected);
+            assert_eq!(verdict.reason, Reason::Mode);
+            assert_eq!(r.resolve(&rest), verdict.cached());
+            assert_eq!(r.rule_count(), 3);
+            let trace = explain(&r, &rest);
+            assert_eq!(trace.decision, expected.to_string());
+            assert!(trace.reason.contains(mode.as_str()));
+            assert_eq!(trace.rules.len(), 3);
+            assert!(trace.rules.iter().all(|r| !r.matched && !r.decisive));
+        }
     }
 }
 
 #[test]
-fn provider_categories_can_precede_manual_rules_but_the_fallback_cannot() {
+fn the_higher_group_wins_on_overlap_and_the_lower_group_handles_misses() {
     let mut config = provider_first(DomainStrategy::AsIs);
     let mut other = config.subscriptions["https-test"].clone();
     other.rules_before_manual = false;
@@ -226,15 +228,19 @@ fn provider_categories_can_precede_manual_rules_but_the_fallback_cannot() {
     assert_eq!(trace.rules[1].condition, "geosite:test");
     assert_eq!(trace.rules[2].id, "manual");
     assert!(trace.rules[2].decisive);
-    assert_eq!(trace.rules[3].id, "subscription/https-test/default");
+    assert_eq!(trace.rules.len(), 3);
     assert_eq!(
         r.resolve(&flow("203.0.113.1:80")).decision,
-        ResolvedDecision::Direct
+        ResolvedDecision::Tunnel("one".into())
     );
 
     r.set_active("two".into());
     assert_eq!(r.resolve(&ip).decision, ResolvedDecision::Block);
     assert_eq!(explain(&r, &ip).rules[0].id, "manual");
+    assert_eq!(
+        r.resolve(&flow("192.0.2.1:80")).decision,
+        ResolvedDecision::Direct
+    );
     config.routing.mode = TunnelMode::Block;
     assert_eq!(
         router(&config).resolve(&ip).decision,
@@ -297,7 +303,7 @@ fn dns_is_only_needed_when_we_reach_an_enabled_ip_rule() {
     assert!(!r.needs_ip(&domain));
     assert_eq!(
         r.resolve(&flow("elsewhere.test:443")).decision,
-        ResolvedDecision::Direct
+        ResolvedDecision::Tunnel("one".into())
     );
     config
         .subscriptions

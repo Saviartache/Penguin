@@ -29,9 +29,9 @@ impl Default for RoutingConfig {
     }
 }
 
-/// Что делать с соединением, не подошедшим ни под одно правило («всё остальное»).
+/// Общий режим для соединений, не подошедших ни под одно правило.
 ///
-/// Правила действуют всегда и сильнее режима.
+/// Личные правила действуют всегда. В режиме блокировки правила подписок отключены.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TunnelMode {

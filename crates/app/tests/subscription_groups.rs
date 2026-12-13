@@ -174,15 +174,15 @@ fn cli_respects_saved_group_order_before_fallback() -> Result<(), Box<dyn std::e
 }
 
 #[test]
-fn cli_uses_saved_exceptions_and_the_local_fallback() -> Result<(), Box<dyn std::error::Error>> {
+fn cli_uses_saved_exceptions_and_only_the_global_mode() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let store = ConfigStore::new(Paths::rooted(dir.path()));
     let mut config = routing_config()?;
     config.active_profile = Some("first".into());
     let settings = config.subscriptions.get_mut("https-first").unwrap();
     settings.rules_before_manual = true;
-    settings.fallback_override = Some(TunnelMode::Block);
     let routes = settings.routing.as_mut().unwrap();
+    routes.global_proxy = false;
     routes.strategy = DomainStrategy::AsIs;
     routes.rules.push(SubscriptionRule::new(
         "geosite:test".into(),
@@ -201,10 +201,16 @@ fn cli_uses_saved_exceptions_and_the_local_fallback() -> Result<(), Box<dyn std:
     assert_eq!(trace["rules"][0]["decisive"], true);
     assert_eq!(trace["rules"][3]["id"], "regular");
     assert_eq!(explain(&store, "site.example:80")?["decision"], "direct");
-    assert_eq!(explain(&store, "198.51.100.1:80")?["decision"], "block");
+    let unmatched = explain(&store, "198.51.100.1:80")?;
+    assert_eq!(unmatched["decision"], "proxy[first]");
+    let rules = unmatched["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 4);
+    assert!(rules.iter().all(|rule| rule["matched"] == false));
 
     config.routing.rules[1].enabled = false;
+    config.routing.mode = TunnelMode::Direct;
     store.save(&config)?;
+    assert_eq!(explain(&store, "198.51.100.1:80")?["decision"], "direct");
     let trace = explain(&store, "site.example:443")?;
     assert_eq!(trace["decision"], "direct");
     assert_eq!(trace["rules"][1]["decisive"], true);

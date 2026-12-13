@@ -7,21 +7,18 @@ use penguin_config::RootConfig;
 use penguin_config::schema::routing::TunnelMode;
 use penguin_config::schema::rule::RuleConfig;
 use penguin_config::schema::{DomainStrategy, SubscriptionRouting};
-use penguin_core::id::{OutboundId, RuleId};
-use penguin_match::logic::Always;
+use penguin_core::id::OutboundId;
 use penguin_match::matcher::Matcher;
 use penguin_match::target::MatchTarget;
 
 use super::{CompileContext, Rule, RuleSet, compile};
-use crate::{Decision, FlowContext, RouterError, RouterResult};
+use crate::{FlowContext, RouterError, RouterResult};
 
 pub(super) type Groups = HashMap<OutboundId, Arc<Group>>;
 
 pub(super) struct Group {
     rules: Vec<Rule>,
     before_manual: bool,
-    /// Явный выбор пользователя либо GlobalProxy после всех правил.
-    fallback: Rule,
     /// До этого индекса в правилах подписки достаточно одного имени.
     before_lookup: Option<usize>,
 }
@@ -38,13 +35,7 @@ impl RuleSet {
             if settings.use_routing
                 && let Some(source) = &settings.routing
             {
-                let group = Group::compile(
-                    id,
-                    source,
-                    settings.rules_before_manual,
-                    settings.fallback_override,
-                    ctx,
-                )?;
+                let group = Group::compile(id, source, settings.rules_before_manual, ctx)?;
                 groups.insert(id, Arc::new(group));
             }
         }
@@ -95,7 +86,6 @@ impl RuleSet {
             .map(|r| (r, true))
             .chain(categories)
             .chain(last.iter().map(|r| (r, true)))
-            .chain(group.map(|g| (&g.fallback, true)))
     }
 
     fn ordered_groups(&self, active: &OutboundId) -> (&[Rule], Option<&Group>, &[Rule]) {
@@ -151,7 +141,6 @@ impl Group {
         id: &str,
         source: &SubscriptionRouting,
         before_manual: bool,
-        fallback_override: Option<TunnelMode>,
         ctx: &CompileContext,
     ) -> RouterResult<Self> {
         let mut rules = Vec::new();
@@ -182,23 +171,9 @@ impl Group {
             DomainStrategy::IpIfNonMatch => first_ip.map(|_| rules.len()),
             DomainStrategy::IpOnDemand => first_ip,
         };
-        let fallback = Rule {
-            id: RuleId::new(format!("subscription/{id}/default")),
-            name: if fallback_override.is_some() {
-                "Всё остальное (мой выбор)"
-            } else {
-                "Всё остальное (провайдер)"
-            }
-            .into(),
-            pinned: false,
-            priority: i32::MAX,
-            condition: Box::new(Always),
-            action: Decision::from(fallback_override.unwrap_or_else(|| source.fallback_mode())),
-        };
         Ok(Self {
             rules,
             before_manual,
-            fallback,
             before_lookup,
         })
     }

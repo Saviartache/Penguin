@@ -108,20 +108,13 @@ fn connection<'a>(state: &'a State, window: &'a FlowRule) -> Element<'a, Message
 
 fn decision_label<'a>(state: &'a State, id: Option<&'a str>) -> &'a str {
     let Some(id) = id else {
-        return crate::i18n::s().rest;
+        return crate::i18n::s().global_mode;
     };
     if let Some(rule) = state.saved.routing.rules.iter().find(|r| r.id == id) {
         return if rule.name.is_empty() { id } else { &rule.name };
     }
-    if let Some((_, index)) = id
-        .strip_prefix("subscription/")
-        .and_then(|s| s.rsplit_once('/'))
-    {
-        return if index == "default" {
-            crate::i18n::s().rest
-        } else {
-            crate::i18n::s().provider_rules
-        };
+    if id.starts_with("subscription/") {
+        return crate::i18n::s().provider_rules;
     }
     id
 }
@@ -292,11 +285,7 @@ mod tests {
             decision_label(&state, Some("subscription/a/2")),
             t.provider_rules
         );
-        assert_eq!(
-            decision_label(&state, Some("subscription/a/default")),
-            t.rest
-        );
-        assert_eq!(decision_label(&state, None), t.rest);
+        assert_eq!(decision_label(&state, None), t.global_mode);
         assert_eq!(decision_label(&state, Some("removed")), "removed");
     }
 

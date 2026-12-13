@@ -24,15 +24,16 @@ impl RootConfig {
         self.subscriptions.insert(id, settings);
     }
 
-    /// При обновлении поставщик не меняет порядок групп и личный маршрут по умолчанию.
+    /// Порядок групп при обновлении берём из настроек пользователя.
     pub fn refresh_subscription_settings(
         &mut self,
         id: String,
         mut settings: super::SubscriptionSettings,
     ) {
-        let current = self.subscriptions.get(&id);
-        settings.rules_before_manual = current.is_some_and(|s| s.rules_before_manual);
-        settings.fallback_override = current.and_then(|s| s.fallback_override);
+        settings.rules_before_manual = self
+            .subscriptions
+            .get(&id)
+            .is_some_and(|s| s.rules_before_manual);
         self.set_subscription(id, settings);
     }
 
@@ -106,12 +107,11 @@ mod tests {
     }
 
     #[test]
-    fn refresh_replaces_the_provider_default_but_keeps_local_routing_choices() {
+    fn refresh_keeps_the_global_mode_and_local_group_order() {
         let mut config = RootConfig::default();
         let local = SubscriptionSettings {
             use_routing: true,
             rules_before_manual: true,
-            fallback_override: Some(TunnelMode::Block),
             routing: Some(SubscriptionRouting::default()),
             ..Default::default()
         };
@@ -127,14 +127,12 @@ mod tests {
         config.refresh_subscription_settings("a".into(), downloaded);
         let stored = &config.subscriptions["a"];
         assert!(stored.rules_before_manual);
-        assert_eq!(stored.fallback_override, Some(TunnelMode::Block));
-        let routes = stored.routing.as_ref().unwrap();
-        assert_eq!(routes.fallback_mode(), TunnelMode::Direct);
+        assert!(!stored.routing.as_ref().unwrap().global_proxy);
+        assert_eq!(config.routing.mode, TunnelMode::Tunnel);
 
         config.refresh_subscription_settings("b".into(), local);
         let added = &config.subscriptions["b"];
         assert!(!added.rules_before_manual);
-        assert_eq!(added.fallback_override, None);
     }
 
     #[test]

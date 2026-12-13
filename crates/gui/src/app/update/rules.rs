@@ -70,9 +70,6 @@ pub fn handle(app: &mut App, message: SplitTunnelMessage) -> Task<Message> {
             priority::pin(app.state_mut(), index, &id, pinned);
             Task::none()
         }
-        SplitTunnelMessage::FallbackSelected { subscription, mode } => {
-            groups::set_fallback(app, &subscription, mode)
-        }
         SplitTunnelMessage::ManualGroupMoved {
             subscription,
             below,
@@ -423,7 +420,7 @@ fn imported(app: &mut App, read: Result<Option<Imported>, FileFailure>) -> Task<
     Task::none()
 }
 
-/// Дописывает группы в конец набора и берёт «всё остальное» из `FINAL`; итог —
+/// Дописывает группы в конец набора и берёт общий режим из `FINAL`; итог —
 /// строкой для человека. Сохраняет, как и правка, только «Сохранить».
 fn apply_import(app: &mut App, list: Imported) -> String {
     let strings = crate::i18n::s();

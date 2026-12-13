@@ -31,19 +31,9 @@ pub fn view(state: &State) -> Option<Element<'_, Message>> {
         return None;
     }
 
-    let t = crate::i18n::s();
-    let custom_routes = state
-        .config
-        .subscriptions
-        .values()
-        .any(|s| s.use_routing && s.routing.is_some());
-    let label = text(if custom_routes {
-        t.global_mode
-    } else {
-        t.unmatched_traffic
-    })
-    .size(GLYPH)
-    .color(ink::level(&state.palette, ink::SECONDARY));
+    let label = text(crate::i18n::s().global_mode)
+        .size(GLYPH)
+        .color(ink::level(&state.palette, ink::SECONDARY));
     let route = Select::new(
         TunnelMode::ALL.map(Route),
         Some(Route(state.config.routing.mode)),

@@ -17,7 +17,7 @@ pub(super) fn append<'a>(
     rows: &mut Vec<Element<'a, Message>>,
 ) {
     let t = crate::i18n::s();
-    let active = state.active_rule_provider().map(|(id, _)| id);
+    let active = state.active_rule_provider();
     let blocked = state.config.routing.mode == TunnelMode::Block;
     let query = state.split_tunnel.search.trim();
     let list = SubscriptionList::Rules;

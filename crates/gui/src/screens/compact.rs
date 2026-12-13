@@ -142,8 +142,8 @@ fn details(state: &State, profile: &Profile) -> [Line; menu::ROWS] {
         pair(strings.protocol, profile.outbound.protocol.clone()),
         pair(strings.latency, latency(state, &profile.id)),
         pair(
-            strings.mode,
-            crate::i18n::mode_label(state.effective_mode()).to_owned(),
+            strings.global_mode,
+            crate::i18n::mode_label(state.config.routing.mode).to_owned(),
         ),
         pair(strings.rules, state.config.routing.rules.len().to_string()),
     ]
@@ -254,6 +254,8 @@ mod tests {
     use iced::Length;
     use penguin_config::schema::outbound::RawOutbound;
     use penguin_config::schema::profile::Profile;
+    use penguin_config::schema::routing::TunnelMode;
+    use penguin_config::schema::{SubscriptionRouting, SubscriptionSettings};
     use penguin_core::id::ProfileId;
     use penguin_core::state::TunnelState;
     use serde_json::json;
@@ -505,11 +507,26 @@ mod tests {
     }
 
     #[test]
-    fn labels_read_as_console_labels() {
-        let Line::Pair(label, _) = pair(crate::i18n::s().mode, "TUN".to_owned()) else {
-            panic!("не строка поля")
-        };
-        assert_eq!(label, crate::i18n::s().mode.to_uppercase());
+    fn a_subscription_keeps_the_global_mode_in_the_console() {
+        let mut state = with_profile();
+        state.config.profiles[0].subscription = Some("https-test".into());
+        state.config.set_subscription(
+            "https-test".into(),
+            SubscriptionSettings {
+                use_routing: true,
+                routing: Some(SubscriptionRouting::default()),
+                ..Default::default()
+            },
+        );
+        let title = crate::i18n::s().global_mode.to_uppercase();
+        for mode in TunnelMode::ALL {
+            state.config.routing.mode = mode;
+            let value = config(&state).into_iter().find_map(|line| match line {
+                Line::Pair(label, value) if label == title => Some(value),
+                _ => None,
+            });
+            assert_eq!(value.as_deref(), Some(crate::i18n::mode_label(mode)));
+        }
     }
 
     #[test]

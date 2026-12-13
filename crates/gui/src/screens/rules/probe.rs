@@ -134,9 +134,9 @@ mod tests {
                     decisive: true,
                 },
                 RuleTrace {
-                    id: "всё".to_owned(),
-                    name: "Всё остальное".to_owned(),
-                    condition: "адрес в [0.0.0.0/0]".to_owned(),
+                    id: "subscription/a/0".to_owned(),
+                    name: "geosite:games".to_owned(),
+                    condition: "домен в категории игр".to_owned(),
                     matched: true,
                     decisive: false,
                 },

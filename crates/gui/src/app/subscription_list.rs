@@ -7,7 +7,7 @@ use super::State;
 
 impl State {
     /// У работающего тоннеля приоритет над выбранным в списке сервером.
-    pub(crate) fn active_rule_provider(&self) -> Option<(&str, &SubscriptionSettings)> {
+    pub(crate) fn active_rule_provider(&self) -> Option<&str> {
         if self.config.routing.mode == TunnelMode::Block {
             return None;
         }
@@ -17,17 +17,7 @@ impl State {
         };
         let id = profile?.subscription.as_deref()?;
         let settings = self.config.subscriptions.get(id)?;
-        (settings.use_routing && settings.routing.is_some()).then_some((id, settings))
-    }
-
-    /// Куда пойдёт трафик, не совпавший ни с одним правилом.
-    pub(crate) fn effective_mode(&self) -> TunnelMode {
-        self.active_rule_provider()
-            .and_then(|(_, settings)| {
-                let routes = settings.routing.as_ref()?;
-                Some(settings.fallback_override.unwrap_or(routes.fallback_mode()))
-            })
-            .unwrap_or(self.config.routing.mode)
+        (settings.use_routing && settings.routing.is_some()).then_some(id)
     }
 
     /// Подписки с маршрутизацией по одну сторону от личных правил.

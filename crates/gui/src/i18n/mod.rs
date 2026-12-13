@@ -153,16 +153,12 @@ pub struct Strings {
     pub pin_rule: &'static str,
     /// Вернуть правило в личные.
     pub unpin_rule: &'static str,
-    /// Применить маршрут подписки для оставшегося трафика.
-    pub provider_default: &'static str,
     /// Проверка в службе не учитывает черновик.
     pub probe_saved: &'static str,
     /// Поднять группу на одну позицию.
     pub move_up: &'static str,
     /// Опустить группу на одну позицию.
     pub move_down: &'static str,
-    /// Маршрут подписки для трафика без совпадений в обеих группах.
-    pub after_all_rules: &'static str,
     /// Источник управляемых правил в таблице.
     pub provider_rules: &'static str,
     /// Набор правил выбранного сервера.
@@ -439,13 +435,7 @@ pub struct Strings {
     pub bad_alter_id: &'static str,
 
     // --- правила ---
-    /// Куда идёт всё остальное — полем сводки.
-    pub mode: &'static str,
-    /// Причина выбора маршрута в журнале, если ни одна группа не подошла.
-    pub rest: &'static str,
-    /// Подпись выбора маршрута для трафика, не попавшего ни в одну группу.
-    pub unmatched_traffic: &'static str,
-    /// Общий режим, если у подписок есть собственный маршрут по умолчанию.
+    /// Общий режим для трафика без совпадений.
     pub global_mode: &'static str,
     /// Правил нет.
     pub no_rules: &'static str,
@@ -797,11 +787,9 @@ mod tests {
                 table.pinned_rules,
                 table.pin_rule,
                 table.unpin_rule,
-                table.provider_default,
                 table.probe_saved,
                 table.move_up,
                 table.move_down,
-                table.after_all_rules,
                 table.provider_rules,
                 table.provider_active,
                 table.provider_inactive,
@@ -931,9 +919,6 @@ mod tests {
                 table.need_server,
                 table.need_password,
                 table.bad_server,
-                table.mode,
-                table.rest,
-                table.unmatched_traffic,
                 table.global_mode,
                 table.no_rules,
                 table.rule,

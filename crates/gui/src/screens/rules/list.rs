@@ -25,7 +25,6 @@ use crate::screens::table::{
 };
 use crate::ui;
 
-mod fallback;
 mod manual;
 mod providers;
 
@@ -168,14 +167,18 @@ fn without_pin<'a, M: 'a>(line: Element<'a, M>) -> Element<'a, M> {
         .into()
 }
 
-/// Прокручиваемое тело таблицы.
-fn rows(state: &State) -> Element<'_, Message> {
+fn visible_rows(state: &State) -> Vec<Element<'_, Message>> {
     let mut shown = Vec::new();
     manual::append(state, true, &mut shown);
     providers::append(state, true, &mut shown);
     manual::append(state, false, &mut shown);
     providers::append(state, false, &mut shown);
-    fallback::append(state, &mut shown);
+    shown
+}
+
+/// Прокручиваемое тело таблицы.
+fn rows(state: &State) -> Element<'_, Message> {
+    let shown = visible_rows(state);
     if shown.is_empty() {
         let t = crate::i18n::s();
         let reason = if state.split_tunnel.search.trim().is_empty() {
