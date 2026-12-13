@@ -5,11 +5,11 @@ use penguin_config::schema::SubscriptionRule;
 use penguin_config::schema::routing::TunnelMode;
 use uikit::tokens::ink;
 
-use super::{ACTION_WIDTH, NAME_WIDTH, columns, describe_action};
+use super::{columns, describe_action};
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
 use crate::app::subscription_list::SubscriptionList;
-use crate::screens::table::{self, glyphs, group, lpad};
+use crate::screens::table::{self, grid, group};
 
 pub(super) fn append<'a>(
     state: &'a State,
@@ -81,12 +81,18 @@ fn rule_row<'a>(
         dim
     };
     let line = columns(
-        glyphs(table::cell(kind, NAME_WIDTH), color),
-        glyphs(name, color),
-        (!rule.enabled).then(|| glyphs(t.rule_off, dim)),
-        glyphs(lpad(&describe_action(&rule.action), ACTION_WIDTH), color),
+        kind,
+        name,
+        describe_action(&rule.action),
+        rule.enabled,
+        color,
+        color,
     );
-    super::without_pin(table::selectable(line, rule.enabled, toggle))
+    iced::widget::row![
+        table::selectable(line, rule.enabled, toggle),
+        grid::command(t.pin_rule, None)
+    ]
+    .into()
 }
 
 #[cfg(test)]

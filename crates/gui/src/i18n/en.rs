@@ -9,7 +9,9 @@ pub static STRINGS: Strings = Strings {
     profile: "PROFILE",
     server: "SERVER",
     protocol: "PROTOCOL",
+    server_details: "DETAILS",
     latency: "LATENCY",
+    table_actions: "ACTIONS",
 
     traffic: "Traffic",
     rules: "Rules",

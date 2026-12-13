@@ -1,12 +1,11 @@
 //! Список профилей — таблица терминала во всю вкладку.
 //!
-//! Таблица общая ([`crate::screens::table`]), здесь только столбцы. Выбор —
-//! щелчок по строке, выбранная помечена волной: знак в первом столбце сдвинул
-//! бы строку (нет в шрифте кита, см. [`crate::console`]). Флаг страны — картинка
-//! ([`crate::flags`]); пока страна неизвестна, место под него пустое.
+//! Выбор — щелчок по строке. Флаг страны занимает ту же ячейку, что и
+//! переключатель группы, даже когда страна неизвестна.
 
-use iced::widget::{Space, mouse_area};
-use iced::{Alignment, Element, Length};
+use iced::widget::text::IntoFragment;
+use iced::widget::{container, mouse_area, responsive};
+use iced::{Alignment, Color, Element};
 use penguin_config::schema::profile::Profile;
 use penguin_core::id::ProfileId;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
@@ -19,28 +18,12 @@ use crate::app::message::{Message, ServersMessage};
 use crate::app::state::State;
 use crate::app::subscription_list::SubscriptionList;
 use crate::flags;
-use crate::screens::table::{
-    self, BUTTON_HEIGHT, CELL, DASH, ROW_GAP, ROW_PADDING, cell, glyphs, lpad, pad,
-};
+use crate::screens::table::{self, BUTTON_HEIGHT, DASH, ROW_GAP, glyphs, grid};
 use crate::ui;
 
-/// Ширина столбца имени в знаках; длинное режется, а не двигает остальное.
-const NAME_WIDTH: usize = 18;
-
-/// Ширина столбца адреса в знаках.
-const SERVER_WIDTH: usize = 26;
-
-/// Ширина столбца протокола: самое длинное имя (`shadowsocks`) — 11 знаков.
-const PROTOCOL_WIDTH: usize = 12;
-
-/// Ширина столбца задержки в знаках.
-const LATENCY_WIDTH: usize = 8;
-
-/// Ширина столбца действия в точках.
-const ACTION_WIDTH: f32 = 76.0;
-
-/// Ширина действия «пинг» в точках: подпись короче.
-const PING_WIDTH: f32 = 56.0;
+const PROTOCOL_WIDTH: f32 = 64.0;
+const DETAIL_WIDTH: f32 = 96.0;
+const LATENCY_WIDTH: f32 = 72.0;
 
 /// Собирает вкладку: кнопки и панель под ними; прокручивается список внутри панели.
 pub fn view(state: &State) -> Element<'_, Message> {
@@ -100,27 +83,16 @@ fn panel(state: &State) -> Element<'_, Message> {
 /// Шапка с тем же отступом и местом под действие, что у строки.
 fn head(state: &State) -> Element<'_, Message> {
     let strings = crate::i18n::s();
-    let dim = ink::level(&state.palette, ink::TERTIARY);
+    let dim = ink::level(&state.palette, ink::SECONDARY);
 
     let titles = columns(
-        flags::slot(None),
-        glyphs(pad(strings.profile, NAME_WIDTH), dim),
-        glyphs(pad(strings.server, SERVER_WIDTH), dim),
-        glyphs(pad(strings.protocol, PROTOCOL_WIDTH), dim),
         None,
-        glyphs(lpad(strings.latency, LATENCY_WIDTH), dim),
+        (strings.profile, dim),
+        (strings.server, dim),
+        (strings.protocol, strings.server_details, dim),
+        (strings.latency, dim),
     );
-
-    Flex::row()
-        .w(Size::FILL)
-        .push(
-            iced::widget::container(titles)
-                .padding(ROW_PADDING)
-                .width(Length::Fill),
-        )
-        .push_auto(Space::new().width(Length::Fixed(PING_WIDTH + ACTION_WIDTH)))
-        .gap(gap::NONE)
-        .build()
+    grid::heading(titles, 2, dim)
 }
 
 fn rows(state: &State) -> Element<'_, Message> {
@@ -170,6 +142,39 @@ fn row<'a>(
 ) -> Element<'a, Message> {
     let id = profile.id.to_string();
     let selected = active == Some(&profile.id);
+    let cells = profile_cells(state, profile, selected, hidden, pings);
+    let select = table::selectable(
+        cells,
+        selected,
+        (!selected).then(|| Message::Servers(ServersMessage::Select(id.clone()))),
+    );
+
+    let t = crate::i18n::s();
+    let edit = (!hidden).then(|| Message::Servers(ServersMessage::EditorOpened(id.clone())));
+    let ping = Message::Servers(ServersMessage::ProbeOne(id.clone()));
+    let line = iced::widget::row![
+        select,
+        grid::command(t.edit, edit),
+        grid::command(t.ping, Some(ping))
+    ]
+    .align_y(Alignment::Center);
+    if hidden {
+        return line.into();
+    }
+
+    // ПКМ удаляет сразу, минуя редактор.
+    mouse_area(line)
+        .on_right_press(Message::Servers(ServersMessage::Removed(id)))
+        .into()
+}
+
+fn profile_cells<'a>(
+    state: &State,
+    profile: &'a Profile,
+    selected: bool,
+    hidden: bool,
+    pings: &Pings<'_>,
+) -> Element<'a, Message> {
     let palette = &state.palette;
 
     // Выбранный ярче: «какой сейчас» должно находиться боковым зрением.
@@ -182,59 +187,27 @@ fn row<'a>(
         )
     };
     let protocol_ink = ink::level(palette, ink::TERTIARY);
-    let managed = profile
-        .is_managed()
-        .then(|| glyphs(note(profile), protocol_ink));
-    let server = super::server_label(profile)
-        .filter(|_| !hidden)
-        .map_or_else(|| DASH.to_string(), |server| cell(server, SERVER_WIDTH));
+    let detail = if profile.is_managed() {
+        note(profile)
+    } else {
+        ""
+    };
+    let server = if hidden {
+        None
+    } else {
+        super::server_label(profile)
+    };
 
-    let cells = columns(
-        flags::slot(state.servers.countries.flag(profile)),
-        glyphs(cell(groups::display_name(profile), NAME_WIDTH), name_ink),
-        glyphs(pad(&server, SERVER_WIDTH), server_ink),
-        glyphs(
-            cell(&profile.outbound.protocol, PROTOCOL_WIDTH),
-            protocol_ink,
-        ),
-        managed,
-        glyphs(
-            lpad(&latency(&profile.id, pings), LATENCY_WIDTH),
+    columns(
+        state.servers.countries.flag(profile),
+        (groups::display_name(profile), name_ink),
+        (server.unwrap_or(DASH), server_ink),
+        (&profile.outbound.protocol, detail, protocol_ink),
+        (
+            latency(&profile.id, pings),
             ink::level(palette, ink::SECONDARY),
         ),
-    );
-
-    // Нажатие без последствий читается как сломанное.
-    let select = table::selectable(
-        cells,
-        selected,
-        (!selected).then(|| Message::Servers(ServersMessage::Select(id.clone()))),
-    );
-
-    let mut line = Flex::row()
-        .push(select)
-        .push_auto(table::action(
-            crate::i18n::s().ping,
-            PING_WIDTH,
-            Message::Servers(ServersMessage::ProbeOne(id.clone())),
-        ))
-        .gap(gap::NONE)
-        .align(Alignment::Center);
-    if hidden {
-        return line
-            .push_auto(Space::new().width(Length::Fixed(ACTION_WIDTH)))
-            .build();
-    }
-    line = line.push_auto(table::action(
-        crate::i18n::s().edit,
-        ACTION_WIDTH,
-        Message::Servers(ServersMessage::EditorOpened(id.clone())),
-    ));
-
-    // ПКМ удаляет сразу, минуя редактор.
-    mouse_area(line.build())
-        .on_right_press(Message::Servers(ServersMessage::Removed(id)))
-        .into()
+    )
 }
 
 fn note(profile: &Profile) -> &'static str {
@@ -250,31 +223,36 @@ fn note(profile: &Profile) -> &'static str {
 }
 
 /// Ряд ячеек — общий для шапки и строк, чтобы столбцы не разъезжались.
-fn columns<'a, Message: 'a>(
-    flag: Element<'a, Message>,
-    name: Element<'a, Message>,
-    server: Element<'a, Message>,
-    protocol: Element<'a, Message>,
-    managed: Option<Element<'a, Message>>,
-    latency: Element<'a, Message>,
+fn columns<'a>(
+    flag: Option<flags::Flag>,
+    (name, name_ink): (&'a str, Color),
+    (server, server_ink): (&'a str, Color),
+    (protocol, detail, protocol_ink): (&'a str, &'a str, Color),
+    (latency, latency_ink): (impl IntoFragment<'a>, Color),
 ) -> Element<'a, Message> {
-    let mut line = Flex::row()
-        .w(Size::FILL)
-        .push_auto(flag)
-        .push_auto(name)
-        .push_auto(server)
-        .push_auto(protocol);
-
-    // Метка подписки стоит до распорки, иначе задержка съезжает на таких строках.
-    if let Some(managed) = managed {
-        line = line.push_auto(managed);
-    }
-
-    line.push(ui::spring())
-        .push_auto(latency)
-        .gap(CELL)
-        .align(Alignment::Center)
-        .build()
+    // В узком окне протокол и детали сжимаются вместе с адресом.
+    let endpoint = responsive(move |size| {
+        let available = (size.width - 2.0 * gap::SM).max(0.0);
+        let protocol_width = (available / 3.0).min(PROTOCOL_WIDTH);
+        let rest = available - protocol_width;
+        let detail_width = (rest / 2.0).min(DETAIL_WIDTH);
+        iced::widget::row![
+            grid::field(server, server_ink, rest - detail_width),
+            grid::field(protocol, protocol_ink, protocol_width),
+            grid::field(detail, protocol_ink, detail_width),
+        ]
+        .spacing(gap::SM)
+        .clip(true)
+        .into()
+    })
+    .height(grid::HEIGHT);
+    let rtt = container(glyphs(latency, latency_ink))
+        .align_right(LATENCY_WIDTH)
+        .clip(true);
+    grid::start(flags::slot(flag), grid::name(name, name_ink))
+        .push(endpoint)
+        .push(rtt)
+        .into()
 }
 
 fn latency(id: &ProfileId, pings: &Pings<'_>) -> String {
@@ -287,7 +265,7 @@ fn latency(id: &ProfileId, pings: &Pings<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use iced::Color;
+    use iced::Length;
     use penguin_config::schema::outbound::RawOutbound;
     use serde_json::json;
 
@@ -328,36 +306,16 @@ mod tests {
     }
 
     #[test]
-    fn columns_keep_their_width() {
-        assert_eq!(pad("source", NAME_WIDTH).chars().count(), NAME_WIDTH);
-        assert_eq!(
-            cell("hysteria2", PROTOCOL_WIDTH).chars().count(),
-            PROTOCOL_WIDTH
-        );
-        assert_eq!(lpad("90 мс", LATENCY_WIDTH).chars().count(), LATENCY_WIDTH);
-    }
-
-    #[test]
-    fn the_chosen_row_never_shifts_its_columns() {
-        let dim = Color::WHITE;
-        let head: Element<'_, Message> = columns(
-            flags::slot(None),
-            glyphs(pad("ПРОФИЛЬ", NAME_WIDTH), dim),
-            glyphs(pad("СЕРВЕР", SERVER_WIDTH), dim),
-            glyphs(pad("ПРОТОКОЛ", PROTOCOL_WIDTH), dim),
-            None,
-            glyphs(lpad("ЗАДЕРЖКА", LATENCY_WIDTH), dim),
-        );
-        let row: Element<'_, Message> = columns(
-            flags::slot(crate::flags::Flag::of("jp")),
-            glyphs(pad("source", NAME_WIDTH), dim),
-            glyphs(pad("example.com:443", SERVER_WIDTH), dim),
-            glyphs(pad("hysteria2", PROTOCOL_WIDTH), dim),
-            None,
-            glyphs(lpad("42 мс", LATENCY_WIDTH), dim),
-        );
-
-        assert_eq!(head.as_widget().size(), row.as_widget().size());
+    fn subscription_details_and_latencies_fit_in_both_languages() {
+        for t in [&crate::i18n::ru::STRINGS, &crate::i18n::en::STRINGS] {
+            for label in [t.managed, t.server_details, "TCP | Reality"] {
+                assert!(grid::fits(label, DETAIL_WIDTH));
+            }
+            assert!(grid::fits(
+                &format!("{} {}", u32::MAX, t.millis),
+                LATENCY_WIDTH
+            ));
+        }
     }
 
     #[test]
@@ -397,7 +355,7 @@ mod tests {
     fn the_protocol_column_holds_the_names_that_are_coming() {
         for protocol in ["hysteria2", "shadowsocks", "wireguard", "vless"] {
             assert!(
-                protocol.chars().count() <= PROTOCOL_WIDTH,
+                grid::fits(protocol, PROTOCOL_WIDTH),
                 "`{protocol}` не помещается в столбец"
             );
         }

@@ -5,7 +5,7 @@ use iced::Element;
 use super::{found, row};
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
-use crate::screens::table::{self, action, group};
+use crate::screens::table::{self, grid, group};
 
 pub(super) fn append<'a>(state: &'a State, pinned: bool, rows: &mut Vec<Element<'a, Message>>) {
     let rules = &state.config.routing.rules;
@@ -33,9 +33,9 @@ pub(super) fn append<'a>(state: &'a State, pinned: bool, rows: &mut Vec<Element<
     let query = split.search.trim();
     if query.is_empty() {
         let fold = Some((collapsed, Message::SplitTunnel(toggle)));
-        let line = group::heading(state, title, indices.len(), fold);
+        let line = group::heading(state, title, "", indices.len(), fold);
         rows.push(if pinned {
-            line.build()
+            group::band(line)
         } else {
             with_controls(state, line)
         });
@@ -52,8 +52,8 @@ pub(super) fn append<'a>(state: &'a State, pinned: bool, rows: &mut Vec<Element<
         }
     }
     if !query.is_empty() && rows.len() > start {
-        let line = group::heading(state, title, rows.len() - start, None);
-        rows.insert(start, line.build());
+        let line = group::heading(state, title, "", rows.len() - start, None);
+        rows.insert(start, group::band(line));
     }
 }
 
@@ -63,15 +63,15 @@ fn with_controls<'a>(
 ) -> Element<'a, Message> {
     let t = crate::i18n::s();
     for (label, below) in [(t.move_up, false), (t.move_down, true)] {
-        if let Some(id) = state.manual_neighbor(below) {
-            let event = SplitTunnelMessage::ManualGroupMoved {
+        let event = state.manual_neighbor(below).map(|id| {
+            Message::SplitTunnel(SplitTunnelMessage::ManualGroupMoved {
                 subscription: id.into(),
                 below,
-            };
-            line = line.push_auto(action(label, 96.0, Message::SplitTunnel(event)));
-        }
+            })
+        });
+        line = line.push(grid::command(label, event));
     }
-    line.build()
+    group::band(line)
 }
 
 #[cfg(test)]

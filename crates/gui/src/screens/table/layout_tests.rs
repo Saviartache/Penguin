@@ -1,0 +1,150 @@
+use iced::advanced::graphics::text::font_system;
+use iced::advanced::renderer::Headless;
+use iced::advanced::widget::{Id, Operation, Tree};
+use iced::advanced::{Layout, layout};
+use iced::{Element, Pixels, Rectangle, Renderer, Size};
+use penguin_config::schema::outbound::RawOutbound;
+use penguin_config::schema::profile::Profile;
+use penguin_config::schema::rule::{Condition, Leaf, RuleAction};
+use penguin_config::schema::{SubscriptionRouting, SubscriptionRule};
+use serde_json::json;
+
+use crate::app::{Message, State};
+use crate::screens::{rules, servers};
+
+#[derive(Default)]
+struct Labels(Vec<(String, Rectangle)>);
+
+impl Operation for Labels {
+    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+        visit(self);
+    }
+
+    fn text(&mut self, _: Option<&Id>, bounds: Rectangle, value: &str) {
+        self.0.push((value.to_owned(), bounds));
+    }
+}
+
+impl Labels {
+    fn measure(mut view: Element<'_, Message>, width: f32) -> Self {
+        font_system()
+            .write()
+            .unwrap()
+            .load_font(uikit::font::NERD_FONT_BYTES.into());
+        let renderer = iced::futures::executor::block_on(<Renderer as Headless>::new(
+            crate::ui::FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let mut tree = Tree::new(&view);
+        let limits = layout::Limits::new(Size::ZERO, Size::new(width, 480.0));
+        let node = view.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let mut labels = Self::default();
+        view.as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), &renderer, &mut labels);
+        labels
+    }
+
+    fn get(&self, label: &str) -> Rectangle {
+        self.0
+            .iter()
+            .find(|(s, _)| s == label)
+            .unwrap_or_else(|| panic!("нет подписи {label}"))
+            .1
+    }
+
+    fn column(&self, header: &str, values: &[&str]) {
+        let left = self.get(header).x;
+        for value in values {
+            assert!((self.get(value).x - left).abs() < 0.01, "{value}");
+        }
+    }
+}
+
+fn sample() -> State {
+    let mut state = State::default();
+    state.connection.online = true;
+    let group = state
+        .config
+        .subscriptions
+        .entry("https-test".into())
+        .or_default();
+    group.title = "Подписка".into();
+    group.hide_servers = true;
+    group.use_routing = true;
+    let category = SubscriptionRule::new(
+        "geosite:category-media".into(),
+        RuleAction::Block,
+        &Condition::Leaf(Leaf::Domain(vec!["video.example".into()])),
+    )
+    .unwrap();
+    group.routing = Some(SubscriptionRouting {
+        rules: vec![category],
+        ..Default::default()
+    });
+    state.config.routing.rules = serde_json::from_value(json!([
+        {"id":"p", "name":"Игры", "pinned":true, "when":{"dest_port":[80]}, "action":"direct"},
+        {"id":"r", "name":"Работа", "enabled":false, "when":{"domain":["test.example"]}, "action":"tunnel"}
+    ]))
+    .unwrap();
+    let mut managed = Profile::new(
+        "de",
+        "Франкфурт",
+        RawOutbound::new(
+            "vless",
+            json!({"server":"hidden.example:443","security":"reality"}),
+        ),
+    );
+    managed.country = Some("de".into());
+    managed.subscription = Some("https-test".into());
+    state.config.profiles = vec![
+        Profile::new(
+            "home",
+            "Дом",
+            RawOutbound::new("shadowsocks", json!({"server":"example.com:443"})),
+        ),
+        managed,
+    ];
+    state.servers.latencies.push(("de".into(), Some(42)));
+    state
+}
+
+#[test]
+fn ping_stays_in_the_last_column_even_when_editing_is_hidden() {
+    let state = sample();
+    for width in [600.0, 720.0, 848.0, 1080.0] {
+        let labels = Labels::measure(servers::view(&state), width);
+        labels.column("ПРОФИЛЬ", &["Дом", "Подписка", "Франкфурт"]);
+        labels.column("СЕРВЕР", &["VLESS | TCP | Reality"]);
+        labels.column("ПРОТОКОЛ", &["vless"]);
+        if width >= 720.0 {
+            labels.column("СЕРВЕР", &["example.com:443"]);
+            labels.column("ДЕТАЛИ", &["TCP | Reality"]);
+        }
+        let right = labels.get("Удалить").center_x();
+        assert!(right > width - 60.0);
+        let pings: Vec<_> = labels.0.iter().filter(|(s, _)| s == "Пинг").collect();
+        assert_eq!(pings.len(), 2);
+        assert!(pings.iter().all(|(_, b)| b.center_x() == right));
+        assert!(!labels.0.iter().any(|(s, _)| s.contains("hidden")));
+        let latency = labels.get("42 мс");
+        let title = labels.get("ЗАДЕРЖКА");
+        assert_eq!(latency.x + latency.width, title.x + title.width);
+    }
+}
+
+#[test]
+fn personal_and_provider_rules_share_the_same_columns_and_action_slots() {
+    let state = sample();
+    for width in [600.0, 720.0, 848.0, 1080.0] {
+        let labels = Labels::measure(rules::view(&state), width);
+        let pin = labels.get("Закрепить");
+        assert_eq!(pin.center_x(), labels.get("Ниже").center_x());
+        assert_eq!(pin.center_x(), labels.get("Удалить").center_x());
+        assert_eq!(pin.center_x(), labels.get("Открепить").center_x());
+        labels.column("ГРУППА", &["Игры", "Работа", "GeoSite", "Мои правила"]);
+        labels.column("ЧТО ЗАБИРАЕТ", &["домены: 1", "category-media"]);
+        labels.column("КУДА", &["напрямую", "через тоннель", "заблокировать"]);
+    }
+}

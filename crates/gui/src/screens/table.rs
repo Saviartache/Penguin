@@ -6,10 +6,12 @@
 //! Строка поиска стоит внутри панели, внизу, как командная строка, и отбирает
 //! строки. Прокручивается только тело: шапка, подсказка и поиск стоят на месте.
 //!
-//! Значения выравниваются пробелами, поэтому только знаки, которые есть в
-//! ZedMono (см. [`crate::console`]): дефис в [`DASH`], тильда в [`clip`].
+//! Положение ячеек задаёт [`grid`], текст внутри них набран ZedMono.
 
+pub(super) mod grid;
 pub(super) mod group;
+#[cfg(test)]
+mod layout_tests;
 
 use std::sync::LazyLock;
 
@@ -63,7 +65,7 @@ const HORIZONTAL: char = '─';
 const PROMPT: char = '>';
 
 /// Прочерк на месте пустого значения.
-pub const DASH: char = '-';
+pub const DASH: &str = "-";
 
 /// Сила акцента у левого края выбранной строки (волна сходит на нет вправо).
 const SELECTED: f32 = 0.60;
@@ -84,19 +86,21 @@ pub fn panel<'a, M: 'a>(
     body: Element<'a, M>,
     hint: Element<'a, M>,
 ) -> Element<'a, M> {
-    frame(
-        Flex::col()
-            .w(Size::FILL)
-            .h(Size::FILL)
-            // Колонка полосы, как у строк в `scroll`: иначе столбцы шапки съезжают.
-            .push_auto(container(head).padding(scrollbar::safe(0.0)))
-            .push_auto(divider(palette))
-            .push(body)
-            .push_auto(hint)
-            .push_auto(search)
-            .gap(gap::XS)
-            .build(),
-    )
+    // Полоса прокрутки помещается в правое поле, не сдвигая строки влево.
+    let rail = scrollbar::safe(0.0);
+    let padding = Padding::new(gap::LG).right(gap::LG - rail.right);
+    let fixed = |item: Element<'a, M>| container(item).padding(rail).width(Length::Fill);
+    let content = Flex::col()
+        .w(Size::FILL)
+        .h(Size::FILL)
+        .push_auto(fixed(head))
+        .push_auto(fixed(divider(palette)))
+        .push(body)
+        .push_auto(fixed(hint))
+        .push_auto(fixed(search))
+        .gap(gap::XS)
+        .build();
+    viewport(content, padding)
 }
 
 /// Подсказка на всю ширину нижнего края, над полем поиска.
@@ -113,10 +117,14 @@ pub fn hint<'a, M: 'a>(palette: &Palette, value: &'a str) -> Element<'a, M> {
 
 /// Прямоугольник консоли во всю вкладку; обрезает заполнитель кромки.
 pub(super) fn frame<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+    viewport(content, Padding::new(PANEL_PADDING))
+}
+
+fn viewport<'a, M: 'a>(content: Element<'a, M>, padding: Padding) -> Element<'a, M> {
     container(content)
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding(Padding::new(PANEL_PADDING))
+        .padding(padding)
         .style(uikit::container::log_terminal_viewport as fn(&Theme) -> _)
         .clip(true)
         .into()
@@ -171,21 +179,24 @@ pub fn empty<'a, M: 'a>(palette: &Palette, reason: &str) -> Element<'a, M> {
 }
 
 /// Кнопка действия в конце строки; ширина числом, чтобы не двигать заголовок соседнего столбца.
-pub fn action<'a, M: 'a + Clone>(label: &str, width: f32, on_press: M) -> Element<'a, M> {
-    button(
-        container(
-            text(format!("[{label}]"))
-                .size(GLYPH)
-                .line_height(LineHeight::Relative(1.0))
-                .wrapping(Wrapping::None),
-        )
-        .center_x(Length::Fill),
-    )
-    .width(Length::Fixed(width))
-    .padding(ROW_PADDING)
-    .style(uikit::button::ghost)
-    .on_press(on_press)
-    .into()
+pub fn action<'a, M: 'a + Clone>(label: &'a str, width: f32, on_press: M) -> Element<'a, M> {
+    let part = |value: &'a str| {
+        text(value)
+            .size(GLYPH)
+            .line_height(LineHeight::Relative(1.0))
+            .wrapping(Wrapping::None)
+    };
+    let caption = iced::widget::row![
+        part("["),
+        container(part(label)).center_x(Length::Fill),
+        part("]")
+    ];
+    button(container(caption).center_y(grid::HEIGHT))
+        .width(width)
+        .padding(ROW_PADDING)
+        .style(uikit::button::ghost)
+        .on_press(on_press)
+        .into()
 }
 
 /// Черта во всю ширину — под шапкой и за заголовком раздела.
@@ -265,28 +276,17 @@ pub fn pad(value: &str, width: usize) -> String {
     out
 }
 
-/// То же слева: значение встаёт по правому краю столбца.
-pub fn lpad(value: &str, width: usize) -> String {
-    let head = width.saturating_sub(value.chars().count());
-    let mut out = String::with_capacity(value.len() + head);
-    out.extend(std::iter::repeat_n(' ', head));
-    out.push_str(value);
-    out
-}
-
 /// Обрезает по знакам, не по байтам; хвост помечен тильдой (есть в шрифте кита).
 pub fn clip(value: &str, width: usize) -> String {
-    if value.chars().count() <= width {
+    if width == 0 {
+        return String::new();
+    }
+    if value.chars().nth(width).is_none() {
         return value.to_owned();
     }
     let mut out: String = value.chars().take(width.saturating_sub(1)).collect();
     out.push('~');
     out
-}
-
-/// Обрезает и дополняет разом.
-pub fn cell(value: &str, width: usize) -> String {
-    pad(&clip(value, width), width)
 }
 
 /// Подходит ли строка под поиск: по всем полям; пустой запрос пропускает всё.
@@ -309,14 +309,8 @@ mod tests {
     fn columns_keep_their_width() {
         assert_eq!(pad("source", 18).chars().count(), 18);
         assert_eq!(pad("", 18).chars().count(), 18);
-        assert_eq!(lpad("90 мс", 8).chars().count(), 8);
-        assert_eq!(cell("hysteria2", 12).chars().count(), 12);
-    }
-
-    #[test]
-    fn a_value_at_the_right_edge_is_padded_on_the_left() {
-        assert!(lpad("42 мс", 8).starts_with("   "));
-        assert!(lpad("42 мс", 8).ends_with("42 мс"));
+        assert_eq!(clip("90 мс", 0), "");
+        assert_eq!(clip("90 мс", 1), "~");
     }
 
     #[test]
@@ -324,7 +318,6 @@ mod tests {
         let long = "и".repeat(100);
         assert_eq!(clip(&long, 18).chars().count(), 18);
         assert!(clip(&long, 18).ends_with('~'));
-        assert_eq!(cell(&long, 18).chars().count(), 18);
     }
 
     #[test]

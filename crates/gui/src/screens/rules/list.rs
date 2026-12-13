@@ -9,8 +9,9 @@
 //! Выключенная группа приглушена и помечена словом: вычёркивания нет в шрифте,
 //! а спрятанную группу ищут и не находят.
 
-use iced::widget::{Id, button, mouse_area};
-use iced::{Alignment, Element, Length, Padding};
+use iced::widget::text::IntoFragment;
+use iced::widget::{Id, mouse_area};
+use iced::{Alignment, Color, Element};
 use penguin_config::schema::rule::RuleConfig;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
 use uikit::tokens::ink;
@@ -20,34 +21,17 @@ use crate::app::TAB_GAP;
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::{ScrollEdge, State};
 use crate::screens::rules::describe::{condition_values, describe_action, describe_condition};
-use crate::screens::table::{
-    self, BUTTON_HEIGHT, CELL, ROW_GAP, ROW_PADDING, cell, glyphs, lpad, pad,
-};
+use crate::screens::table::{self, BUTTON_HEIGHT, ROW_GAP, glyphs, grid};
 use crate::ui;
 
 mod manual;
 mod providers;
 
-/// Ширина столбца имени в знаках: имя и есть то, по чему группу узнают.
-/// Длинное режется, а не двигает условие. Условие — резиновое: забирает всё
-/// место между именем и действием.
-const NAME_WIDTH: usize = 26;
-
-/// Самая длинная подпись маршрута — «through the tunnel».
-const ACTION_WIDTH: usize = 18;
-
-/// Кнопка закрепления за столбцом маршрута.
-const PIN_WIDTH: f32 = 88.0;
-
-/// Зазор между столбцами в знаках: в один знак соседние столбцы читаются
-/// одной фразой.
-const COLUMN_GAP: f32 = 2.0;
+/// Оставляем место и для имени профиля после подписи маршрута.
+const ACTION_WIDTH: f32 = 160.0;
 
 /// Имя прокрутки списка: её двигает автопрокрутка при перетаскивании.
 pub const SCROLL: Id = Id::new("rules");
-
-/// Высота строки: знак без интерлиньяжа и отступы.
-const ROW_HEIGHT: f32 = table::GLYPH + ROW_PADDING.top + ROW_PADDING.bottom;
 
 /// Собирает вкладку целиком.
 pub fn view(state: &State) -> Element<'_, Message> {
@@ -142,29 +126,17 @@ fn edge<'a>(
 /// Шапка таблицы с тем же отступом, что у строки.
 fn head(state: &State) -> Element<'_, Message> {
     let strings = crate::i18n::s();
-    let dim = ink::level(&state.palette, ink::TERTIARY);
+    let dim = ink::level(&state.palette, ink::SECONDARY);
 
     let titles = columns(
-        glyphs(pad(strings.rule, NAME_WIDTH), dim),
-        glyphs(strings.condition, dim),
-        None,
-        glyphs(lpad(strings.action, ACTION_WIDTH), dim),
+        strings.rule,
+        strings.condition,
+        strings.action,
+        true,
+        dim,
+        dim,
     );
-
-    without_pin(
-        iced::widget::container(titles)
-            .padding(ROW_PADDING)
-            .width(Length::Fill)
-            .into(),
-    )
-}
-
-/// У заголовка и правил провайдера маршрут на одной вертикали с личными.
-fn without_pin<'a, M: 'a>(line: Element<'a, M>) -> Element<'a, M> {
-    iced::widget::container(line)
-        .padding(Padding::ZERO.right(PIN_WIDTH))
-        .width(Length::Fill)
-        .into()
+    grid::heading(titles, 1, dim)
 }
 
 fn visible_rows(state: &State) -> Vec<Element<'_, Message>> {
@@ -209,17 +181,11 @@ pub fn found(rule: &RuleConfig, query: &str) -> bool {
 
 fn rule_cells<'a>(state: &State, rule: &'a RuleConfig) -> Element<'a, Message> {
     let palette = &state.palette;
-    let action = describe_action(&rule.action);
-
-    let (name_ink, condition_ink, action_ink) = if rule.enabled {
-        (
-            palette.text,
-            ink::level(palette, ink::SECONDARY),
-            ink::level(palette, ink::SECONDARY),
-        )
+    let (name_ink, detail_ink) = if rule.enabled {
+        (palette.text, ink::level(palette, ink::SECONDARY))
     } else {
         let faint = ink::level(palette, ink::TERTIARY);
-        (faint, faint, faint)
+        (faint, faint)
     };
 
     let name = if rule.name.trim().is_empty() {
@@ -227,21 +193,13 @@ fn rule_cells<'a>(state: &State, rule: &'a RuleConfig) -> Element<'a, Message> {
     } else {
         rule.name.as_str()
     };
-    let off = (!rule.enabled).then(|| {
-        glyphs(
-            crate::i18n::s().rule_off,
-            ink::level(palette, ink::TERTIARY),
-        )
-    });
-
     columns(
-        glyphs(cell(name, NAME_WIDTH), name_ink),
-        glyphs(describe_condition(&rule.when), condition_ink),
-        off,
-        glyphs(
-            lpad(&table::clip(&action, ACTION_WIDTH), ACTION_WIDTH),
-            action_ink,
-        ),
+        name,
+        describe_condition(&rule.when),
+        describe_action(&rule.action),
+        rule.enabled,
+        name_ink,
+        detail_ink,
     )
 }
 
@@ -250,11 +208,7 @@ fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, 
     // Без `on_press`: нажатие ловит зона перетаскивания вокруг, кнопка его съела бы.
     // Волна помечает включённое и взятое.
     let held = state.split_tunnel.dragging == Some(index);
-    let line = button(rule_cells(state, rule))
-        .width(Length::Fill)
-        .height(px(ROW_HEIGHT))
-        .padding(ROW_PADDING)
-        .style(table::row_style(rule.enabled || held));
+    let line = table::selectable(rule_cells(state, rule), rule.enabled || held, None);
 
     // Без взятого правила проход курсора не шумит.
     let mut zone = Draggable::new(line)
@@ -281,43 +235,34 @@ fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, 
         id: rule.id.clone(),
         pinned: !rule.pinned,
     });
-    Flex::row()
-        .w(Size::FILL)
-        .push(body)
-        .push_auto(table::action(label, PIN_WIDTH, pin))
-        .gap(gap::NONE)
-        .align(Alignment::Center)
-        .build()
+    iced::widget::row![body, grid::command(label, Some(pin))]
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// Ряд ячеек — общий для шапки и строк, чтобы столбцы не разъезжались.
-fn columns<'a, Message: 'a>(
-    name: Element<'a, Message>,
-    condition: Element<'a, Message>,
-    off: Option<Element<'a, Message>>,
-    action: Element<'a, Message>,
+fn columns<'a>(
+    name: &'a str,
+    condition: impl IntoFragment<'a>,
+    action: impl IntoFragment<'a>,
+    enabled: bool,
+    name_ink: Color,
+    detail_ink: Color,
 ) -> Element<'a, Message> {
-    // Условие забирает всё свободное место; не влезшее срезается краем, а не
-    // наезжает на действие.
-    let condition = iced::widget::container(condition)
-        .width(Length::Fill)
-        .clip(true);
-    let mut line = Flex::row().w(Size::FILL).push_auto(name).push(condition);
-
-    // «Выкл» — перед действием: столбцы слева от него не сдвигаются.
-    if let Some(off) = off {
-        line = line.push_auto(off);
-    }
-
-    line.push_auto(action)
-        .gap(CELL * COLUMN_GAP)
-        .align(Alignment::Center)
-        .build()
+    let mark = if enabled {
+        ""
+    } else {
+        crate::i18n::s().rule_off
+    };
+    grid::start(glyphs(mark, detail_ink), grid::name(name, name_ink))
+        .push(grid::stretch(condition, detail_ink))
+        .push(grid::field(action, detail_ink, ACTION_WIDTH))
+        .into()
 }
 
 #[cfg(test)]
 mod tests {
-    use iced::Color;
+    use iced::Length;
     use penguin_config::schema::rule::RuleAction;
     use serde_json::json;
 
@@ -381,25 +326,6 @@ mod tests {
     }
 
     #[test]
-    fn columns_never_shift_between_the_head_and_a_row() {
-        let dim = Color::WHITE;
-        let head: Element<'_, Message> = columns(
-            glyphs(pad("ПРАВИЛО", NAME_WIDTH), dim),
-            glyphs("УСЛОВИЕ", dim),
-            None,
-            glyphs(lpad("ДЕЙСТВИЕ", ACTION_WIDTH), dim),
-        );
-        let row: Element<'_, Message> = columns(
-            glyphs(pad("Игры мимо", NAME_WIDTH), dim),
-            glyphs("приложения: 1, домены и поддомены: 39", dim),
-            None,
-            glyphs(lpad("напрямую", ACTION_WIDTH), dim),
-        );
-
-        assert_eq!(head.as_widget().size(), row.as_widget().size());
-    }
-
-    #[test]
     fn default_routes_fit_the_action_column_in_both_languages() {
         for strings in [&crate::i18n::ru::STRINGS, &crate::i18n::en::STRINGS] {
             for label in [
@@ -407,7 +333,7 @@ mod tests {
                 strings.action_direct,
                 strings.action_block,
             ] {
-                assert_eq!(table::clip(label, ACTION_WIDTH), label);
+                assert!(grid::fits(label, ACTION_WIDTH));
             }
         }
     }
@@ -423,10 +349,10 @@ mod tests {
             },
         ] {
             let described = describe_action(&action);
-            let placed = lpad(&table::clip(&described, ACTION_WIDTH), ACTION_WIDTH);
+            let placed = grid::field(&described, Color::WHITE, ACTION_WIDTH);
             assert_eq!(
-                placed.chars().count(),
-                ACTION_WIDTH,
+                placed.as_widget().size().width,
+                Length::Fixed(ACTION_WIDTH),
                 "`{described}` не встало в столбец действия"
             );
         }

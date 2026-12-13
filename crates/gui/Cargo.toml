@@ -47,3 +47,7 @@ serde_json.workspace = true
 tracing.workspace = true
 # Разбор подсетей в правилах до сохранения.
 ipnet.workspace = true
+
+[dev-dependencies]
+# Раскладка настоящих виджетов без окна и графического адаптера.
+iced = { workspace = true, features = ["tiny-skia"] }

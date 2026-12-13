@@ -28,8 +28,12 @@ pub struct Strings {
     pub server: &'static str,
     /// Протокол.
     pub protocol: &'static str,
+    /// Метка подписки или транспорта в строке сервера.
+    pub server_details: &'static str,
     /// Задержка до сервера.
     pub latency: &'static str,
+    /// Общая шапка кнопок таблицы.
+    pub table_actions: &'static str,
 
     /// Раздел трафика.
     pub traffic: &'static str,
@@ -764,6 +768,8 @@ mod tests {
                 table.managed,
                 table.add_server,
                 table.choose_protocol,
+                table.server_details,
+                table.table_actions,
                 table.protocols_special,
                 table.protocols_udp,
                 table.protocols_tcp,
