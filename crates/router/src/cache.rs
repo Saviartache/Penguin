@@ -23,6 +23,7 @@ const MAX_ENTRIES: usize = 8192;
 struct Key {
     network: Network,
     destination_ip: Option<IpAddr>,
+    sniffed: bool,
     port: u16,
     domain: Option<Box<str>>,
     process: Option<Box<str>>,
@@ -33,6 +34,7 @@ impl Key {
         Self {
             network: flow.network,
             destination_ip: flow.destination_ip(),
+            sniffed: flow.sniffed,
             port: flow.destination.port,
             domain: flow.domain().map(Into::into),
             process: flow.process.as_ref().map(|p| (&*p.path).into()),
@@ -42,6 +44,7 @@ impl Key {
     fn is(&self, flow: &FlowContext) -> bool {
         self.network == flow.network
             && self.destination_ip == flow.destination_ip()
+            && self.sniffed == flow.sniffed
             && self.port == flow.destination.port
             && self.domain.as_deref() == flow.domain()
             && self.process.as_deref() == flow.process.as_ref().map(|p| &*p.path)
@@ -73,6 +76,7 @@ impl DecisionCache {
         self.hasher.hash_one((
             flow.network,
             flow.destination_ip(),
+            flow.sniffed,
             flow.destination.port,
             flow.domain(),
             flow.process.as_ref().map(|p| &*p.path),

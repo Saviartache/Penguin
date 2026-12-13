@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 use penguin_config::schema::outbound::RawOutbound;
 use penguin_config::schema::profile::Profile;
+use penguin_config::schema::routing::TunnelMode;
 use penguin_config::schema::rule::{Condition, Leaf, RuleAction};
 use penguin_config::schema::{
     DomainStrategy, SubscriptionRouting, SubscriptionRule, SubscriptionSettings,
@@ -168,6 +169,44 @@ fn cli_respects_saved_group_order_before_fallback() -> Result<(), Box<dyn std::e
     let trace = explain(&store, "198.51.100.1:443")?;
     assert_eq!(trace["decision"], "block");
     assert_eq!(trace["rules"][1]["id"], "manual");
+    assert_eq!(trace["rules"][1]["decisive"], true);
+    Ok(())
+}
+
+#[test]
+fn cli_uses_saved_exceptions_and_the_local_fallback() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let store = ConfigStore::new(Paths::rooted(dir.path()));
+    let mut config = routing_config()?;
+    config.active_profile = Some("first".into());
+    let settings = config.subscriptions.get_mut("https-first").unwrap();
+    settings.rules_before_manual = true;
+    settings.fallback_override = Some(TunnelMode::Block);
+    let routes = settings.routing.as_mut().unwrap();
+    routes.strategy = DomainStrategy::AsIs;
+    routes.rules.push(SubscriptionRule::new(
+        "geosite:test".into(),
+        RuleAction::Direct,
+        &Condition::Leaf(Leaf::DomainSuffix(vec!["site.example".into()])),
+    )?);
+    config.routing.rules = serde_json::from_value(json!([
+        {"id":"regular", "priority":-20, "when":{"dest_port":[443]}, "action":"block"},
+        {"id":"exception", "pinned":true, "priority":20, "action":"tunnel",
+         "when":{"all":[{"dest_ip":["192.0.2.0/24"]}, {"dest_port":[443]}]}}
+    ]))?;
+    store.save(&config)?;
+    let trace = explain(&store, "site.example:443")?;
+    assert_eq!(trace["decision"], "proxy[first]");
+    assert_eq!(trace["rules"][0]["id"], "exception");
+    assert_eq!(trace["rules"][0]["decisive"], true);
+    assert_eq!(trace["rules"][3]["id"], "regular");
+    assert_eq!(explain(&store, "site.example:80")?["decision"], "direct");
+    assert_eq!(explain(&store, "198.51.100.1:80")?["decision"], "block");
+
+    config.routing.rules[1].enabled = false;
+    store.save(&config)?;
+    let trace = explain(&store, "site.example:443")?;
+    assert_eq!(trace["decision"], "direct");
     assert_eq!(trace["rules"][1]["decisive"], true);
     Ok(())
 }

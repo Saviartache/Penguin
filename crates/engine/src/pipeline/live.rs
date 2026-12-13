@@ -92,9 +92,12 @@ impl LiveFlows {
         }
     }
 
-    /// Обрывает соединения, которым `decide` даёт другое решение; возвращает их число.
-    pub fn revise(&self, decide: impl Fn(&FlowContext) -> ResolvedDecision) -> usize {
-        self.revoke(|flow| decide(&flow.context) != flow.decision)
+    /// Отзывает соединения с изменившимся решением или недостающими данными (`None`).
+    pub fn revise<D: Into<Option<ResolvedDecision>>>(
+        &self,
+        decide: impl Fn(&FlowContext) -> D,
+    ) -> usize {
+        self.revoke(|flow| decide(&flow.context).into().as_ref() != Some(&flow.decision))
     }
 
     pub(crate) fn revoke_tunnel(&self, old: &Arc<dyn Outbound>) -> usize {

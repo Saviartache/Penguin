@@ -25,6 +25,7 @@ use crate::output::{Format, emit, table};
 struct RuleRow {
     id: String,
     name: String,
+    pinned: bool,
     priority: i32,
     condition: String,
     action: String,
@@ -64,6 +65,7 @@ fn list(router: &Router, format: Format) -> Result<()> {
         .map(|rule| RuleRow {
             id: rule.id.to_string(),
             name: rule.name.clone(),
+            pinned: rule.pinned,
             priority: rule.priority,
             condition: rule.condition.describe(),
             action: format!("{:?}", rule.action),
@@ -79,9 +81,11 @@ fn list(router: &Router, format: Format) -> Result<()> {
         }
         let table_rows: Vec<Vec<String>> = rows
             .iter()
-            .map(|r| {
+            .enumerate()
+            .map(|(index, r)| {
                 vec![
-                    r.priority.to_string(),
+                    (index + 1).to_string(),
+                    if r.pinned { "да" } else { "" }.into(),
                     r.name.clone(),
                     r.condition.clone(),
                     r.action.clone(),
@@ -90,7 +94,7 @@ fn list(router: &Router, format: Format) -> Result<()> {
             .collect();
         // Порядок — как при разборе.
         table(
-            &["приоритет", "правило", "условие", "действие"],
+            &["порядок", "закреплено", "правило", "условие", "действие"],
             &table_rows,
         )
     });

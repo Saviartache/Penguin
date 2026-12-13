@@ -26,6 +26,10 @@ struct Node {
 }
 
 impl Node {
+    fn is_empty(&self) -> bool {
+        !self.terminal && self.children.iter().all(Option::is_none)
+    }
+
     /// Добавляет префикс.
     fn insert(&mut self, bits: &[u8], prefix_len: u8) {
         let mut node = self;
@@ -105,13 +109,20 @@ impl IpSet {
 
     /// Набор пуст.
     pub fn is_empty(&self) -> bool {
-        self.labels.is_empty()
+        self.v4.is_empty() && self.v6.is_empty()
     }
 }
 
 impl Matcher for IpSet {
     fn matches(&self, target: &MatchTarget<'_>) -> bool {
         target.destination_ip.is_some_and(|ip| self.contains(ip))
+    }
+
+    fn matches_without_ip(&self, target: &MatchTarget<'_>) -> Option<bool> {
+        if self.is_empty() {
+            return Some(false);
+        }
+        target.destination_ip.map(|ip| self.contains(ip))
     }
 
     fn describe(&self) -> String {
@@ -209,5 +220,17 @@ mod tests {
         let set = IpSet::new();
         assert!(set.is_empty());
         assert!(!set.contains(ip("1.2.3.4")));
+    }
+
+    #[test]
+    fn only_a_nonempty_set_needs_a_missing_ip() {
+        let mut target = crate::test_support::target();
+        let mut prefixes = IpSet::new();
+        target.destination_ip = None;
+        assert_eq!(prefixes.matches_without_ip(&target), Some(false));
+        prefixes.insert("192.0.2.0/24".parse().unwrap());
+        assert_eq!(prefixes.matches_without_ip(&target), None);
+        target.destination_ip = Some(ip("192.0.2.5"));
+        assert_eq!(prefixes.matches_without_ip(&target), Some(true));
     }
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use penguin_config::RootConfig;
 use penguin_config::schema::routing::TunnelMode;
-use penguin_config::schema::rule::{Condition, Leaf, RuleConfig};
+use penguin_config::schema::rule::RuleConfig;
 use penguin_config::schema::{DomainStrategy, SubscriptionRouting};
 use penguin_core::id::{OutboundId, RuleId};
 use penguin_match::logic::Always;
@@ -13,14 +13,14 @@ use penguin_match::matcher::Matcher;
 use penguin_match::target::MatchTarget;
 
 use super::{CompileContext, Rule, RuleSet, compile};
-use crate::{Decision, RouterError, RouterResult};
+use crate::{Decision, FlowContext, RouterError, RouterResult};
 
 pub(super) type Groups = HashMap<OutboundId, Arc<Group>>;
 
 pub(super) struct Group {
     rules: Vec<Rule>,
     before_manual: bool,
-    /// GlobalProxy применяется только после обеих групп.
+    /// Явный выбор пользователя либо GlobalProxy после всех правил.
     fallback: Rule,
     /// До этого индекса в правилах подписки достаточно одного имени.
     before_lookup: Option<usize>,
@@ -38,7 +38,13 @@ impl RuleSet {
             if settings.use_routing
                 && let Some(source) = &settings.routing
             {
-                let group = Group::compile(id, source, settings.rules_before_manual, ctx)?;
+                let group = Group::compile(
+                    id,
+                    source,
+                    settings.rules_before_manual,
+                    settings.fallback_override,
+                    ctx,
+                )?;
                 groups.insert(id, Arc::new(group));
             }
         }
@@ -53,32 +59,99 @@ impl RuleSet {
 
     /// Порядок проверки для выбранного сервера с учётом его подписки.
     pub fn for_profile(&self, active: &OutboundId) -> impl Iterator<Item = &Rule> {
-        let manual = self.rules.as_slice();
-        let (first, second, fallback) = match self.subscriptions.get(active) {
-            Some(g) if g.before_manual => (g.rules.as_slice(), manual, Some(&g.fallback)),
-            Some(g) => (manual, g.rules.as_slice(), Some(&g.fallback)),
-            None => (manual, &[][..], None),
+        self.ordered_rules(active, None).map(|(rule, _)| rule)
+    }
+
+    pub(crate) fn checks<'a>(
+        &'a self,
+        active: &OutboundId,
+        flow: &'a FlowContext,
+    ) -> impl Iterator<Item = (&'a Rule, bool)> {
+        let target = flow.as_match_target();
+        let mut domain = target;
+        domain.destination_ip = None;
+        let from_dns = !flow.sniffed && flow.resolved_ip.is_some() && target.domain.is_some();
+        self.ordered_rules(active, from_dns.then_some(domain))
+            .map(move |(rule, use_ip)| {
+                let matched = rule.matches(if use_ip { &target } else { &domain });
+                (rule, matched)
+            })
+    }
+
+    // Учитывать ли дополнительный адрес для каждого правила. Проверку стратегии
+    // откладываем до подписки, чтобы совпавшее исключение не обходило её категории.
+    pub(crate) fn ordered_rules<'a>(
+        &'a self,
+        active: &OutboundId,
+        domain: Option<MatchTarget<'a>>,
+    ) -> impl Iterator<Item = (&'a Rule, bool)> {
+        let (first, group, last) = self.ordered_groups(active);
+        let categories = group.into_iter().flat_map(move |g| {
+            let use_ip = domain.is_none_or(|target| g.needs_ip(&target));
+            g.rules.iter().map(move |rule| (rule, use_ip))
+        });
+        first
+            .iter()
+            .map(|r| (r, true))
+            .chain(categories)
+            .chain(last.iter().map(|r| (r, true)))
+            .chain(group.map(|g| (&g.fallback, true)))
+    }
+
+    fn ordered_groups(&self, active: &OutboundId) -> (&[Rule], Option<&Group>, &[Rule]) {
+        let group = self.subscriptions.get(active).map(Arc::as_ref);
+        let split = if group.is_some_and(|g| g.before_manual) {
+            self.pinned_len
+        } else {
+            self.rules.len()
         };
-        first.iter().chain(second).chain(fallback)
+        let (first, last) = self.rules.split_at(split);
+        (first, group, last)
     }
 
     pub(crate) fn needs_ip(&self, active: &OutboundId, target: &MatchTarget<'_>) -> bool {
-        let Some(group) = self.subscriptions.get(active) else {
+        let (first, group, last) = self.ordered_groups(active);
+        let lookup = group.and_then(|g| g.before_lookup);
+        if !self.uses_ip && lookup.is_none() {
             return false;
-        };
-        let Some(end) = group.before_lookup else {
-            return false;
-        };
-        (group.before_manual || self.first_match(target).is_none())
-            && !group.rules[..end].iter().any(|r| r.matches(target))
+        }
+        if let Some(needed) = manual_lookup(first, target) {
+            return needed;
+        }
+        if let Some(group) = group {
+            if lookup.is_some() {
+                return group.needs_ip(target);
+            }
+            if last.is_empty() || group.rules.iter().any(|r| r.matches(target)) {
+                return false;
+            }
+        }
+        manual_lookup(last, target).unwrap_or(false)
     }
 }
 
+// Если ни одно правило не подошло, очередь переходит к следующей группе.
+fn manual_lookup(rules: &[Rule], target: &MatchTarget<'_>) -> Option<bool> {
+    rules
+        .iter()
+        .find_map(|rule| match rule.condition.matches_without_ip(target) {
+            Some(false) => None,
+            Some(true) => Some(false),
+            None => Some(true),
+        })
+}
+
 impl Group {
+    fn needs_ip(&self, target: &MatchTarget<'_>) -> bool {
+        self.before_lookup
+            .is_some_and(|end| !self.rules[..end].iter().any(|r| r.matches(target)))
+    }
+
     fn compile(
         id: &str,
         source: &SubscriptionRouting,
         before_manual: bool,
+        fallback_override: Option<TunnelMode>,
         ctx: &CompileContext,
     ) -> RouterResult<Self> {
         let mut rules = Vec::new();
@@ -87,13 +160,14 @@ impl Group {
             let when = item
                 .condition()
                 .map_err(|e| RouterError::rule(id, e.to_string()))?;
-            if uses_ip(&when) {
+            if when.uses_ip() {
                 first_ip.get_or_insert(rules.len());
             }
             let config = RuleConfig {
                 id: format!("subscription/{id}/{index}"),
                 name: item.name.clone(),
                 priority: if before_manual { i32::MIN } else { i32::MAX },
+                pinned: false,
                 enabled: true,
                 action: item.action.clone(),
                 when,
@@ -110,14 +184,16 @@ impl Group {
         };
         let fallback = Rule {
             id: RuleId::new(format!("subscription/{id}/default")),
-            name: "Остальной трафик подписки".into(),
+            name: if fallback_override.is_some() {
+                "Всё остальное (мой выбор)"
+            } else {
+                "Всё остальное (провайдер)"
+            }
+            .into(),
+            pinned: false,
             priority: i32::MAX,
             condition: Box::new(Always),
-            action: if source.global_proxy {
-                Decision::ActiveTunnel
-            } else {
-                Decision::Direct
-            },
+            action: Decision::from(fallback_override.unwrap_or_else(|| source.fallback_mode())),
         };
         Ok(Self {
             rules,
@@ -125,14 +201,6 @@ impl Group {
             fallback,
             before_lookup,
         })
-    }
-}
-
-fn uses_ip(condition: &Condition) -> bool {
-    match condition {
-        Condition::Leaf(Leaf::DestIp(_)) => true,
-        Condition::Any { any } => any.iter().any(uses_ip),
-        _ => false,
     }
 }
 

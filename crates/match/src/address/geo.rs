@@ -101,6 +101,13 @@ impl Matcher for GeoIpSet {
             .is_some_and(|country| self.countries.contains(&country))
     }
 
+    fn matches_without_ip(&self, target: &MatchTarget<'_>) -> Option<bool> {
+        if self.database.is_none() || self.countries.is_empty() {
+            return Some(false);
+        }
+        target.destination_ip.map(|_| self.matches(target))
+    }
+
     fn describe(&self) -> String {
         let countries = self.countries.join(", ");
         match self.database {
@@ -144,6 +151,9 @@ mod tests {
         let set = GeoIpSet::new(None, ["RU"]);
         assert!(!set.matches(&crate::test_support::target()));
         assert!(set.describe().contains("не загружена"));
+        let mut target = crate::test_support::target();
+        target.destination_ip = None;
+        assert_eq!(set.matches_without_ip(&target), Some(false));
     }
 
     #[test]

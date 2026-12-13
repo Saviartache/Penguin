@@ -205,6 +205,7 @@ fn split(group: Group) -> Vec<RuleConfig> {
             id: String::new(),
             name: group.name.clone(),
             enabled: true,
+            pinned: false,
             priority: 0,
             when: any_of(leaves),
             action: group.action.clone(),

@@ -1,11 +1,10 @@
-//! Порядок разбора: по `priority`, при равенстве — как в файле; решает первое
-//! совпадение, не «самое точное».
+//! Сначала закреплённые правила, внутри каждой группы — по `priority`.
 
 use super::rule::Rule;
 
 /// Расставляет правила в порядке разбора (сортировка устойчивая).
 pub fn sort(rules: &mut [Rule]) {
-    rules.sort_by_key(|rule| rule.priority);
+    rules.sort_by_key(|rule| (!rule.pinned, rule.priority));
 }
 
 #[cfg(test)]
@@ -20,6 +19,7 @@ mod tests {
         Rule {
             id: RuleId::new(id),
             name: id.to_owned(),
+            pinned: false,
             priority,
             condition: Box::new(Always),
             action: Decision::Direct,

@@ -31,6 +31,13 @@ impl Matcher for IpFamilySet {
             .is_some_and(|family| self.0.contains(&family))
     }
 
+    fn matches_without_ip(&self, target: &MatchTarget<'_>) -> Option<bool> {
+        if self.0.is_empty() {
+            return Some(false);
+        }
+        target.family().map(|family| self.0.contains(&family))
+    }
+
     fn describe(&self) -> String {
         let parts: Vec<&str> = self.0.iter().map(|f| f.as_str()).collect();
         format!("версия IP в [{}]", parts.join(", "))
@@ -76,5 +83,8 @@ mod tests {
         let target = MatchTarget::to_domain(Network::Tcp, "example.com", 443);
         assert!(!IpFamilySet(vec![IpFamily::V4]).matches(&target));
         assert!(!IpFamilySet(vec![IpFamily::V6]).matches(&target));
+        let v6 = IpFamilySet(vec![IpFamily::V6]);
+        assert_eq!(v6.matches_without_ip(&target), None);
+        assert_eq!(IpFamilySet(vec![]).matches_without_ip(&target), Some(false));
     }
 }

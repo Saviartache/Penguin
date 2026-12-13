@@ -28,7 +28,7 @@ pub struct Exported {
 pub fn to_surge(rules: &[RuleConfig], mode: TunnelMode) -> Exported {
     let mut ordered: Vec<&RuleConfig> = rules.iter().collect();
     // Как у маршрутизатора: устойчиво, по приоритету.
-    ordered.sort_by_key(|rule| rule.priority);
+    ordered.sort_by_key(|rule| rule.order_key());
 
     let mut exported = Exported {
         text: "[Rule]\n".to_owned(),
@@ -212,6 +212,17 @@ mod tests {
         ]));
         let imported = parse_surge(&to_surge(&set, TunnelMode::Tunnel).text);
         assert_eq!(imported.rules[0].name, "Первое");
+    }
+
+    #[test]
+    fn export_places_pinned_exceptions_before_regular_rules() {
+        let set = rules(json!([
+            {"id":"rest", "priority":-10, "when":{"domain_suffix":["a.example"]}, "action":"direct"},
+            {"id":"pin", "priority":20, "pinned":true, "when":{"domain":["a.example"]}, "action":"block"}
+        ]));
+        let imported = parse_surge(&to_surge(&set, TunnelMode::Tunnel).text);
+        assert_eq!(imported.rules[0].name, "pin");
+        assert_eq!(imported.rules[1].name, "rest");
     }
 
     #[test]

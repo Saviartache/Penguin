@@ -29,13 +29,23 @@ pub struct RuleConfig {
     /// Выключенное правило остаётся в файле, но не участвует в разборе.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Чем меньше число, тем раньше проверяется правило.
+    /// Проверять перед всеми группами, включая приоритетные подписки.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// Чем меньше число, тем раньше проверяется правило внутри группы.
     #[serde(default)]
     pub priority: i32,
     /// Условие.
     pub when: Condition,
     /// Что делать при совпадении.
     pub action: RuleAction,
+}
+
+impl RuleConfig {
+    /// Порядок личных правил. Равные ключи сохраняют порядок в файле.
+    pub fn order_key(&self) -> (bool, i32) {
+        (!self.pinned, self.priority)
+    }
 }
 
 /// Действие правила.
@@ -141,6 +151,20 @@ pub enum Condition {
     },
     /// Лист.
     Leaf(Leaf),
+}
+
+impl Condition {
+    /// Может ли результат проверки зависеть от IP-адреса назначения.
+    pub fn uses_ip(&self) -> bool {
+        match self {
+            Self::All { all } => all.iter().any(Self::uses_ip),
+            Self::Any { any } => any.iter().any(Self::uses_ip),
+            Self::Not { not } => not.uses_ip(),
+            Self::Leaf(leaf) => {
+                matches!(leaf, Leaf::DestIp(_) | Leaf::GeoIp(_) | Leaf::IpVersion(_))
+            }
+        }
+    }
 }
 
 /// Элементарное условие.

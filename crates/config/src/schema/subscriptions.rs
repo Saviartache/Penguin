@@ -24,16 +24,15 @@ impl RootConfig {
         self.subscriptions.insert(id, settings);
     }
 
-    /// При загрузке подписки порядок групп берём из текущих настроек пользователя.
+    /// При обновлении поставщик не меняет порядок групп и личный маршрут по умолчанию.
     pub fn refresh_subscription_settings(
         &mut self,
         id: String,
         mut settings: super::SubscriptionSettings,
     ) {
-        settings.rules_before_manual = self
-            .subscriptions
-            .get(&id)
-            .is_some_and(|s| s.rules_before_manual);
+        let current = self.subscriptions.get(&id);
+        settings.rules_before_manual = current.is_some_and(|s| s.rules_before_manual);
+        settings.fallback_override = current.and_then(|s| s.fallback_override);
         self.set_subscription(id, settings);
     }
 
@@ -97,11 +96,45 @@ impl RootConfig {
 mod tests {
     use super::*;
     use crate::schema::outbound::RawOutbound;
+    use crate::schema::routing::TunnelMode;
+    use crate::schema::{SubscriptionRouting, SubscriptionSettings};
 
     fn managed(id: &str) -> Profile {
         let mut p = Profile::new(id, id, RawOutbound::new("wireguard", serde_json::json!({})));
         p.subscription = Some("a".to_owned());
         p
+    }
+
+    #[test]
+    fn refresh_replaces_the_provider_default_but_keeps_local_routing_choices() {
+        let mut config = RootConfig::default();
+        let local = SubscriptionSettings {
+            use_routing: true,
+            rules_before_manual: true,
+            fallback_override: Some(TunnelMode::Block),
+            routing: Some(SubscriptionRouting::default()),
+            ..Default::default()
+        };
+        config.set_subscription("a".into(), local.clone());
+        let downloaded = SubscriptionSettings {
+            use_routing: true,
+            routing: Some(SubscriptionRouting {
+                global_proxy: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        config.refresh_subscription_settings("a".into(), downloaded);
+        let stored = &config.subscriptions["a"];
+        assert!(stored.rules_before_manual);
+        assert_eq!(stored.fallback_override, Some(TunnelMode::Block));
+        let routes = stored.routing.as_ref().unwrap();
+        assert_eq!(routes.fallback_mode(), TunnelMode::Direct);
+
+        config.refresh_subscription_settings("b".into(), local);
+        let added = &config.subscriptions["b"];
+        assert!(!added.rules_before_manual);
+        assert_eq!(added.fallback_override, None);
     }
 
     #[test]

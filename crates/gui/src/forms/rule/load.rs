@@ -13,6 +13,7 @@ use super::draft::{Action, Draft, Section};
 pub fn load(index: usize, rule: &RuleConfig) -> Option<Draft> {
     let mut draft = Draft {
         index: Some(index),
+        pinned: rule.pinned,
         name: rule.name.clone(),
         action: action_of(&rule.action)?,
         ..Draft::default()
@@ -137,6 +138,7 @@ mod tests {
     fn a_built_group_opens_as_it_was_entered() {
         let draft = Draft {
             index: Some(2),
+            pinned: true,
             name: "Видео".to_owned(),
             processes: vec!["c:/chrome.exe".to_owned()],
             hosts: vec!["youtube.com".to_owned(), "10.0.0.0/8".to_owned()],

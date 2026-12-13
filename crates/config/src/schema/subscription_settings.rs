@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::profile::Profile;
+use super::routing::TunnelMode;
 
 /// Профиль заголовка User-Agent при запросе HTTPS-подписки.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +87,9 @@ pub struct SubscriptionSettings {
     pub use_routing: bool,
     /// Проверять категории подписки до личных правил. Остальной трафик идёт последним.
     pub rules_before_manual: bool,
+    /// Личный маршрут после всех правил. Без выбора действует GlobalProxy подписки.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback_override: Option<TunnelMode>,
     /// Последний полностью проверенный набор маршрутов без ссылок на базы.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routing: Option<super::SubscriptionRouting>,
@@ -115,6 +119,7 @@ impl Default for SubscriptionSettings {
             hwid_cookie: false,
             use_routing: false,
             rules_before_manual: false,
+            fallback_override: None,
             routing: None,
             timeout_secs: 20,
             updated_at: 0,
@@ -158,6 +163,31 @@ pub struct SubscriptionBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_override_is_optional_and_round_trips_through_toml_and_ipc() {
+        let legacy: SubscriptionSettings = toml::from_str("use_routing = true").unwrap();
+        let wire = serde_json::to_value(&legacy).unwrap();
+        assert!(wire.get("fallback_override").is_none());
+        let text = toml::to_string(&legacy).unwrap();
+        assert!(!text.contains("fallback_override"));
+        for mode in ["tunnel", "direct", "block"] {
+            let input = format!("use_routing = true\nfallback_override = '{mode}'");
+            let settings: SubscriptionSettings = toml::from_str(&input).unwrap();
+            let wire = serde_json::to_value(&settings).unwrap();
+            assert_eq!(wire["fallback_override"], mode);
+            assert_eq!(
+                serde_json::from_value::<SubscriptionSettings>(wire).unwrap(),
+                settings
+            );
+            let text = toml::to_string(&settings).unwrap();
+            assert_eq!(
+                toml::from_str::<SubscriptionSettings>(&text).unwrap(),
+                settings
+            );
+        }
+        assert!(toml::from_str::<SubscriptionSettings>("fallback_override = 'unknown'").is_err());
+    }
 
     #[test]
     fn provider_priority_is_opt_in_and_survives_storage_and_ipc() {

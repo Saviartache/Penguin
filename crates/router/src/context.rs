@@ -22,6 +22,8 @@ pub struct FlowContext {
     pub destination: SocketAddress,
     /// Числовой адрес, если он известен отдельно от имени.
     pub resolved_ip: Option<IpAddr>,
+    /// Имя распознано поверх исходного IP. Такой адрес доступен даже при AsIs.
+    pub(crate) sniffed: bool,
     /// Процесс-владелец; `None` — не определён, правила по процессу не применяются.
     pub process: Option<ProcessIdentity>,
 }
@@ -34,6 +36,7 @@ impl FlowContext {
             source,
             destination: SocketAddress::from(destination),
             resolved_ip: None,
+            sniffed: false,
             process: None,
         }
     }
@@ -45,6 +48,7 @@ impl FlowContext {
             source,
             destination,
             resolved_ip: None,
+            sniffed: false,
             process: None,
         }
     }
@@ -53,6 +57,7 @@ impl FlowContext {
     pub fn with_domain(mut self, domain: Address) -> Self {
         if let Some(ip) = self.destination.host.as_ip() {
             self.resolved_ip = Some(ip);
+            self.sniffed = true;
         }
         self.destination.host = domain;
         self

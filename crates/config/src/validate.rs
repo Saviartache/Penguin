@@ -223,6 +223,7 @@ mod tests {
             id: "r1".to_owned(),
             name: String::new(),
             enabled: true,
+            pinned: false,
             priority: 0,
             when: Condition::Leaf(Leaf::DestPort(vec![443])),
             action: RuleAction::Tunnel {

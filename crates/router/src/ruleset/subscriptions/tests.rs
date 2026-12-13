@@ -1,6 +1,6 @@
 use penguin_config::schema::outbound::RawOutbound;
 use penguin_config::schema::profile::Profile;
-use penguin_config::schema::rule::RuleAction;
+use penguin_config::schema::rule::{Condition, Leaf, RuleAction};
 use penguin_config::schema::{SubscriptionRule, SubscriptionSettings};
 use penguin_core::network::Network;
 use serde_json::json;
@@ -99,6 +99,112 @@ fn provider_first(strategy: DomainStrategy) -> RootConfig {
     settings.rules_before_manual = true;
     settings.routing.as_mut().unwrap().global_proxy = false;
     config
+}
+
+#[test]
+fn pinned_exception_beats_provider_first_without_moving_other_rules() {
+    let mut config = provider_first(DomainStrategy::IpOnDemand);
+    config.routing.rules.push(
+        serde_json::from_value(json!({
+            "id":"override", "pinned":true, "priority":2147483647,
+            "action":"tunnel", "when":{"domain":["www.example.org"]}
+        }))
+        .unwrap(),
+    );
+    let r = router(&config);
+    let site = flow("www.example.org:443");
+    assert!(!r.needs_ip(&site));
+    let trace = explain(&r, &site);
+    assert_eq!(trace.decision, "proxy[one]");
+    assert_eq!(trace.rules[0].id, "override");
+    assert!(trace.rules[0].decisive);
+    assert_eq!(trace.rules[3].id, "manual");
+    assert_eq!(
+        r.resolve(&flow("192.0.2.1:443")).decision,
+        ResolvedDecision::Direct
+    );
+    assert_eq!(
+        r.resolve(&flow("203.0.113.1:443")).decision,
+        ResolvedDecision::Block
+    );
+}
+
+#[test]
+fn personal_ip_rule_can_override_a_provider_domain_even_without_provider_dns() {
+    for strategy in [
+        DomainStrategy::AsIs,
+        DomainStrategy::IpIfNonMatch,
+        DomainStrategy::IpOnDemand,
+    ] {
+        let mut config = config(strategy);
+        config.routing.rules = serde_json::from_value(json!([
+            {"id":"ip", "action":"tunnel", "when":{"dest_ip":["192.0.2.0/24"]}},
+            {"id":"later", "action":"block", "when":{"dest_port":[443]}}
+        ]))
+        .unwrap();
+        let r = router(&config);
+        let mut site = flow("www.example.org:443");
+        assert!(r.needs_ip(&site), "{strategy:?}");
+        let addresses = ["203.0.113.1".parse().unwrap(), "192.0.2.3".parse().unwrap()];
+        site.resolved_ip = r.choose_ip(&site, &addresses);
+        assert_eq!(site.resolved_ip, Some(addresses[1]));
+        assert_eq!(explain(&r, &site).decision, "proxy[one]");
+    }
+}
+
+#[test]
+fn dns_for_a_missed_exception_does_not_change_the_provider_domain_decision() {
+    for strategy in [DomainStrategy::AsIs, DomainStrategy::IpIfNonMatch] {
+        let mut config = config(strategy);
+        config.routing.rules = serde_json::from_value(json!([{
+            "id":"other", "action":"tunnel", "when":{"dest_ip":["203.0.113.0/24"]}
+        }]))
+        .unwrap();
+        let r = router(&config);
+        let addresses = [
+            "198.51.100.1".parse().unwrap(),
+            "192.0.2.3".parse().unwrap(),
+        ];
+        let mut site = flow("www.example.org:443");
+        assert!(r.needs_ip(&site));
+        assert_eq!(r.choose_ip(&site, &addresses), Some(addresses[0]));
+        site.resolved_ip = Some(addresses[1]);
+        assert_eq!(r.resolve(&site).decision, ResolvedDecision::Block);
+        let trace = explain(&r, &site);
+        assert!(!trace.rules[1].matched);
+        assert!(trace.rules[2].decisive);
+
+        let sniffed = flow("192.0.2.3:443")
+            .with_domain(penguin_core::address::Address::domain("www.example.org"));
+        assert_eq!(r.resolve(&sniffed).decision, ResolvedDecision::Direct);
+        assert_eq!(r.resolve(&site).decision, ResolvedDecision::Block);
+    }
+}
+
+#[test]
+fn local_fallback_is_last_and_only_affects_its_subscription() {
+    let mut config = provider_first(DomainStrategy::AsIs);
+    for (mode, expected) in [
+        (Some(TunnelMode::Tunnel), "proxy[one]"),
+        (Some(TunnelMode::Block), "block"),
+        (Some(TunnelMode::Direct), "direct"),
+        (None, "direct"),
+    ] {
+        config
+            .subscriptions
+            .get_mut("https-test")
+            .unwrap()
+            .fallback_override = mode;
+        let r = router(&config);
+        assert_eq!(explain(&r, &flow("192.0.2.1:443")).decision, "direct");
+        assert_eq!(explain(&r, &flow("203.0.113.1:443")).decision, "block");
+        let rest = flow("203.0.113.1:80");
+        let trace = explain(&r, &rest);
+        assert_eq!(trace.decision, expected);
+        assert!(trace.rules.last().unwrap().decisive);
+        r.set_active("other".into());
+        assert_eq!(explain(&r, &rest).decision, "proxy[other]");
+    }
 }
 
 #[test]

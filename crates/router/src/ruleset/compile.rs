@@ -44,6 +44,7 @@ pub fn compile_rule(config: &RuleConfig, ctx: &CompileContext) -> RouterResult<R
         } else {
             config.name.clone()
         },
+        pinned: config.pinned,
         priority: config.priority,
         condition,
         action,

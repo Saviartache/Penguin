@@ -7,6 +7,7 @@ use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use penguin_core::base64;
 use serde::{Deserialize, Serialize};
 
+use super::routing::TunnelMode;
 use super::rule::{Condition, Leaf, RuleAction};
 use crate::error::{ConfigError, ConfigResult};
 
@@ -56,6 +57,15 @@ impl Default for SubscriptionRouting {
 }
 
 impl SubscriptionRouting {
+    /// Маршрут для трафика без совпадений, предложенный поставщиком.
+    pub fn fallback_mode(&self) -> TunnelMode {
+        if self.global_proxy {
+            TunnelMode::Tunnel
+        } else {
+            TunnelMode::Direct
+        }
+    }
+
     /// Быстрая проверка перед сохранением. Условия разбираются при компиляции.
     pub fn valid(&self) -> bool {
         self.fingerprint.len() <= 64

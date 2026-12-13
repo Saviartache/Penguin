@@ -35,13 +35,11 @@ pub struct Explanation {
 /// Объясняет, что случится с таким соединением; кэш не трогается.
 pub fn explain(router: &Router, flow: &FlowContext) -> Explanation {
     let verdict = router.evaluate(flow);
-    let target = flow.as_match_target();
 
     let mut decisive_found = false;
     let mut rules = Vec::new();
 
-    for rule in router.rule_set().for_profile(&router.active()) {
-        let matched = rule.matches(&target);
+    for (rule, matched) in router.rule_set().checks(&router.active(), flow) {
         let decisive = matched && !decisive_found;
         if decisive {
             decisive_found = true;

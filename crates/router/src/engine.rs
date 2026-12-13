@@ -39,11 +39,10 @@ impl Snapshot {
     }
 
     fn evaluate(&self, flow: &FlowContext) -> Verdict {
-        let target = flow.as_match_target();
-        if let Some(rule) = self
+        if let Some((rule, _)) = self
             .rules
-            .for_profile(&self.active)
-            .find(|r| r.matches(&target))
+            .checks(&self.active, flow)
+            .find(|(_, matched)| *matched)
         {
             return Verdict::by_rule(
                 rule.action.resolve(&self.active),
@@ -133,7 +132,7 @@ impl Router {
         current.rules.for_profile(&current.active).count()
     }
 
-    /// Нужна ли дополнительная проверка IP по стратегии текущей подписки.
+    /// Нужен ли адрес для проверки личного правила или категории подписки.
     pub fn needs_ip(&self, flow: &FlowContext) -> bool {
         if flow.destination_ip().is_some() || flow.domain().is_none() {
             return false;
@@ -152,7 +151,15 @@ impl Router {
         }
         let current = self.current.load();
         let mut target = flow.as_match_target();
-        for rule in current.rules.for_profile(&current.active) {
+        target.destination_ip = None;
+        for (rule, use_ip) in current.rules.ordered_rules(&current.active, Some(target)) {
+            if !use_ip {
+                target.destination_ip = None;
+                if rule.matches(&target) {
+                    return Some(first);
+                }
+                continue;
+            }
             for &address in addresses {
                 target.destination_ip = Some(address);
                 if rule.matches(&target) {
@@ -198,11 +205,7 @@ impl Router {
 
 /// Решение для соединения, не подошедшего ни под одно правило.
 pub fn default_decision(mode: TunnelMode, active: &OutboundId) -> ResolvedDecision {
-    match mode {
-        TunnelMode::Tunnel => Decision::ActiveTunnel.resolve(active),
-        TunnelMode::Direct => ResolvedDecision::Direct,
-        TunnelMode::Block => ResolvedDecision::Block,
-    }
+    Decision::from(mode).resolve(active)
 }
 
 #[cfg(test)]

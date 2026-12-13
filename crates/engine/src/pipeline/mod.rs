@@ -97,7 +97,7 @@ impl Pipeline {
         self
     }
 
-    /// Подключает кэш DNS для маршрутов подписки.
+    /// Подключает кэш DNS для правил маршрутизации.
     pub fn with_routing_dns(mut self, dns: Arc<crate::routing::RoutingDns>) -> Self {
         self.routing_dns = Some(dns);
         self

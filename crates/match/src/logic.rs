@@ -15,9 +15,30 @@ pub struct Not(pub Box<dyn Matcher>);
 /// Совпадает всегда. Нужен как умолчание и как заглушка в тестах.
 pub struct Always;
 
+// Без IP для «всех» достаточно одного отказа, для «любого» одного совпадения.
+fn combine_without_ip(
+    parts: &[Box<dyn Matcher>],
+    target: &MatchTarget<'_>,
+    decisive: bool,
+) -> Option<bool> {
+    let mut result = Some(!decisive);
+    for part in parts {
+        match part.matches_without_ip(target) {
+            Some(value) if value == decisive => return Some(value),
+            None => result = None,
+            Some(_) => {}
+        }
+    }
+    result
+}
+
 impl Matcher for All {
     fn matches(&self, target: &MatchTarget<'_>) -> bool {
         self.0.iter().all(|matcher| matcher.matches(target))
+    }
+
+    fn matches_without_ip(&self, target: &MatchTarget<'_>) -> Option<bool> {
+        combine_without_ip(&self.0, target, false)
     }
 
     fn describe(&self) -> String {
@@ -34,6 +55,10 @@ impl Matcher for Any {
         self.0.iter().any(|matcher| matcher.matches(target))
     }
 
+    fn matches_without_ip(&self, target: &MatchTarget<'_>) -> Option<bool> {
+        combine_without_ip(&self.0, target, true)
+    }
+
     fn describe(&self) -> String {
         if self.0.is_empty() {
             return "никогда".to_owned();
@@ -46,6 +71,10 @@ impl Matcher for Any {
 impl Matcher for Not {
     fn matches(&self, target: &MatchTarget<'_>) -> bool {
         !self.0.matches(target)
+    }
+
+    fn matches_without_ip(&self, target: &MatchTarget<'_>) -> Option<bool> {
+        self.0.matches_without_ip(target).map(|value| !value)
     }
 
     fn describe(&self) -> String {
@@ -113,6 +142,26 @@ mod tests {
         let target = target();
         assert!(Not(no()).matches(&target));
         assert!(!Not(yes()).matches(&target));
+    }
+
+    #[test]
+    fn unknown_ip_needs_dns_only_when_it_can_change_the_result() {
+        let mut target = target();
+        target.destination_ip = None;
+        let ip = || Box::new(crate::IpSet::parse(["192.0.2.0/24"]).unwrap());
+        assert_eq!(
+            All(vec![ip(), no()]).matches_without_ip(&target),
+            Some(false)
+        );
+        assert_eq!(
+            Any(vec![ip(), yes()]).matches_without_ip(&target),
+            Some(true)
+        );
+        assert_eq!(All(vec![yes(), ip()]).matches_without_ip(&target), None);
+        assert_eq!(Any(vec![no(), ip()]).matches_without_ip(&target), None);
+        assert_eq!(Not(ip()).matches_without_ip(&target), None);
+        let nested = Not(Box::new(Any(vec![ip(), yes()])));
+        assert_eq!(nested.matches_without_ip(&target), Some(false));
     }
 
     #[test]

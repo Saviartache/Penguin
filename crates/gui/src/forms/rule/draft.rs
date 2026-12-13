@@ -69,6 +69,8 @@ impl Section {
 pub struct Draft {
     /// Место правки в наборе; `None` — новая группа.
     pub index: Option<usize>,
+    /// Проверять перед всеми группами.
+    pub pinned: bool,
     /// Имя группы.
     pub name: String,
     /// Отмеченные приложения — полными путями.
@@ -237,6 +239,7 @@ impl Draft {
             },
             // Выключенная с рождения группа выглядит несработавшей.
             enabled: true,
+            pinned: self.pinned,
             priority: 0,
             when,
             action: self.action.into(),

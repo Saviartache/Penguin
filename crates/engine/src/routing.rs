@@ -1,4 +1,4 @@
-//! Разрешение назначения для правил подписки. Настройки системного DNS не меняются.
+//! Разрешение назначения для правил маршрутизации. Настройки системного DNS не меняются.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -30,14 +30,19 @@ impl RoutingDns {
     }
 
     pub(crate) fn prepare(config: &RootConfig) -> Option<Arc<DnsHijacker>> {
-        if config.routing.mode == TunnelMode::Block
-            || !config.subscriptions.values().any(|s| {
+        let manual = config
+            .routing
+            .rules
+            .iter()
+            .any(|rule| rule.enabled && rule.when.uses_ip());
+        let provider = config.routing.mode != TunnelMode::Block
+            && config.subscriptions.values().any(|s| {
                 s.use_routing
                     && s.routing
                         .as_ref()
                         .is_some_and(|r| r.strategy != DomainStrategy::AsIs)
-            })
-        {
+            });
+        if !manual && !provider {
             return None;
         }
         let mut dns = config.dns.clone();
@@ -50,7 +55,7 @@ impl RoutingDns {
                 tracing::warn!(
                     stage = "routing_dns",
                     code = "unavailable",
-                    "нет защищённого DNS для правил подписки"
+                    "нет защищённого DNS для правил маршрутизации"
                 );
             })
             .ok()
@@ -98,4 +103,50 @@ async fn addresses(dns: &DnsHijacker, host: &str) -> DnsResult<Vec<IpAddr>> {
         }
     }
     Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use penguin_core::network::Network;
+    use penguin_router::ResolvedDecision;
+    use serde_json::json;
+
+    use super::*;
+    use crate::Engine;
+
+    #[tokio::test]
+    async fn manual_ip_exception_resolves_a_domain_even_in_block_mode() {
+        let mut config = RootConfig::default();
+        config.routing.mode = TunnelMode::Block;
+        config.routing.rules = serde_json::from_value(json!([{
+            "id": "local", "action": "direct",
+            "when": {"all": [{"dest_ip": ["192.0.2.0/24"]}, {"dest_port": [443]}]}
+        }]))
+        .unwrap();
+        let ip = "192.0.2.5".parse().unwrap();
+        config.dns.hosts.insert("routing.example".into(), ip);
+        let engine = Engine::new(config.clone()).unwrap();
+        let mut flow = FlowContext::to_target(
+            Network::Tcp,
+            "127.0.0.1:1234".parse().unwrap(),
+            "routing.example:443".parse().unwrap(),
+        );
+        engine.resolve_for_rules(&mut flow).await;
+        assert_eq!(flow.resolved_ip, Some(ip));
+        assert_eq!(
+            engine.router().resolve(&flow).decision,
+            ResolvedDecision::Direct
+        );
+
+        config.routing.rules[0].enabled = false;
+        assert!(RoutingDns::prepare(&config).is_none());
+        engine.reload(config).unwrap();
+        flow.resolved_ip = None;
+        engine.resolve_for_rules(&mut flow).await;
+        assert_eq!(flow.resolved_ip, None);
+        assert_eq!(
+            engine.router().resolve(&flow).decision,
+            ResolvedDecision::Block
+        );
+    }
 }

@@ -5,6 +5,8 @@ use std::fmt;
 use penguin_core::id::{OutboundId, RuleId};
 use serde::{Deserialize, Serialize};
 
+use crate::mode::TunnelMode;
+
 /// Что сделать с соединением.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,6 +19,16 @@ pub enum Decision {
     Direct,
     /// Оборвать. Приложение получит отказ в соединении.
     Block,
+}
+
+impl From<TunnelMode> for Decision {
+    fn from(mode: TunnelMode) -> Self {
+        match mode {
+            TunnelMode::Tunnel => Self::ActiveTunnel,
+            TunnelMode::Direct => Self::Direct,
+            TunnelMode::Block => Self::Block,
+        }
+    }
 }
 
 impl Decision {

@@ -13,7 +13,9 @@ pub struct Rule {
     pub id: RuleId,
     /// Имя для интерфейса.
     pub name: String,
-    /// Чем меньше, тем раньше проверяется.
+    /// Исключение перед всеми группами.
+    pub pinned: bool,
+    /// Чем меньше, тем раньше проверяется в группе.
     pub priority: i32,
     /// Условие.
     pub condition: Box<dyn Matcher>,
@@ -27,6 +29,7 @@ impl std::fmt::Debug for Rule {
         f.debug_struct("Rule")
             .field("id", &self.id.as_str())
             .field("name", &self.name)
+            .field("pinned", &self.pinned)
             .field("priority", &self.priority)
             .field("condition", &self.condition.describe())
             .field("action", &self.action)
