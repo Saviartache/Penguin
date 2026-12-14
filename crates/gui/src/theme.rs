@@ -22,7 +22,7 @@ pub fn load() -> ThemeType {
         }
         return ThemeType::default();
     }
-    from_name(raw.trim().trim_matches('"'))
+    from_name(raw.trim())
 }
 
 /// Сохраняет тему.
@@ -31,7 +31,7 @@ pub fn save(theme: ThemeType) -> bool {
         return false;
     };
 
-    match penguin_config::write_private(&path, to_name(theme).as_bytes()) {
+    match penguin_config::write_private(&path, theme_json(theme).as_bytes()) {
         Ok(()) => {
             tracing::debug!("тема окна записана");
             true
@@ -43,32 +43,32 @@ pub fn save(theme: ThemeType) -> bool {
     }
 }
 
-/// Имя темы в файле: своё, не `Debug` — тот менялся бы вместе с вариантами кита.
-pub fn to_name(theme: ThemeType) -> &'static str {
+/// Имена в общем файле соответствуют JSON-представлению `ThemeType` в UI-ките.
+fn theme_json(theme: ThemeType) -> &'static str {
     match theme {
-        ThemeType::LightBlue => "light-blue",
-        ThemeType::LightGreen => "light-green",
-        ThemeType::LightOrange => "light-orange",
-        ThemeType::LightPurple => "light-purple",
-        ThemeType::Dark => "dark",
+        ThemeType::LightBlue => "\"LightBlue\"",
+        ThemeType::LightGreen => "\"LightGreen\"",
+        ThemeType::LightOrange => "\"LightOrange\"",
+        ThemeType::LightPurple => "\"LightPurple\"",
+        ThemeType::Dark => "\"Dark\"",
     }
 }
 
 /// Тема по имени; незнакомое (файл новой версии) — умолчание.
-pub fn from_name(name: &str) -> ThemeType {
-    match name {
-        "light-blue" => ThemeType::LightBlue,
-        "light-green" => ThemeType::LightGreen,
-        "light-orange" => ThemeType::LightOrange,
-        "light-purple" => ThemeType::LightPurple,
-        "dark" => ThemeType::Dark,
+fn from_name(name: &str) -> ThemeType {
+    match name.trim_matches('"') {
+        "LightBlue" | "light-blue" => ThemeType::LightBlue,
+        "LightGreen" | "light-green" => ThemeType::LightGreen,
+        "LightOrange" | "light-orange" => ThemeType::LightOrange,
+        "LightPurple" | "light-purple" => ThemeType::LightPurple,
+        "Dark" | "dark" => ThemeType::Dark,
         _ => ThemeType::default(),
     }
 }
 
 fn theme_path() -> Option<PathBuf> {
-    match penguin_config::Paths::user() {
-        Ok(paths) => Some(paths.theme_file()),
+    match penguin_config::Paths::theme_file() {
+        Ok(path) => Some(path),
         Err(_) => {
             tracing::warn!("каталог темы окна недоступен");
             None
@@ -83,8 +83,11 @@ mod tests {
     #[test]
     fn every_theme_round_trips() {
         for theme in ThemeType::all().iter().copied() {
+            let json = serde_json::to_string(&theme).expect("theme");
+            assert_eq!(theme_json(theme), json);
+            assert_eq!(from_name(json.trim_matches('"')), theme);
             assert_eq!(
-                from_name(to_name(theme)),
+                from_name(theme_json(theme)),
                 theme,
                 "тема {theme:?} не восстановилась"
             );
@@ -98,9 +101,10 @@ mod tests {
     }
 
     #[test]
-    fn names_are_stable_and_readable() {
-        assert_eq!(to_name(ThemeType::Dark), "dark");
-        assert_eq!(to_name(ThemeType::LightBlue), "light-blue");
+    fn legacy_names_are_still_readable() {
+        assert_eq!(from_name("dark"), ThemeType::Dark);
+        assert_eq!(from_name("light-blue"), ThemeType::LightBlue);
+        assert_eq!(from_name("light-purple"), ThemeType::LightPurple);
     }
 
     #[test]

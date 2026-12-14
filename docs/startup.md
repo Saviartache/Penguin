@@ -36,10 +36,12 @@ Windows может перенаправить «Документы» в OneDrive
 | Относительный путь | Содержимое |
 |---|---|
 | `config/config.toml`, `config/config.toml.bak` | Локальные настройки и предыдущая версия |
-| `config/theme.json` | Тема окна |
 | `data/subscriptions.json` | Секретные HTTPS-ссылки, ключи и устройства Amnezia |
 | `data/geoip.mmdb`, `data/i2pd/` | Локальные данные GeoIP и i2pd |
 | `data/logs/` | Журналы пользователя |
+
+Окно читает и сохраняет общую тему в
+`Документы\Saviartache's Projects\Shared\theme.json`.
 
 Клиент не ищет и не копирует файлы из прежних каталогов. Перед обновлением
 проверьте `config.toml` по [образцу](../assets/config.example.toml).

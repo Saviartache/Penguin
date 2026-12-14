@@ -34,15 +34,19 @@ impl Paths {
         Self::user()
     }
 
-    /// Системная папка документов, включая перенаправление Windows и XDG.
-    pub fn user() -> ConfigResult<Self> {
+    fn projects_dir() -> ConfigResult<PathBuf> {
         let documents = dirs::document_dir();
         #[cfg(all(unix, not(target_os = "macos")))]
         let documents = documents.or_else(|| dirs::home_dir().map(|dir| dir.join("Documents")));
         let documents = documents
             .filter(|dir| dir.is_absolute())
             .ok_or(ConfigError::NoConfigDir)?;
-        let root = documents.join(PROJECTS).join(PROJECT_ID);
+        Ok(documents.join(PROJECTS))
+    }
+
+    /// Профиль в системной папке документов, включая перенаправление Windows и XDG.
+    pub fn user() -> ConfigResult<Self> {
+        let root = Self::projects_dir()?.join(PROJECT_ID);
         Ok(Self::new(root.join("config"), root.join("data")))
     }
 
@@ -113,9 +117,9 @@ impl Paths {
         self.data_dir.join("subscriptions.json")
     }
 
-    /// Тема окна.
-    pub fn theme_file(&self) -> PathBuf {
-        self.config_dir.join("theme.json")
+    /// Тема общая для приложений пользователя и не зависит от каталога службы.
+    pub fn theme_file() -> ConfigResult<PathBuf> {
+        Ok(Self::projects_dir()?.join("Shared").join("theme.json"))
     }
 
     /// База GeoIP.
@@ -142,20 +146,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_user_files_share_a_stable_project_directory() {
+    fn profile_files_share_a_stable_project_directory() {
         let user = Paths::user().expect("documents");
         let root = user.config_dir().parent().expect("root");
         assert!(root.ends_with("Saviartache's Projects/k7m3v9qx"));
         for file in [
             user.config_file(),
             user.subscriptions_file(),
-            user.theme_file(),
             user.geoip_file(),
             user.i2pd_dir(),
             user.logs_dir(),
         ] {
             assert!(file.starts_with(root));
         }
+    }
+
+    #[test]
+    fn window_theme_is_shared_outside_the_private_profile() {
+        let user = Paths::user().expect("documents");
+        let theme = Paths::theme_file().expect("documents");
+        assert!(theme.ends_with("Saviartache's Projects/Shared/theme.json"));
+        assert!(!theme.starts_with(user.config_dir()));
     }
 
     #[test]
