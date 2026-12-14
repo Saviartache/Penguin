@@ -121,6 +121,20 @@ fn stacks_over(
 }
 
 #[tokio::test]
+async fn stopping_the_stack_releases_the_device_before_reopening() {
+    let (left, right) = pipe(1420);
+    let cancel = CancellationToken::new();
+    let inbound = penguin_netstack::spawn(Box::new(right), outgoing_config(), cancel.clone());
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(2), inbound.task)
+        .await
+        .expect("стек не остановился")
+        .expect("задача упала")
+        .expect("адаптер не закрылся");
+    assert!(left.outbox.is_closed());
+}
+
+#[tokio::test]
 async fn a_connection_opened_outward_is_accepted_on_the_other_side() {
     let cancel = CancellationToken::new();
     let (out, mut inbound) = both_stacks(&cancel);

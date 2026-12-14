@@ -4,7 +4,7 @@
 //!
 //! ```text
 //!   запуск:   kill switch ─► адаптер ─► маршруты ─► DNS ─► стек ─► сброс старых соединений
-//!   останов:  стек ─► DNS ─► маршруты ─► адаптер ─► kill switch
+//!   останов:  DNS ─► маршруты ─► стек и адаптер ─► kill switch
 //! ```
 
 use std::net::IpAddr;
@@ -15,10 +15,11 @@ use penguin_core::id::OutboundId;
 use penguin_core::network::Network;
 use penguin_dns::hijack::DnsHijacker;
 use penguin_inbound::inbound::{Inbound, InboundHandler, InboundRequest};
+use penguin_platform::DnsOverrideHandle;
 use penguin_platform::firewall::{FirewallRules, KillSwitch};
 use penguin_platform::route::RouteGuard;
-use penguin_platform::{DnsOverrideHandle, PlatformResult};
-use penguin_tun::TunConfig;
+use penguin_tun::{TunConfig, TunResult};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{EngineError, EngineResult};
@@ -32,7 +33,8 @@ pub struct TunnelSession {
     kill_switch: KillSwitch,
     dns_settings: DnsOverrideHandle,
     /// Локальные прокси и насосы стека.
-    inbounds: Vec<tokio::task::JoinHandle<()>>,
+    inbounds: Vec<JoinHandle<()>>,
+    stack: Option<JoinHandle<TunResult<()>>>,
     dns: Option<Arc<DnsHijacker>>,
 }
 
@@ -65,6 +67,7 @@ impl TunnelSession {
             kill_switch: KillSwitch::new(),
             dns_settings: DnsOverrideHandle::new(),
             inbounds: Vec::new(),
+            stack: None,
             dns: None,
         };
 
@@ -76,8 +79,8 @@ impl TunnelSession {
             session.dns = Some(Arc::new(DnsHijacker::new(&config.dns)?));
         }
 
-        // Без прав клиент остаётся рабочим прокси.
-        if penguin_platform::is_elevated() {
+        // Модульные тесты используют режим прокси даже при запуске с правами администратора.
+        if !cfg!(test) && penguin_platform::is_elevated() {
             session.start_tunnel(config, &outbound).await?;
         } else {
             tracing::warn!(
@@ -210,6 +213,7 @@ impl TunnelSession {
     /// Запускает перекладывание между стеком и конвейером (TCP и UDP отдельно).
     fn spawn_stack_pumps(&mut self, handles: penguin_netstack::StackHandles, config: &RootConfig) {
         let fake_ip = self.dns.as_ref().and_then(|dns| dns.fake_ip().cloned());
+        self.stack = Some(handles.task);
 
         self.inbounds.push(tokio::spawn(crate::pipeline::tcp::pump(
             handles.tcp,
@@ -229,28 +233,38 @@ impl TunnelSession {
         )));
     }
 
-    /// Опускает всё в обратном порядке, не останавливаясь на ошибках.
+    /// Освобождает все ресурсы сеанса, не останавливаясь на ошибках.
     pub async fn stop(mut self) -> EngineResult<()> {
-        self.cancel.cancel();
-        for task in self.inbounds.drain(..) {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), task).await;
-        }
-
         let mut first_error: Option<EngineError> = None;
-        let mut note = |result: PlatformResult<()>, what: &str| match result {
+        let mut note = |result: EngineResult<()>, what: &str| match result {
             Ok(()) => tracing::debug!(what, "откат выполнен"),
             Err(err) => {
-                tracing::error!(%err, what, "откат не завершился");
-                if first_error.is_none() {
-                    first_error = Some(EngineError::Platform(err));
-                }
+                tracing::error!(what, "откат не завершился");
+                first_error.get_or_insert(err);
             }
         };
 
-        note(self.dns_settings.restore(), "настройки DNS");
-        note(self.routes.restore(), "маршруты");
+        // Сброс DNS и маршрутов требует ещё существующего интерфейса.
+        note(
+            self.dns_settings.restore().map_err(Into::into),
+            "настройки DNS",
+        );
+        note(self.routes.restore().map_err(Into::into), "маршруты");
+        self.cancel.cancel();
+        if let Some(task) = self.stack.take() {
+            let result = finish(task)
+                .await
+                .and_then(|closed| closed.map_err(Into::into));
+            note(result, "адаптер");
+        }
+        for task in self.inbounds.drain(..) {
+            note(finish(task).await, "задача сеанса");
+        }
         // Последним: до этого наружу ничего не уходит.
-        note(self.kill_switch.disengage(), "kill switch");
+        note(
+            self.kill_switch.disengage().map_err(Into::into),
+            "kill switch",
+        );
 
         match first_error {
             Some(err) => Err(err),
@@ -261,6 +275,19 @@ impl TunnelSession {
     /// Перехват DNS, если он включён.
     pub fn dns(&self) -> Option<&Arc<DnsHijacker>> {
         self.dns.as_ref()
+    }
+}
+
+async fn finish<T>(mut task: JoinHandle<T>) -> EngineResult<T> {
+    use std::io::{Error, ErrorKind};
+
+    match tokio::time::timeout(std::time::Duration::from_secs(2), &mut task).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(_)) => Err(Error::other("задача сеанса прервана").into()),
+        Err(_) => {
+            task.abort();
+            Err(Error::new(ErrorKind::TimedOut, "задача сеанса не остановилась").into())
+        }
     }
 }
 
@@ -326,6 +353,25 @@ fn host_of(server: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn switching_profiles_cannot_reuse_a_device_while_a_task_is_stuck() {
+        let engine = crate::Engine::new(RootConfig::default()).unwrap();
+        let mut session = TunnelSession::start(
+            &engine.config(),
+            engine.pipeline(),
+            OutboundId::direct(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let stuck = tokio::spawn(std::future::pending());
+        let task = stuck.abort_handle();
+        session.inbounds.push(stuck);
+        assert!(session.stop().await.is_err());
+        tokio::task::yield_now().await;
+        assert!(task.is_finished());
+    }
 
     #[test]
     fn a_port_is_dropped_and_a_bare_host_left_alone() {

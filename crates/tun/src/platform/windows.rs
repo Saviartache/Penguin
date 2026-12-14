@@ -115,7 +115,12 @@ impl Drop for WintunDevice {
 fn spawn_reader(session: Arc<wintun::Session>, tx: mpsc::Sender<BytesMut>) -> TunResult<()> {
     std::thread::Builder::new()
         .name("penguin-tun-read".to_owned())
-        .spawn(move || read_loop(&session, &tx))
+        .spawn(move || {
+            read_loop(&session, &tx);
+            // Закрытие канала подтверждает, что поток уже отпустил сессию драйвера.
+            drop(session);
+            drop(tx);
+        })
         .inspect_err(|err| tracing::error!(kind = ?err.kind(), "не запущен поток чтения Wintun"))?;
     Ok(())
 }
@@ -204,10 +209,11 @@ impl TunDevice for WintunDevice {
     }
 
     async fn close(&self) -> TunResult<()> {
-        // Читающий поток выйдет сам: `receive_blocking` вернёт ошибку.
         self.session
             .shutdown()
             .map_err(|err| TunError::adapter(&self.name, err))?;
+        let mut incoming = self.incoming.lock().await;
+        while incoming.recv().await.is_some() {}
         tracing::info!("адаптер опущен");
         Ok(())
     }

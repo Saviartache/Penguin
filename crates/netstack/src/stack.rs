@@ -47,6 +47,8 @@ pub struct Datagram {
 
 /// Каналы, через которые движок говорит со стеком.
 pub struct StackHandles {
+    /// Завершается после закрытия адаптера. Перед повторным открытием нужно дождаться задачи.
+    pub task: tokio::task::JoinHandle<penguin_tun::TunResult<()>>,
     /// Принятые TCP-соединения.
     pub tcp: TcpListener,
     /// Датаграммы от приложений.
@@ -71,11 +73,12 @@ pub fn spawn(
     let (udp_in_tx, udp_in_rx) = mpsc::channel(UDP_QUEUE);
     let (udp_out_tx, udp_out_rx) = mpsc::channel(UDP_QUEUE);
 
-    tokio::spawn(run(
+    let task = tokio::spawn(run(
         device, config, cancel, tcp_sender, udp_in_tx, udp_out_rx,
     ));
 
     StackHandles {
+        task,
         tcp: tcp_listener,
         udp_incoming: udp_in_rx,
         udp_outgoing: udp_out_tx,
@@ -90,7 +93,7 @@ async fn run(
     accepted: mpsc::Sender<Accepted>,
     udp_incoming: mpsc::Sender<Datagram>,
     mut udp_outgoing: mpsc::Receiver<Datagram>,
-) {
+) -> penguin_tun::TunResult<()> {
     let clock = Clock::start();
     let mut inner = Inner {
         device: VirtualDevice::new(config.mtu),
@@ -154,8 +157,9 @@ async fn run(
         }
     }
 
-    let _ = device.close().await;
+    device.close().await?;
     tracing::info!("стек остановлен");
+    Ok(())
 }
 
 /// Собирает интерфейс smoltcp.
