@@ -14,16 +14,20 @@
 
 <br>
 
-<img src="assets/screens/light.png" alt="Главное окно, светлая тема" width="330">
+<img src="assets/screens/light.png" alt="Активное подключение и график трафика в светлой теме" width="360">
 &nbsp;&nbsp;&nbsp;
-<img src="assets/screens/dark.png" alt="Главное окно, тёмная тема" width="330">
+<img src="assets/screens/dark.png" alt="Активное подключение и график трафика в тёмной теме" width="360">
 
 <br>
 <br>
 
-<img src="assets/screens/servers-light.png" alt="Экран «Серверы», светлая тема" width="680">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/servers-dark.png">
+  <img src="assets/screens/servers-light.png" alt="Вкладка «Серверы» с личными профилями и серверами из подписки" width="740">
+</picture>
 
 <br>
+<sub>Профили, адреса серверов и показатели соединения вымышлены.</sub>
 
 </div>
 
