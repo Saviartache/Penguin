@@ -59,8 +59,8 @@ const FILLER: usize = 240;
 /// Время плавного появления графика трафика.
 const STREAM_REVEAL: Duration = Duration::from_secs(2);
 
-/// Даже край неподвижной волны сохраняет контраст 7:1 на фоне консоли.
-pub(crate) const STREAM_MIN_OPACITY: f32 = 0.88;
+/// Контраст основных цветов с фоном и друг с другом сохраняется и в покое.
+pub(crate) const STREAM_MIN_OPACITY: f32 = 0.94;
 
 /// Насколько зазор под потоком шире зазора над ним (подобрано на экране).
 const STREAM_SKEW: f32 = SIZE / 6.0;
@@ -294,6 +294,7 @@ fn duo<'a, Message: Clone + 'a>(
 fn stream<'a, Message: 'a>(bands: [(f32, Color); 2]) -> Element<'a, Message> {
     let stream = BitStream::stacked_pair(bands)
         .stacked_min_opacity(STREAM_MIN_OPACITY)
+        .stacked_separator()
         .reveal(STREAM_REVEAL)
         .w(Size::FILL)
         .h(Size::FILL);

@@ -82,13 +82,14 @@ fn lines(state: &State) -> Vec<Line> {
 }
 
 /// Цвета входящего и исходящего трафика для графика и меток под ним.
+/// Смесь 1:1 даёт тон акцента темы. На сетке области разделены просветом.
 fn band_colors(theme: ThemeType) -> [Color; 2] {
     match theme {
-        ThemeType::LightBlue => [color!(0x102d5c), color!(0x074936)],
-        ThemeType::LightGreen => [color!(0x0f472c), color!(0x512363)],
-        ThemeType::LightOrange => [color!(0x7b1c1a), color!(0x16365e)],
-        ThemeType::LightPurple => [color!(0x421863), color!(0x7d1b32)],
-        ThemeType::Dark => [color!(0xdac4ff), color!(0xafebd6)],
+        ThemeType::LightBlue => [color!(0x10155c), color!(0x005359)],
+        ThemeType::LightGreen => [color!(0x002239), color!(0x2e541f)],
+        ThemeType::LightOrange => [color!(0x4a001c), color!(0x654500)],
+        ThemeType::LightPurple => [color!(0x001860), color!(0x792d76)],
+        ThemeType::Dark => [color!(0xb394ff), color!(0xd1f2ff)],
     }
 }
 
@@ -477,6 +478,25 @@ mod tests {
     }
 
     #[test]
+    fn equal_mix_of_bands_has_the_theme_accent_hue() {
+        // Сравниваем тон без влияния яркости и насыщенности.
+        fn hue(color: Color) -> [f32; 3] {
+            let min = color.r.min(color.g).min(color.b);
+            let range = color.r.max(color.g).max(color.b) - min;
+            [color.r, color.g, color.b].map(|channel| (channel - min) / range)
+        }
+
+        for &theme in ThemeType::ALL {
+            let [incoming, outgoing] = band_colors(theme);
+            let mixed = hue(uikit::color::mix(incoming, outgoing, 0.5));
+            let accent = hue(theme.to_iced_theme().palette().primary);
+            for (a, b) in mixed.into_iter().zip(accent) {
+                assert!((a - b).abs() < 0.02, "{theme:?}: {mixed:?} / {accent:?}");
+            }
+        }
+    }
+
+    #[test]
     fn both_bands_keep_high_contrast_on_every_console_even_at_rest() {
         use uikit::color::{contrast_ratio, over, with_alpha};
 
@@ -486,6 +506,21 @@ mod tests {
                 let bit = over(background, with_alpha(color, console::STREAM_MIN_OPACITY));
                 let contrast = contrast_ratio(bit, background);
                 assert!(contrast >= 7.0, "{theme:?}: {contrast:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn incoming_and_outgoing_have_distinct_lightness_in_every_theme() {
+        use uikit::color::{contrast_ratio, over, with_alpha};
+
+        for &theme in ThemeType::ALL {
+            let (background, _) = uikit::container::log_terminal_tones(theme == ThemeType::Dark);
+            let [incoming, outgoing] = band_colors(theme);
+            for opacity in [console::STREAM_MIN_OPACITY, 1.0] {
+                let bit = |color| over(background, with_alpha(color, opacity));
+                let contrast = contrast_ratio(bit(incoming), bit(outgoing));
+                assert!(contrast >= 1.8, "{theme:?}: {contrast:.2}");
             }
         }
     }
