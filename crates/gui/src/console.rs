@@ -59,8 +59,8 @@ const FILLER: usize = 240;
 /// Время плавного появления графика трафика.
 const STREAM_REVEAL: Duration = Duration::from_secs(2);
 
-/// На светлом фоне даже край неподвижной волны сохраняет контраст 3:1.
-pub(crate) const LIGHT_STREAM_OPACITY: f32 = 0.70;
+/// Даже край неподвижной волны сохраняет контраст 7:1 на фоне консоли.
+pub(crate) const STREAM_MIN_OPACITY: f32 = 0.88;
 
 /// Насколько зазор под потоком шире зазора над ним (подобрано на экране).
 const STREAM_SKEW: f32 = SIZE / 6.0;
@@ -190,7 +190,7 @@ fn draw<'a, Message: Clone + 'a>(
         }
         Line::Choice(entry) => choice::row(palette, entry, picker),
         Line::Blank => iced::widget::Space::new().width(Length::Fill).into(),
-        Line::Stream(bands) => stream(palette, *bands),
+        Line::Stream(bands) => stream(*bands),
         Line::Space => iced::widget::Space::new()
             .width(Length::Fill)
             .height(Length::Fill)
@@ -291,12 +291,13 @@ fn duo<'a, Message: Clone + 'a>(
 /// График трафика занимает свободную высоту консоли.
 ///
 /// Снизу отступ шире на [`STREAM_SKEW`]: иначе зазор под потоком выходит меньше верхнего.
-fn stream<'a, Message: 'a>(palette: &Palette, bands: [(f32, Color); 2]) -> Element<'a, Message> {
-    let mut stream = BitStream::stacked_pair(bands);
-    if !uikit::color::is_dark(palette.background) {
-        stream = stream.stacked_min_opacity(LIGHT_STREAM_OPACITY);
-    }
-    container(stream.reveal(STREAM_REVEAL).w(Size::FILL).h(Size::FILL))
+fn stream<'a, Message: 'a>(bands: [(f32, Color); 2]) -> Element<'a, Message> {
+    let stream = BitStream::stacked_pair(bands)
+        .stacked_min_opacity(STREAM_MIN_OPACITY)
+        .reveal(STREAM_REVEAL)
+        .w(Size::FILL)
+        .h(Size::FILL);
+    container(stream)
         .padding(Padding::ZERO.bottom(STREAM_SKEW))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -439,8 +440,7 @@ mod tests {
 
     #[test]
     fn the_stream_takes_all_the_height_left_over() {
-        let palette = palette();
-        let element: Element<'_, ()> = stream(&palette, [(0.5, palette.primary); 2]);
+        let element: Element<'_, ()> = stream([(0.5, palette().primary); 2]);
         let size = element.as_widget().size();
         assert_eq!(size.width, Length::Fill);
         assert_eq!(size.height, Length::Fill);
@@ -448,8 +448,7 @@ mod tests {
 
     #[test]
     fn an_idle_stream_still_holds_its_place() {
-        let palette = uikit::ThemeType::LightBlue.to_iced_theme().palette();
-        let element: Element<'_, ()> = stream(&palette, [(0.0, palette.primary); 2]);
+        let element: Element<'_, ()> = stream([(0.0, palette().primary); 2]);
         assert_eq!(element.as_widget().size().height, Length::Fill);
     }
 

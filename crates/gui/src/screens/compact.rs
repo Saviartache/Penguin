@@ -81,14 +81,14 @@ fn lines(state: &State) -> Vec<Line> {
     lines
 }
 
-/// Входящий поток в тоне темы, исходящий — в соседнем оттенке.
+/// Цвета входящего и исходящего трафика для графика и меток под ним.
 fn band_colors(theme: ThemeType) -> [Color; 2] {
     match theme {
-        ThemeType::LightBlue => [color!(0x0047d4), color!(0x006f8b)],
-        ThemeType::LightGreen => [color!(0x007239), color!(0x004c96)],
-        ThemeType::LightOrange => [color!(0xc43d00), color!(0xab004a)],
-        ThemeType::LightPurple => [color!(0x641dec), color!(0xc00080)],
-        ThemeType::Dark => [color!(0x35dfb0), color!(0x60adff)],
+        ThemeType::LightBlue => [color!(0x102d5c), color!(0x074936)],
+        ThemeType::LightGreen => [color!(0x0f472c), color!(0x512363)],
+        ThemeType::LightOrange => [color!(0x7b1c1a), color!(0x16365e)],
+        ThemeType::LightPurple => [color!(0x421863), color!(0x7d1b32)],
+        ThemeType::Dark => [color!(0xdac4ff), color!(0xafebd6)],
     }
 }
 
@@ -477,17 +477,15 @@ mod tests {
     }
 
     #[test]
-    fn both_bands_stand_out_on_the_light_console_even_at_rest() {
+    fn both_bands_keep_high_contrast_on_every_console_even_at_rest() {
         use uikit::color::{contrast_ratio, over, with_alpha};
 
-        let (background, _) = uikit::container::log_terminal_tones(false);
         for &theme in ThemeType::ALL {
-            if theme == ThemeType::Dark {
-                continue;
-            }
+            let (background, _) = uikit::container::log_terminal_tones(theme == ThemeType::Dark);
             for color in band_colors(theme) {
-                let bit = over(background, with_alpha(color, console::LIGHT_STREAM_OPACITY));
-                assert!(contrast_ratio(bit, background) >= 3.0, "{theme:?}");
+                let bit = over(background, with_alpha(color, console::STREAM_MIN_OPACITY));
+                let contrast = contrast_ratio(bit, background);
+                assert!(contrast >= 7.0, "{theme:?}: {contrast:.2}");
             }
         }
     }
