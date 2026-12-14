@@ -18,7 +18,7 @@
   <img src="assets/screens/servers-light.png" width="740" alt="Вкладка «Серверы» с личными профилями и серверами из подписки">
 </picture>
 <br>
-<sub>Профили, адреса серверов и показатели соединения вымышлены.</sub>
+<sub>На всех скриншотах профили, подписки, адреса серверов и показатели соединения вымышлены.</sub>
 
 </div>
 
@@ -43,9 +43,9 @@ Penguin получает трафик через TUN-адаптер и пров�
 | **Запустить прокси** | Используйте локальный SOCKS5 или HTTP-прокси без прав администратора. |
 
 <p align="center">
-  <a href="assets/screens/light.png"><img src="assets/screens/light.png" width="46%" alt="Активное подключение и график трафика в светлой теме"></a>
+  <a href="assets/screens/light.png"><img src="assets/screens/light.png" width="46%" alt="Входящий и исходящий трафик в светлой теме"></a>
   &nbsp;
-  <a href="assets/screens/dark.png"><img src="assets/screens/dark.png" width="46%" alt="Активное подключение и график трафика в тёмной теме"></a>
+  <a href="assets/screens/dark.png"><img src="assets/screens/dark.png" width="46%" alt="Входящий и исходящий трафик в тёмной теме"></a>
   <br>
   <sub>Компактное окно в светлой и тёмной темах.</sub>
 </p>
