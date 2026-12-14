@@ -66,13 +66,7 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Каталог прикрытия с одной страницей.
-fn cover_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("pingwin-cover-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("каталог");
-    std::fs::write(dir.join("index.html"), "<h1>cover</h1>").expect("страница");
-    dir
-}
+const COVER: &str = include_str!("fixtures/cover/index.html");
 
 /// Поднимает сервер на свободном порту; возвращает адрес и открытый ключ.
 async fn start_server() -> (SocketAddr, String) {
@@ -91,17 +85,26 @@ async fn start_server() -> (SocketAddr, String) {
         key: penguin_core::base64::encode(&keys.secret_bytes()),
         cert: fixture("localhost.crt"),
         cert_key: fixture("localhost.key"),
-        cover: Some(cover_dir()),
+        cover: Some(fixture("cover")),
         users: vec![User {
             name: "petya".to_owned(),
             password: "secret".to_owned(),
         }],
     };
     let server = Arc::new(Server::new(config).expect("сервер собирается"));
-    tokio::spawn(async move { server.run(std::future::pending::<()>()).await });
-    // Первый пакет до привязки сокета не потеряется насовсем: QUIC его
-    // повторит. Пауза лишь избавляет тест от лишней секунды.
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Server::run впервые опрашивает shutdown после привязки обоих сокетов.
+    let (ready, listening) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(server.run(async move {
+        ready.send(()).expect("тест ждёт запуска");
+        std::future::pending().await
+    }));
+    if tokio::time::timeout(Duration::from_secs(5), listening)
+        .await
+        .expect("сервер не начал слушать")
+        .is_err()
+    {
+        panic!("сервер завершился при запуске: {:?}", task.await);
+    }
     (addr, penguin_core::base64::encode(&keys.public))
 }
 
@@ -527,7 +530,8 @@ async fn a_stranger_over_http1_sees_the_same_site() {
 
     let page = http1(server, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
     assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
-    assert!(page.ends_with("\r\n\r\n<h1>cover</h1>"), "{page}");
+    let (_, body) = page.split_once("\r\n\r\n").expect("конец заголовков");
+    assert_eq!(body, COVER);
 
     let missing = http1(server, "GET /nope HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
     assert!(missing.starts_with("HTTP/1.1 404 "), "{missing}");
@@ -589,7 +593,7 @@ async fn a_stranger_over_tcp_sees_the_same_site() {
     while let Some(chunk) = body.data().await {
         page.extend_from_slice(&chunk.expect("тело"));
     }
-    assert_eq!(page, b"<h1>cover</h1>");
+    assert_eq!(page, COVER.as_bytes());
 
     let forged = http::Request::get("https://localhost/")
         .header("authorization", "Pingwin AAAA")
@@ -650,7 +654,7 @@ async fn a_stranger_sees_a_static_site() {
     assert_eq!(page.response().await.expect("ответ").status(), 200);
     let mut body = String::new();
     page.read_to_string(&mut body).await.expect("тело");
-    assert_eq!(body, "<h1>cover</h1>");
+    assert_eq!(body, COVER);
 
     // Чужое опознание неотличимо от его отсутствия.
     let mut forged = h3
@@ -688,13 +692,13 @@ async fn a_stranger_sees_a_static_site() {
     assert_eq!(connect.response().await.expect("ответ").status(), 405);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_server_that_does_not_answer_is_reported_at_connect_time() {
     // Направление поднимает соединение при подключении профиля: иначе окно
     // писало бы «подключено», ни разу не сходив к серверу.
-    let closed = UdpSocket::bind(("127.0.0.1", 0)).await.expect("порт");
-    let addr = closed.local_addr().expect("адрес");
-    drop(closed);
+    // Держим порт, но не отвечаем. Срок рукопожатия проходит на часах Tokio.
+    let silent = UdpSocket::bind(("127.0.0.1", 0)).await.expect("порт");
+    let addr = silent.local_addr().expect("адрес");
 
     let params = serde_json::json!({
         "server": addr.to_string(),
@@ -711,5 +715,8 @@ async fn a_server_that_does_not_answer_is_reported_at_connect_time() {
             &params,
         )
         .await;
-    assert!(built.is_err(), "направление собралось до мёртвого сервера");
+    assert!(
+        built.is_err_and(|error| error.is_retryable()),
+        "молчащий сервер должен дать повторяемую ошибку подключения"
+    );
 }

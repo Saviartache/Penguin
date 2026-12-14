@@ -40,6 +40,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 # Сквозной тест поднимает и клиента.
+tokio = { workspace = true, features = ["test-util"] }
 penguin-proto.workspace = true
 penguin-transport = { workspace = true, features = ["quic"] }
 async-trait.workspace = true
