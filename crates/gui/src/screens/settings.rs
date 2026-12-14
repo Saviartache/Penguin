@@ -1,7 +1,7 @@
 //! Настройки — панель терминала во всю вкладку: разделы и переключатели без
 //! шапки и поиска.
 //!
-//! Значение и есть флажок: `[ ВКЛ  ]` / `[ ВЫКЛ ]`, переключает щелчок по строке.
+//! Значение и есть флажок: `[ ВКЛ ]` / `[ ВЫКЛ ]`, переключает щелчок по строке.
 //! Кнопки «Сохранить» нет: каждый флаг уезжает демону сразу, правила остаются
 //! неподтверждёнными ([`crate::app::update::save`]). Темы нет: её переключает
 //! кружок в шапке.
@@ -10,21 +10,21 @@
 //! «Локальный прокси» — только приложения, настроенные на него, «Журнал» ничего.
 //! Строки одной системы (значок в Dock) собираются только под неё.
 
+use std::fmt::Display;
 use std::net::SocketAddr;
 
-use iced::widget::text::IntoFragment;
-use iced::widget::{button, mouse_area};
-use iced::{Alignment, Element, Length};
+use iced::widget::text::{IntoFragment, LineHeight, Wrapping};
+use iced::widget::{mouse_area, text};
+use iced::{Alignment, Color, Element, Length};
 use penguin_config::schema::network::InboundConfig;
 use uikit::layout::{Flex, Sizable, Size, gap};
 use uikit::tokens::ink;
 
 use crate::app::message::{Message, SettingsMessage, UpdateMessage};
 use crate::app::state::{State, UpdateStatus};
-use crate::app::update::settings::{DNS_MODES, HTTP_LISTEN, LANGUAGES, SOCKS_LISTEN};
+use crate::app::update::settings::{HTTP_LISTEN, SOCKS_LISTEN};
 use crate::forms::step::Step;
-use crate::screens::table::{self, CELL, ROW_GAP, ROW_PADDING, glyphs, pad};
-use crate::ui;
+use crate::screens::table::{self, CELL, ROW_GAP, glyphs};
 
 mod dpi;
 
@@ -55,7 +55,6 @@ fn panel(state: &State) -> Element<'_, Message> {
             state,
             strings.language,
             crate::i18n::language_name(config.app.language),
-            &LANGUAGES.map(crate::i18n::language_name),
             SettingsMessage::Language,
         ),
     ];
@@ -113,7 +112,6 @@ fn panel(state: &State) -> Element<'_, Message> {
                 state,
                 strings.dns_mode,
                 crate::i18n::dns_mode_label(config.dns.mode),
-                &DNS_MODES.map(crate::i18n::dns_mode_label),
                 SettingsMessage::DnsMode,
             ),
         ],
@@ -231,7 +229,7 @@ fn switch<'a>(
     row(
         state,
         label,
-        value(enabled),
+        switch_label(enabled),
         enabled,
         toggle.clone(),
         toggle,
@@ -242,31 +240,29 @@ fn switch<'a>(
 fn choice<'a>(
     state: &'a State,
     label: &'a str,
-    current: &str,
-    options: &[&str],
+    current: impl Display,
     message: fn(Step) -> SettingsMessage,
 ) -> Element<'a, Message> {
     row(
         state,
         label,
-        choice_value(current, options),
+        current,
         true,
         message(Step::Next),
         message(Step::Previous),
     )
 }
 
-/// Значение выбора шириной в самое длинное из возможных.
-fn choice_value(current: &str, options: &[&str]) -> String {
-    let width = options.iter().map(|o| o.chars().count()).max().unwrap_or(0);
-    format!("[ {} ]", pad(current, width))
+fn switch_label(enabled: bool) -> &'static str {
+    let strings = crate::i18n::s();
+    if enabled { strings.on } else { strings.off }
 }
 
 /// Подпись слева, значение у правого края, нажимается вся строка.
 fn row<'a>(
     state: &'a State,
     label: impl IntoFragment<'a>,
-    value: String,
+    current: impl Display,
     bright: bool,
     next: SettingsMessage,
     previous: SettingsMessage,
@@ -283,29 +279,41 @@ fn row<'a>(
         )
     };
 
-    let value = glyphs(value, value_ink);
+    let value = bracketed(current, value_ink);
     let value = if matches!(next, SettingsMessage::DpiTtl(_)) {
         mouse_area(value).on_scroll(dpi::scroll_ttl).into()
     } else {
         value
     };
-    let line = Flex::row()
-        .w(Size::FILL)
-        .push_auto(glyphs(label, label_ink))
-        .push(ui::spring())
-        .push_auto(value)
-        .gap(CELL)
-        .align(Alignment::Center)
-        .build();
-
-    let button = button(line)
-        .width(Length::Fill)
-        .padding(ROW_PADDING)
-        .style(table::row_style(bright))
-        .on_press(Message::Settings(next));
+    let line = line(label, label_ink, value);
+    let button = table::selectable(line, bright, Some(Message::Settings(next)));
     mouse_area(button)
         .on_right_press(Message::Settings(previous))
         .into()
+}
+
+fn bracketed<'a>(current: impl Display, color: Color) -> Element<'a, Message> {
+    glyphs(format!("[ {current} ]"), color)
+}
+
+/// Сначала отводим место значению целиком, подпись занимает оставшуюся ширину.
+fn line<'a>(
+    label: impl IntoFragment<'a>,
+    color: Color,
+    value: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let label = text(label)
+        .size(table::GLYPH)
+        .line_height(LineHeight::Relative(1.0))
+        .color(color)
+        .width(Length::Fill)
+        .wrapping(Wrapping::WordOrGlyph);
+    Flex::row()
+        .push(label)
+        .push_auto(value)
+        .gap(CELL)
+        .align(Alignment::Center)
+        .build()
 }
 
 /// «SOCKS5-прокси для приложений на 127.0.0.1:1080»: адрес — заданный в файле
@@ -331,21 +339,8 @@ fn update_row(state: &State) -> Element<'_, Message> {
         ink::level(palette, ink::TERTIARY)
     };
 
-    let line = Flex::row()
-        .w(Size::FILL)
-        .push_auto(glyphs(version_line(status), tone))
-        .push(ui::spring())
-        .push_auto(glyphs(format!("[ {label} ]"), value_tone))
-        .gap(CELL)
-        .align(Alignment::Center)
-        .build();
-
-    button(line)
-        .width(Length::Fill)
-        .padding(ROW_PADDING)
-        .style(table::row_style(message.is_some()))
-        .on_press_maybe(message.map(Message::Update))
-        .into()
+    let line = line(version_line(status), tone, bracketed(label, value_tone));
+    table::selectable(line, message.is_some(), message.map(Message::Update))
 }
 
 /// Что сделает нажатие на строку; пока занято — ничего.
@@ -373,19 +368,10 @@ pub(crate) fn version_line(status: &UpdateStatus) -> String {
     format!("{} {version}", strings.version)
 }
 
-/// Значение в скобках; обе подписи одной ширины (по самим подписям: на другом
-/// языке длина другая), иначе правый край прыгает.
-fn value(enabled: bool) -> String {
-    let strings = crate::i18n::s();
-    let width = strings.on.chars().count().max(strings.off.chars().count());
-    let label = if enabled { strings.on } else { strings.off };
-
-    format!("[ {} ]", pad(label, width))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::update::settings::DNS_MODES;
 
     #[test]
     fn renders_with_defaults() {
@@ -400,15 +386,10 @@ mod tests {
     }
 
     #[test]
-    fn both_values_are_the_same_width() {
-        assert_eq!(value(true).chars().count(), value(false).chars().count());
-    }
-
-    #[test]
     fn a_value_says_which_way_the_switch_is() {
-        assert_ne!(value(true), value(false));
-        assert!(value(true).contains(crate::i18n::s().on));
-        assert!(value(false).contains(crate::i18n::s().off));
+        assert_ne!(switch_label(true), switch_label(false));
+        assert_eq!(switch_label(true), crate::i18n::s().on);
+        assert_eq!(switch_label(false), crate::i18n::s().off);
     }
 
     #[test]
@@ -547,15 +528,6 @@ mod tests {
             state.config.dns.mode = mode;
             let _ = view(&state);
         }
-    }
-
-    #[test]
-    fn a_choice_keeps_its_right_edge_in_place() {
-        let options = ["FAKE-IP", "SYSTEM"];
-        let long = choice_value("FAKE-IP", &options);
-        let short = choice_value("SYSTEM", &options);
-        assert_eq!(long.chars().count(), short.chars().count());
-        assert!(short.contains("SYSTEM"), "{short}");
     }
 
     #[test]

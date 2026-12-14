@@ -10,7 +10,7 @@ use penguin_config::schema::{SubscriptionRouting, SubscriptionRule};
 use serde_json::json;
 
 use crate::app::{Message, State};
-use crate::screens::{rules, servers};
+use crate::screens::{rules, servers, settings};
 
 #[derive(Default)]
 struct Labels(Vec<(String, Rectangle)>);
@@ -147,4 +147,51 @@ fn personal_and_provider_rules_share_the_same_columns_and_action_slots() {
         labels.column("ЧТО ЗАБИРАЕТ", &["домены: 1", "category-media"]);
         labels.column("КУДА", &["напрямую", "через тоннель", "заблокировать"]);
     }
+}
+
+#[test]
+fn settings_values_fit_the_current_text_and_share_the_right_edge() {
+    let mut state = State::default();
+    state.config.network.dpi.enabled = true;
+    state.config.network.dpi.strategy = penguin_core::dpi::DpiStrategy::Disorder;
+    for width in [328.0, 600.0, 848.0] {
+        let labels = Labels::measure(settings::view(&state), width);
+        let right = width
+            - super::PANEL_PADDING
+            - uikit::scrollbar::SAFE_PADDING
+            - super::ROW_PADDING.right;
+        for value in [
+            "[ ВКЛ ]",
+            "[ ВЫКЛ ]",
+            "[ DISORDER ]",
+            "[ ВНУТРИ ДОМЕНА ]",
+            "[ 0 ]",
+            "[ 3 ]",
+            "[ НЕ МЕНЯТЬ ]",
+            "[ FAKE-IP ]",
+            "[ Проверить ]",
+        ] {
+            let bounds = labels.get(value);
+            assert!((bounds.x + bounds.width - right).abs() < 0.01, "{value}");
+            assert_eq!(bounds.height, super::GLYPH);
+        }
+        assert!(labels.get("[ ВКЛ ]").width < labels.get("[ ВЫКЛ ]").width);
+        assert!(labels.get("[ 0 ]").width < labels.get("[ ВКЛ ]").width);
+    }
+}
+
+#[test]
+fn a_long_setting_label_wraps_without_squeezing_the_value() {
+    let mut state = State::default();
+    state.config.network.dpi.enabled = true;
+    state.config.network.dpi.split_pos = ["2", "sld+2", "midsld+2", "endhost-3"]
+        .map(String::from)
+        .into();
+    let narrow = Labels::measure(settings::view(&state), 328.0);
+    let wide = Labels::measure(settings::view(&state), 848.0);
+    let value = "[ 2,sld+2,midsld+2,endhost-3 ]";
+    let label = narrow.get(crate::i18n::s().dpi_split);
+    assert!(label.height > super::GLYPH);
+    assert!(label.x + label.width < narrow.get(value).x);
+    assert_eq!(narrow.get(value).width, wide.get(value).width);
 }

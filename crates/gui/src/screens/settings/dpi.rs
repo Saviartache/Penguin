@@ -38,29 +38,25 @@ fn rows(state: &State) -> Vec<Element<'_, Message>> {
         state,
         strings.dpi_strategy,
         strategy_label(dpi.strategy),
-        &strings.dpi_strategies,
         SettingsMessage::DpiStrategy,
     ));
     rows.push(choice(
         state,
         strings.dpi_split,
         split,
-        &labels,
         SettingsMessage::DpiSplit,
     ));
     rows.push(choice(
         state,
         strings.dpi_delay,
-        &dpi.delay_ms.to_string(),
-        &["0", "100"],
+        dpi.delay_ms,
         SettingsMessage::DpiDelay,
     ));
     if dpi.strategy == DpiStrategy::Disorder {
         rows.push(choice(
             state,
             strings.dpi_ttl,
-            &dpi.ttl.to_string(),
-            &["1", "255"],
+            dpi.ttl,
             SettingsMessage::DpiTtl,
         ));
     }
@@ -68,7 +64,6 @@ fn rows(state: &State) -> Vec<Element<'_, Message>> {
         state,
         strings.dpi_http_case,
         case_label(dpi.http_case),
-        &strings.dpi_http_cases,
         SettingsMessage::DpiHttpCase,
     ));
     rows

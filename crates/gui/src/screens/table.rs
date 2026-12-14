@@ -267,15 +267,6 @@ pub fn glyphs<'a, M: 'a>(value: impl IntoFragment<'a>, color: Color) -> Element<
         .into()
 }
 
-/// Дополняет строку пробелами до ширины столбца.
-pub fn pad(value: &str, width: usize) -> String {
-    let tail = width.saturating_sub(value.chars().count());
-    let mut out = String::with_capacity(value.len() + tail);
-    out.push_str(value);
-    out.extend(std::iter::repeat_n(' ', tail));
-    out
-}
-
 /// Обрезает по знакам, не по байтам; хвост помечен тильдой (есть в шрифте кита).
 pub fn clip(value: &str, width: usize) -> String {
     if width == 0 {
@@ -306,9 +297,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn columns_keep_their_width() {
-        assert_eq!(pad("source", 18).chars().count(), 18);
-        assert_eq!(pad("", 18).chars().count(), 18);
+    fn clipping_handles_empty_and_single_character_columns() {
         assert_eq!(clip("90 мс", 0), "");
         assert_eq!(clip("90 мс", 1), "~");
     }
