@@ -43,7 +43,6 @@ pub struct App {
     state: State,
     chrome: WindowChrome,
     morph: Morph,
-    theme: ThemeType,
     /// Настоящий идентификатор приходит с `Opened`; до него стоит временный.
     window: window::Id,
     /// `None` — лотка нет, окно сворачивается на панель задач.
@@ -55,10 +54,7 @@ pub struct App {
 impl App {
     /// Создаёт окно и первую команду; `hidden` — открыться сразу в лотке.
     pub fn new(theme: ThemeType, hidden: bool) -> (Self, Task<Message>) {
-        let mut state = State {
-            palette: theme.to_iced_theme().palette(),
-            ..State::default()
-        };
+        let mut state = State::with_theme(theme);
         // Не обвинять службу до первого вопроса к ней.
         state.connection.starting = true;
         // Заставка печатается только при открытии окна, не в `default`.
@@ -70,7 +66,6 @@ impl App {
             morph: Morph::new(frame::outer(COMPACT))
                 .with_anchor(Anchor::Center)
                 .with_bounds(frame::outer(COMPACT), frame::outer(EXPANDED)),
-            theme,
             window: window::Id::unique(),
             tray: None,
             hidden,
@@ -141,7 +136,7 @@ impl App {
 
     /// Тема окна.
     pub fn theme(&self) -> Theme {
-        self.theme.to_iced_theme()
+        self.state.theme.to_iced_theme()
     }
 
     /// Подписки окна.
@@ -345,8 +340,8 @@ impl App {
 
     /// Переключает тему; палитра в состоянии обновляется здесь же.
     pub fn next_theme(&mut self) -> Task<Message> {
-        self.theme = self.theme.next();
-        self.state.palette = self.theme.to_iced_theme().palette();
+        self.state.theme = self.state.theme.next();
+        self.state.palette = self.state.theme.to_iced_theme().palette();
         if self.state.saving_theme {
             return Task::none();
         }
@@ -362,7 +357,7 @@ impl App {
                 crate::i18n::s().theme_failed.into(),
             );
         }
-        if theme == self.theme {
+        if theme == self.state.theme {
             return Task::none();
         }
         self.save_theme()
@@ -370,7 +365,7 @@ impl App {
 
     fn save_theme(&mut self) -> Task<Message> {
         self.state.saving_theme = true;
-        let theme = self.theme;
+        let theme = self.state.theme;
         Task::perform(
             async move { tokio::task::spawn_blocking(move || crate::theme::save(theme)).await },
             move |result| {
@@ -469,10 +464,10 @@ mod tests {
     fn quick_theme_changes_keep_only_the_last_pending_write() {
         let (mut app, _) = App::new(ThemeType::Dark, false);
         assert_eq!(app.next_theme().units(), 1);
-        let first = app.theme;
+        let first = app.state.theme;
         assert_eq!(app.next_theme().units(), 0);
         assert_eq!(app.theme_saved(first, true).units(), 1);
-        assert_eq!(app.theme_saved(app.theme, true).units(), 0);
+        assert_eq!(app.theme_saved(app.state.theme, true).units(), 0);
         assert!(!app.state.saving_theme);
     }
 }

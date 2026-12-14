@@ -12,6 +12,7 @@ use penguin_config::schema::profile::Profile;
 use penguin_core::id::ProfileId;
 use penguin_core::state::TunnelState;
 use penguin_core::stats::format_bytes;
+use uikit::ThemeType;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
 use uikit::tokens::type_scale;
 use uikit::widgets::Button;
@@ -59,7 +60,7 @@ fn lines(state: &State) -> Vec<Line> {
     let mut lines = config(state);
     let strings = crate::i18n::s();
     let connection = &state.connection;
-    let colors = streaming(state).then(|| band_colors(&state.palette));
+    let colors = streaming(state).then(|| band_colors(state.theme));
     if colors.is_none() {
         // Пустота прижимает раздел трафика к нижнему краю.
         lines.push(Line::Space);
@@ -80,12 +81,14 @@ fn lines(state: &State) -> Vec<Line> {
     lines
 }
 
-// Цвета различимы и в темах, где основной акцент совпадает с цветом успеха.
-fn band_colors(palette: &iced::theme::Palette) -> [Color; 2] {
-    if uikit::color::is_dark(palette.background) {
-        [color!(0x35dfb0), color!(0x60adff)]
-    } else {
-        [color!(0x008574), color!(0x2367c4)]
+/// Входящий поток в тоне темы, исходящий — в соседнем оттенке.
+fn band_colors(theme: ThemeType) -> [Color; 2] {
+    match theme {
+        ThemeType::LightBlue => [color!(0x0047d4), color!(0x006f8b)],
+        ThemeType::LightGreen => [color!(0x007239), color!(0x004c96)],
+        ThemeType::LightOrange => [color!(0xc43d00), color!(0xab004a)],
+        ThemeType::LightPurple => [color!(0x641dec), color!(0xc00080)],
+        ThemeType::Dark => [color!(0x35dfb0), color!(0x60adff)],
     }
 }
 
@@ -471,6 +474,50 @@ mod tests {
             [0.25, 0.5],
             "скорость упала вчетверо от пика"
         );
+    }
+
+    #[test]
+    fn both_bands_stand_out_on_the_light_console_even_at_rest() {
+        use uikit::color::{contrast_ratio, over, with_alpha};
+
+        let (background, _) = uikit::container::log_terminal_tones(false);
+        for &theme in ThemeType::ALL {
+            if theme == ThemeType::Dark {
+                continue;
+            }
+            for color in band_colors(theme) {
+                let bit = over(background, with_alpha(color, console::LIGHT_STREAM_OPACITY));
+                assert!(contrast_ratio(bit, background) >= 3.0, "{theme:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn switching_the_theme_recolors_both_directions_of_a_live_stream() {
+        let (mut app, _) = crate::app::App::new(ThemeType::Dark, false);
+        app.state_mut()
+            .connection
+            .set_tunnel(TunnelState::Connecting {
+                profile: ProfileId::new("home"),
+            });
+        let mut palettes: Vec<[Color; 2]> = Vec::new();
+        for _ in ThemeType::ALL {
+            let bands = lines(app.state())
+                .into_iter()
+                .find_map(|line| match line {
+                    Line::Stream(bands) => Some(bands),
+                    _ => None,
+                })
+                .expect("нет графика трафика");
+            let colors = bands.map(|(_, color)| color);
+            assert_ne!(colors[0], colors[1]);
+            for previous in &palettes {
+                assert_ne!(previous[0], colors[0]);
+                assert_ne!(previous[1], colors[1]);
+            }
+            palettes.push(colors);
+            let _ = app.next_theme();
+        }
     }
 
     #[test]

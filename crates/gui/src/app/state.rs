@@ -11,6 +11,7 @@ use penguin_core::id::ProfileId;
 use penguin_core::state::TunnelState;
 use penguin_core::stats::{Throughput, Traffic};
 use penguin_ipc::schema::{AppInfo, Explanation, LogLevel, StatusReport};
+use uikit::ThemeType;
 
 use crate::app::message::Screen;
 use crate::forms::flow::{Flow, FlowRule};
@@ -33,7 +34,9 @@ pub struct State {
     pub screen: Screen,
     /// Панель раскрыта.
     pub expanded: bool,
-    /// Палитра темы: `view` темы не получает.
+    /// Выбранная тема окна и графика трафика.
+    pub(crate) theme: ThemeType,
+    /// Готовая палитра для отрисовки экранов.
     pub palette: iced::theme::Palette,
     /// Запись темы окна ещё не завершена.
     pub(crate) saving_theme: bool,
@@ -106,10 +109,17 @@ pub enum UpdateStatus {
 
 impl Default for State {
     fn default() -> Self {
+        Self::with_theme(ThemeType::default())
+    }
+}
+
+impl State {
+    pub(super) fn with_theme(theme: ThemeType) -> Self {
         Self {
             screen: Screen::default(),
             expanded: false,
-            palette: uikit::ThemeType::default().to_iced_theme().palette(),
+            theme,
+            palette: theme.to_iced_theme().palette(),
             saving_theme: false,
             connection: Connection::default(),
             config: RootConfig::default(),
