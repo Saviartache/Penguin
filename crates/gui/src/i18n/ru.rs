@@ -59,6 +59,7 @@ pub static STRINGS: Strings = Strings {
     no_profiles: "Профилей нет. Добавьте сервер или подписку.",
     no_answer: "не ответил",
     millis: "мс",
+    seconds: "с",
     managed: "из подписки",
     add_server: "Добавить сервер",
     choose_protocol: "Протокол",

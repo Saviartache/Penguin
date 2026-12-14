@@ -99,6 +99,8 @@ pub struct Strings {
     pub no_answer: &'static str,
     /// Единицы задержки.
     pub millis: &'static str,
+    /// Краткая единица времени графика.
+    pub seconds: &'static str,
     /// Профиль приехал из подписки.
     pub managed: &'static str,
     /// Добавить сервер.
@@ -762,6 +764,7 @@ mod tests {
                 table.no_profiles,
                 table.no_answer,
                 table.millis,
+                table.seconds,
                 table.managed,
                 table.add_server,
                 table.choose_protocol,

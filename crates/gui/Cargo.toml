@@ -27,6 +27,7 @@ uikit = { workspace = true, features = ["tray"] }
 # `thread-pool` приносит кит.
 iced = { workspace = true, features = [
     "wgpu",
+    "canvas",
     "crisp",
     "web-colors",
     "x11",

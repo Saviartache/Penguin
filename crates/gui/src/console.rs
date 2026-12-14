@@ -9,20 +9,22 @@
 //! обрезанный хвост — [`CUT`].
 
 mod choice;
+mod history;
+mod traffic;
 
 pub use choice::Choice;
+pub(crate) use history::History;
+pub(crate) use traffic::Trace;
 
 use std::sync::LazyLock;
 
 use iced::mouse::Interaction;
 use iced::theme::Palette;
-use iced::time::Duration;
 use iced::widget::text::{IntoFragment, LineHeight, Wrapping};
 use iced::widget::{container, mouse_area, text};
 use iced::{Color, Element, Length, Padding};
 use uikit::layout::{Flex, Sizable, Size, px};
 use uikit::tokens::{ink, type_scale};
-use uikit::widgets::BitStream;
 
 use crate::flags::Flag;
 
@@ -32,7 +34,7 @@ const SIZE: f32 = type_scale::BODY;
 /// Высота строки текста — ровно кегль; запас стоит снаружи, в [`SPACING`].
 const LINE: f32 = SIZE;
 
-/// Зазор между любыми двумя строками, включая поток: треть кегля.
+/// Зазор между строками: треть кегля.
 const SPACING: f32 = SIZE / 3.0;
 
 /// Ширина знака ZedMono относительно кегля; нужна для отступов, не для раскладки.
@@ -56,15 +58,6 @@ const DASH: char = '─';
 /// Длина заполнителя в знаках: с запасом больше любого окна, режется контейнером.
 const FILLER: usize = 240;
 
-/// Время плавного появления графика трафика.
-const STREAM_REVEAL: Duration = Duration::from_secs(2);
-
-/// Контраст основных цветов с фоном и друг с другом сохраняется и в покое.
-pub(crate) const STREAM_MIN_OPACITY: f32 = 0.94;
-
-/// Насколько зазор под потоком шире зазора над ним (подобрано на экране).
-const STREAM_SKEW: f32 = SIZE / 6.0;
-
 /// Предел длины значения в знаках: защита от длинного имени профиля.
 const LIMIT: usize = 48;
 
@@ -79,21 +72,17 @@ fn filler_of(glyph: char) -> String {
 }
 
 /// Одна строка консоли.
-pub enum Line {
-    /// Заголовок раздела: имя и черта до правого края.
-    Section(String),
-    /// Поле и значение, точки между ними и необязательная метка цвета ленты.
-    Pair(String, String, Option<Color>),
+pub enum Line<'a> {
+    /// Заголовок раздела с необязательной пометкой у правого края.
+    Section(String, Option<String>),
+    /// Поле и значение. У скоростей под подписью есть график.
+    Pair(String, String, Option<Trace<'a>>),
     /// Как [`Line::Pair`], но нажатие на значение шлёт [`Picker::toggle`]; флаг — перед значением.
     Pick(String, String, Option<Flag>),
     /// Пункт списка под [`Line::Pick`].
     Choice(Choice),
     /// Пустая строка той же высоты: держит место короткого списка.
     Blank,
-    /// Загрузка и цвет двух областей сверху вниз.
-    Stream([(f32, Color); 2]),
-    /// Пустота на всю свободную высоту: держит место потока и прижимает нижние строки.
-    Space,
 }
 
 /// Сколько консоли показывать.
@@ -118,7 +107,7 @@ pub struct Picker<Message> {
 /// Собирает консоль во всё окно; без `picker` строки выбора не нажимаются.
 pub fn console<'a, Message: Clone + 'a>(
     palette: &Palette,
-    lines: &[Line],
+    lines: &[Line<'a>],
     reveal: Reveal,
     picker: Option<&Picker<Message>>,
 ) -> Element<'a, Message> {
@@ -144,7 +133,7 @@ pub fn console<'a, Message: Clone + 'a>(
 
         if let Some(element) = shown {
             body = match line {
-                Line::Stream(_) | Line::Space => body.push(element),
+                Line::Pair(_, _, Some(_)) => body.push(element),
                 // Высота явная: точки и черта мерятся разными шрифтами.
                 _ => body.push_sized(element, px(LINE)),
             };
@@ -160,47 +149,46 @@ pub fn console<'a, Message: Clone + 'a>(
         .into()
 }
 
-/// Сколько знаков «набирается» в строке; поток появляется целиком.
-fn cost(line: &Line) -> usize {
+/// Сколько знаков «набирается» в строке.
+fn cost(line: &Line<'_>) -> usize {
     match line {
         Line::Pair(label, value, _) | Line::Pick(label, value, _) => count(label) + count(value),
-        Line::Section(label) => count(label),
+        Line::Section(label, _) => count(label),
         // Список открывают уже напечатанной консоли.
-        Line::Choice(..) | Line::Blank | Line::Stream(_) | Line::Space => 0,
+        Line::Choice(..) | Line::Blank => 0,
     }
 }
 
 /// Рисует строку; `typed` — сколько знаков набрано, `None` — вся.
 fn draw<'a, Message: Clone + 'a>(
     palette: &Palette,
-    line: &Line,
+    line: &Line<'a>,
     typed: Option<usize>,
     picker: Option<&Picker<Message>>,
 ) -> Element<'a, Message> {
     match line {
-        Line::Section(label) => section(palette, label, typed),
-        Line::Pair(label, value, marker) => duo(palette, label, value, typed, Look::plain(*marker)),
+        Line::Section(label, note) => section(palette, label, note.as_deref(), typed),
+        Line::Pair(label, value, chart) => {
+            let (label, dotted, value) = fields(label, value, typed);
+            match chart {
+                Some(chart) => chart.view(label, value),
+                None => duo(palette, label, value, dotted, None, None),
+            }
+        }
         Line::Pick(label, value, flag) => {
-            let look = Look {
-                on_press: picker.map(|picker| picker.toggle.clone()),
-                flag: *flag,
-                marker: None,
-            };
-            duo(palette, label, value, typed, look)
+            let toggle = picker.map(|picker| picker.toggle.clone());
+            let (label, dotted, value) = fields(label, value, typed);
+            duo(palette, label, value, dotted, toggle, *flag)
         }
         Line::Choice(entry) => choice::row(palette, entry, picker),
         Line::Blank => iced::widget::Space::new().width(Length::Fill).into(),
-        Line::Stream(bands) => stream(*bands),
-        Line::Space => iced::widget::Space::new()
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
     }
 }
 
 fn section<'a, Message: 'a>(
     palette: &Palette,
     label: &str,
+    note: Option<&str>,
     typed: Option<usize>,
 ) -> Element<'a, Message> {
     let (shown, ruled) = match typed {
@@ -209,45 +197,20 @@ fn section<'a, Message: 'a>(
         Some(shown) => (typing(label, shown, count(label)), false),
     };
 
-    Flex::row()
+    let mut row = Flex::row()
         .w(Size::FILL)
         .push_auto(cell(shown, palette.text))
-        .push(filler(palette, &RULE, ruled))
-        .gap(CELL)
-        .build()
-}
-
-/// Как рисовать значение строки.
-struct Look<Message> {
-    marker: Option<Color>,
-    /// Значение нажимается.
-    on_press: Option<Message>,
-    /// Флаг перед значением.
-    flag: Option<Flag>,
-}
-
-impl<Message> Look<Message> {
-    fn plain(marker: Option<Color>) -> Self {
-        Self {
-            marker,
-            on_press: None,
-            flag: None,
-        }
+        .push(filler(palette, &RULE, ruled));
+    if let Some(note) = note.filter(|_| ruled) {
+        row = row.push_auto(cell(note.to_owned(), ink::level(palette, ink::SECONDARY)));
     }
+    row.gap(CELL).build()
 }
 
-/// Поле слева, значение у правого края.
-fn duo<'a, Message: Clone + 'a>(
-    palette: &Palette,
-    label: &str,
-    value: &str,
-    typed: Option<usize>,
-    look: Look<Message>,
-) -> Element<'a, Message> {
-    let label_ink = ink::level(palette, ink::SECONDARY);
+fn fields(label: &str, value: &str, typed: Option<usize>) -> (String, bool, String) {
     let value = clip(value, LIMIT);
     let (label_len, value_len) = (count(label), count(&value));
-    let (label_shown, dotted, value_shown) = match typed {
+    match typed {
         None => (label.to_owned(), true, value),
         // Место под значение занято пробелами, чтобы точки не ехали.
         Some(shown) if shown < label_len => (
@@ -260,10 +223,21 @@ fn duo<'a, Message: Clone + 'a>(
             true,
             typing(&value, shown - label_len, value_len),
         ),
-    };
+    }
+}
 
-    let value = cell(value_shown, palette.text);
-    let value = match look.on_press {
+/// Поле слева, значение у правого края.
+fn duo<'a, Message: Clone + 'a>(
+    palette: &Palette,
+    label: String,
+    value: String,
+    dotted: bool,
+    on_press: Option<Message>,
+    flag: Option<Flag>,
+) -> Element<'a, Message> {
+    let label_ink = ink::level(palette, ink::SECONDARY);
+    let value = cell(value, palette.text);
+    let value = match on_press {
         // Вид прежний: меняется только курсор.
         Some(message) => mouse_area(value)
             .on_press(message)
@@ -272,37 +246,15 @@ fn duo<'a, Message: Clone + 'a>(
         None => value,
     };
 
-    let mut line = Flex::row().w(Size::FILL);
-    if let Some(color) = look.marker {
-        let square = container(iced::widget::Space::new().width(CELL).height(CELL))
-            .style(move |_| container::Style::default().background(color));
-        line = line.push_auto(container(square).center_y(LINE));
-    }
-    line = line
-        .push_auto(cell(label_shown, label_ink))
+    let mut line = Flex::row()
+        .w(Size::FILL)
+        .push_auto(cell(label, label_ink))
         .push(filler(palette, &DOTS, dotted));
     // С точками, а не раньше: перед пустым значением флаг висел бы сам по себе.
-    if let Some(flag) = look.flag.filter(|_| dotted) {
+    if let Some(flag) = flag.filter(|_| dotted) {
         line = line.push_auto(crate::flags::inline(Some(flag)));
     }
     line.push_auto(value).gap(CELL).build()
-}
-
-/// График трафика занимает свободную высоту консоли.
-///
-/// Снизу отступ шире на [`STREAM_SKEW`]: иначе зазор под потоком выходит меньше верхнего.
-fn stream<'a, Message: 'a>(bands: [(f32, Color); 2]) -> Element<'a, Message> {
-    let stream = BitStream::stacked_pair(bands)
-        .stacked_min_opacity(STREAM_MIN_OPACITY)
-        .stacked_separator()
-        .reveal(STREAM_REVEAL)
-        .w(Size::FILL)
-        .h(Size::FILL);
-    container(stream)
-        .padding(Padding::ZERO.bottom(STREAM_SKEW))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
 }
 
 /// Заполнитель на всю пустоту; режется контейнером, поэтому край точно по окну.
@@ -353,14 +305,17 @@ fn count(value: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::state::Connection;
+    use uikit::font::glyph;
 
     fn palette() -> Palette {
         uikit::ThemeType::Dark.to_iced_theme().palette()
     }
 
-    fn lines() -> Vec<Line> {
+    fn lines(connection: &Connection) -> Vec<Line<'_>> {
+        let [down, up] = History::pair(connection);
         vec![
-            Line::Section("КОНФИГУРАЦИЯ".to_owned()),
+            Line::Section("КОНФИГУРАЦИЯ".to_owned(), None),
             Line::Pick(
                 "ПРОФИЛЬ".to_owned(),
                 "203.0.113.245".to_owned(),
@@ -381,17 +336,16 @@ mod tests {
                 flag: Flag::of("de"),
             }),
             Line::Blank,
-            Line::Section("ТРАФИК".to_owned()),
-            Line::Stream([(0.5, palette().primary); 2]),
+            Line::Section("ТРАФИК".to_owned(), Some("60 с".into())),
             Line::Pair(
                 "ВХОДЯЩИЙ".to_owned(),
                 "1 КБ/с".to_owned(),
-                Some(palette().primary),
+                Some(Trace::new(down, palette().primary, glyph::ARROW_DOWN)),
             ),
             Line::Pair(
                 "ИСХОДЯЩИЙ".to_owned(),
                 "1 КБ/с".to_owned(),
-                Some(palette().primary),
+                Some(Trace::new(up, palette().primary, glyph::ARROW_UP)),
             ),
         ]
     }
@@ -404,7 +358,9 @@ mod tests {
 
     #[test]
     fn the_console_fills_the_window() {
-        let element: Element<'_, ()> = console(&palette(), &lines(), Reveal::Done, Some(&PICKER));
+        let connection = Connection::default();
+        let element: Element<'_, ()> =
+            console(&palette(), &lines(&connection), Reveal::Done, Some(&PICKER));
         let size = element.as_widget().size();
 
         assert_eq!(size.width, Length::Fill);
@@ -413,9 +369,11 @@ mod tests {
 
     #[test]
     fn typing_from_nothing_to_everything_never_panics() {
+        let connection = Connection::default();
         for step in 0..=100 {
             let reveal = Reveal::Typing(step as f32 / 100.0);
-            let _: Element<'_, ()> = console(&palette(), &lines(), reveal, Some(&PICKER));
+            let _: Element<'_, ()> =
+                console(&palette(), &lines(&connection), reveal, Some(&PICKER));
         }
     }
 
@@ -440,16 +398,33 @@ mod tests {
     }
 
     #[test]
-    fn the_stream_takes_all_the_height_left_over() {
-        let element: Element<'_, ()> = stream([(0.5, palette().primary); 2]);
+    fn the_chart_takes_all_the_height_left_over() {
+        let mut connection = Connection::default();
+        connection.set_tunnel(penguin_core::state::TunnelState::Connected {
+            profile: "home".into(),
+            uptime_secs: 1,
+        });
+        connection.rate.down_bps = 65_536;
+        let chart = Trace::new(
+            History::pair(&connection)[0],
+            palette().primary,
+            glyph::ARROW_DOWN,
+        );
+        let element: Element<'_, ()> = chart.view("ВХОДЯЩИЙ".into(), "64 КБ/с".into());
         let size = element.as_widget().size();
         assert_eq!(size.width, Length::Fill);
         assert_eq!(size.height, Length::Fill);
     }
 
     #[test]
-    fn an_idle_stream_still_holds_its_place() {
-        let element: Element<'_, ()> = stream([(0.0, palette().primary); 2]);
+    fn an_idle_chart_still_holds_its_place() {
+        let connection = Connection::default();
+        let chart = Trace::new(
+            History::pair(&connection)[1],
+            palette().primary,
+            glyph::ARROW_UP,
+        );
+        let element: Element<'_, ()> = chart.view("ИСХОДЯЩИЙ".into(), "0 Б/с".into());
         assert_eq!(element.as_widget().size().height, Length::Fill);
     }
 

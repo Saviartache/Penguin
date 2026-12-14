@@ -59,6 +59,7 @@ pub static STRINGS: Strings = Strings {
     no_profiles: "No profiles yet. Add a server or subscription.",
     no_answer: "no answer",
     millis: "ms",
+    seconds: "s",
     managed: "from subscription",
     add_server: "Add server",
     choose_protocol: "Protocol",

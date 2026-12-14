@@ -1,8 +1,7 @@
 //! Окно в покое: консоль и одна кнопка.
 //!
 //! Консоль рисует [`crate::console`]; здесь её строки: конфигурация,
-//! заголовок трафика, поток данных (пока соединение поднимается или работает) и
-//! цифры, прижатые к нижнему краю.
+//! заголовок трафика и две скорости с историей текущего подключения.
 
 pub mod menu;
 
@@ -19,7 +18,7 @@ use uikit::widgets::Button;
 
 use crate::app::message::{HomeMessage, Message};
 use crate::app::state::State;
-use crate::console::{self, Choice, Line, Picker, Reveal};
+use crate::console::{self, Choice, History, Line, Picker, Reveal, Trace};
 use crate::flags::Flag;
 use crate::screens::servers::display_name;
 use crate::screens::tunnel::{describe_button, describe_service_button};
@@ -29,9 +28,6 @@ const BUTTON_HEIGHT: f32 = 40.0;
 
 /// Значение, которого нет: дефис, а не тире (см. правило про глифы в [`crate::console`]).
 const NONE: &str = "-";
-
-/// Нижняя граница шкалы в байтах в секунду, чтобы мелкие пакеты не давали полный ход.
-const MIN_SCALE: u64 = 64 * 1024;
 
 /// Собирает компактный экран.
 pub fn view(state: &State) -> Element<'_, Message> {
@@ -56,33 +52,30 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .build()
 }
 
-fn lines(state: &State) -> Vec<Line> {
+fn lines(state: &State) -> Vec<Line<'_>> {
     let mut lines = config(state);
     let strings = crate::i18n::s();
     let connection = &state.connection;
-    let colors = streaming(state).then(|| band_colors(state.theme));
-    if colors.is_none() {
-        // Пустота прижимает раздел трафика к нижнему краю.
-        lines.push(Line::Space);
-    }
-    lines.push(Line::Section(strings.traffic.to_uppercase()));
-    if let Some(colors) = colors {
-        let loads = loads(state);
-        lines.push(Line::Stream(std::array::from_fn(|i| (loads[i], colors[i]))));
-    }
-    let directions = [
-        (strings.incoming, connection.rate.down_bps),
-        (strings.outgoing, connection.rate.up_bps),
-    ];
-    for (i, (label, speed)) in directions.into_iter().enumerate() {
-        let marker = colors.map(|colors| colors[i]);
-        lines.push(Line::Pair(label.to_uppercase(), rate(speed), marker));
-    }
+    let [down, up] = History::pair(connection);
+    let [incoming, outgoing] = band_colors(state.theme);
+    lines.push(Line::Section(
+        strings.traffic.to_uppercase(),
+        Some(format!("{} {}", down.seconds(), strings.seconds)),
+    ));
+    lines.push(Line::Pair(
+        strings.incoming.to_uppercase(),
+        rate(down.current()),
+        Some(Trace::new(down, incoming, uikit::font::glyph::ARROW_DOWN)),
+    ));
+    lines.push(Line::Pair(
+        strings.outgoing.to_uppercase(),
+        rate(up.current()),
+        Some(Trace::new(up, outgoing, uikit::font::glyph::ARROW_UP)),
+    ));
     lines
 }
 
-/// Цвета входящего и исходящего трафика для графика и меток под ним.
-/// Смесь 1:1 даёт тон акцента темы. На сетке области разделены просветом.
+/// Цвета кривых и подписей. Средний тон пары совпадает с акцентом темы.
 fn band_colors(theme: ThemeType) -> [Color; 2] {
     match theme {
         ThemeType::LightBlue => [color!(0x10155c), color!(0x005359)],
@@ -93,28 +86,6 @@ fn band_colors(theme: ThemeType) -> [Color; 2] {
     }
 }
 
-/// Поток показывается, пока тоннель поднимается, работает или переподключается.
-fn streaming(state: &State) -> bool {
-    matches!(
-        state.connection.tunnel,
-        TunnelState::Connecting { .. }
-            | TunnelState::Connected { .. }
-            | TunnelState::Reconnecting { .. }
-    )
-}
-
-/// Обе скорости на одной шкале. Корень сохраняет видимость слабого потока.
-fn loads(state: &State) -> [f32; 2] {
-    let connection = &state.connection;
-    if !connection.tunnel.is_active() {
-        return [0.0; 2];
-    }
-    let peak = connection.graph_scale();
-    let scale = peak.down_bps.max(peak.up_bps).max(MIN_SCALE) as f32;
-    let flow = |rate: u64| (rate as f32 / scale).sqrt();
-    [flow(connection.rate.down_bps), flow(connection.rate.up_bps)]
-}
-
 fn reveal(state: &State) -> Reveal {
     match state.boot.progress() {
         Some(fraction) if fraction < 1.0 => Reveal::Typing(fraction),
@@ -122,9 +93,9 @@ fn reveal(state: &State) -> Reveal {
     }
 }
 
-fn config(state: &State) -> Vec<Line> {
+fn config(state: &State) -> Vec<Line<'static>> {
     let strings = crate::i18n::s();
-    let head = Line::Section(strings.configuration.to_uppercase());
+    let head = Line::Section(strings.configuration.to_uppercase(), None);
 
     let Some(profile) = state.selected_profile() else {
         return vec![head, pair(strings.profile, strings.no_profiles.to_owned())];
@@ -146,7 +117,7 @@ fn config(state: &State) -> Vec<Line> {
 }
 
 /// Строки под профилем; открытый список встаёт на их место.
-fn details(state: &State, profile: &Profile) -> [Line; menu::ROWS] {
+fn details(state: &State, profile: &Profile) -> [Line<'static>; menu::ROWS] {
     let strings = crate::i18n::s();
     [
         pair(
@@ -166,7 +137,7 @@ fn details(state: &State, profile: &Profile) -> [Line; menu::ROWS] {
 }
 
 /// Видимое окно списка профилей; недостающие строки пустые, чтобы ниже ничего не съехало.
-fn choices(state: &State, top: f32) -> Vec<Line> {
+fn choices(state: &State, top: f32) -> Vec<Line<'static>> {
     let config = &state.config;
     let active = state.selected_profile().map(|profile| &profile.id);
     let mut lines: Vec<Line> = menu::window(top, config.profiles.len())
@@ -206,7 +177,7 @@ fn latency(state: &State, profile: &ProfileId) -> String {
 }
 
 /// Строка «поле — значение»; заглавные только для консоли, переводы общие.
-fn pair(label: &str, value: String) -> Line {
+fn pair(label: &str, value: String) -> Line<'static> {
     Line::Pair(label.to_uppercase(), value, None)
 }
 
@@ -261,6 +232,39 @@ mod tests {
         state
     }
 
+    fn latest_levels(state: &State) -> [f32; 2] {
+        History::pair(&state.connection).map(|history| history.levels().next_back().unwrap())
+    }
+
+    fn trace<'a>(line: &Line<'a>, label: &str, speed: u64) -> Trace<'a> {
+        let Line::Pair(name, value, Some(trace)) = line else {
+            panic!("нет графика для {label}");
+        };
+        assert_eq!(name, &label.to_uppercase());
+        assert_eq!(value, &rate(speed));
+        *trace
+    }
+
+    fn traces(state: &State) -> [Trace<'_>; 2] {
+        let rows = lines(state);
+        let [Line::Section(title, period), down, up] = &rows[config(state).len()..] else {
+            panic!("ожидались заголовок трафика и две скорости");
+        };
+        let strings = crate::i18n::s();
+        assert_eq!(title, &strings.traffic.to_uppercase());
+        let (count, speeds) = if state.connection.tunnel.is_active() {
+            (state.connection.graph.len(), state.connection.rate)
+        } else {
+            (0, Default::default())
+        };
+        assert_eq!(*period, Some(format!("{count} {}", strings.seconds)));
+        let incoming = trace(down, strings.incoming, speeds.down_bps);
+        let outgoing = trace(up, strings.outgoing, speeds.up_bps);
+        assert_eq!(incoming.arrow, uikit::font::glyph::ARROW_DOWN);
+        assert_eq!(outgoing.arrow, uikit::font::glyph::ARROW_UP);
+        [incoming, outgoing]
+    }
+
     #[test]
     fn the_column_declares_its_own_size() {
         let state = State::default();
@@ -283,7 +287,7 @@ mod tests {
         let closed = lines(&state).len();
         state.profile_menu = Some(0.0);
         let open = lines(&state);
-        // Иначе поток ниже сменит место в дереве и начнётся заново.
+        // Раскрытие списка не должно сдвигать графики.
         assert_eq!(open.len(), closed, "список сдвинул строки под собой");
         assert!(matches!(
             open[2],
@@ -352,34 +356,25 @@ mod tests {
     #[test]
     fn the_console_opens_with_the_configuration() {
         let state = with_profile();
-        let Some(Line::Section(head)) = lines(&state).into_iter().next() else {
+        let Some(Line::Section(head, None)) = lines(&state).into_iter().next() else {
             panic!("первой строкой не заголовок раздела")
         };
         assert_eq!(head, crate::i18n::s().configuration.to_uppercase());
     }
 
     #[test]
-    fn without_a_connection_there_is_no_stream() {
-        for state in [State::default(), with_profile()] {
-            let lines = lines(&state);
-            assert!(!lines.iter().any(|line| matches!(line, Line::Stream(_))));
-            assert!(matches!(lines.last(), Some(Line::Pair(..))), "цифр нет");
-
-            let at = lines
-                .iter()
-                .position(|line| matches!(line, Line::Space))
-                .expect("пустоты нет");
-            assert!(matches!(lines[at + 1], Line::Section(_)), "не над трафиком");
-            assert_eq!(lines.len(), at + 4);
-            let s = crate::i18n::s();
-            for (line, label) in lines[at + 2..].iter().zip([s.incoming, s.outgoing]) {
-                assert!(matches!(line, Line::Pair(name, _, None) if name == &label.to_uppercase()));
+    fn both_charts_show_zero_even_without_a_profile_or_connection() {
+        for mut state in [State::default(), with_profile()] {
+            state.connection.rate.up_bps = 123_456;
+            state.connection.rate.down_bps = 654_321;
+            for trace in traces(&state) {
+                assert!(trace.history.levels().eq([0.0]));
             }
         }
     }
 
     #[test]
-    fn the_stream_appears_once_the_connection_starts() {
+    fn both_charts_appear_when_connecting_and_stay_during_reconnection() {
         let mut state = with_profile();
         for tunnel in [
             TunnelState::Connecting {
@@ -389,18 +384,21 @@ mod tests {
                 profile: ProfileId::new("home"),
                 uptime_secs: 1,
             },
+            TunnelState::Reconnecting {
+                profile: ProfileId::new("home"),
+                attempt: 1,
+                reason: "тайм-аут".into(),
+            },
         ] {
             state.connection.set_tunnel(tunnel);
-            assert!(
-                lines(&state)
-                    .iter()
-                    .any(|line| matches!(line, Line::Stream(_)))
-            );
+            for trace in traces(&state) {
+                assert!(trace.history.levels().eq([0.0]));
+            }
         }
     }
 
     #[test]
-    fn a_stream_without_a_tunnel_stays_at_rest() {
+    fn histories_without_a_tunnel_stay_at_rest() {
         let mut state = State::default();
         state.connection.apply_throughput(
             penguin_core::stats::Throughput {
@@ -411,14 +409,14 @@ mod tests {
             0,
         );
 
-        assert_eq!(loads(&state), [0.0; 2], "тоннеля нет — полотно стоит");
+        assert_eq!(latest_levels(&state), [0.0; 2]);
 
         state.connection.online = true;
         state.connection.set_tunnel(TunnelState::Connected {
             profile: ProfileId::new("home"),
             uptime_secs: 1,
         });
-        assert_eq!(loads(&state), [0.0, 0.25]);
+        assert_eq!(latest_levels(&state), [0.0, 0.25]);
     }
 
     #[test]
@@ -435,20 +433,20 @@ mod tests {
                 0,
             );
         }
-        assert_eq!(loads(&state), [0.5; 2]);
+        assert_eq!(latest_levels(&state), [0.5; 2]);
         state.connection.rate.up_bps = 10_000;
-        assert_eq!(loads(&state), [0.5, 0.1]);
+        assert_eq!(latest_levels(&state), [0.5, 0.1]);
     }
 
     #[test]
-    fn the_stream_reads_the_freshest_sample_against_the_peak() {
+    fn histories_read_the_freshest_sample_against_the_peak() {
         let mut state = State::default();
         state.connection.online = true;
         state.connection.set_tunnel(TunnelState::Connected {
             profile: ProfileId::new("home"),
             uptime_secs: 1,
         });
-        assert_eq!(loads(&state), [0.0; 2]);
+        assert_eq!(latest_levels(&state), [0.0; 2]);
 
         for step in 1..=4 {
             state.connection.apply_throughput(
@@ -460,7 +458,7 @@ mod tests {
                 0,
             );
         }
-        assert_eq!(loads(&state), [0.0, 1.0]);
+        assert_eq!(latest_levels(&state), [0.0, 1.0]);
 
         state.connection.apply_throughput(
             penguin_core::stats::Throughput {
@@ -471,7 +469,7 @@ mod tests {
             0,
         );
         assert_eq!(
-            loads(&state),
+            latest_levels(&state),
             [0.25, 0.5],
             "скорость упала вчетверо от пика"
         );
@@ -497,14 +495,12 @@ mod tests {
     }
 
     #[test]
-    fn both_bands_keep_high_contrast_on_every_console_even_at_rest() {
-        use uikit::color::{contrast_ratio, over, with_alpha};
-
+    fn both_traces_keep_high_contrast_on_every_console() {
         for &theme in ThemeType::ALL {
             let (background, _) = uikit::container::log_terminal_tones(theme == ThemeType::Dark);
             for color in band_colors(theme) {
-                let bit = over(background, with_alpha(color, console::STREAM_MIN_OPACITY));
-                let contrast = contrast_ratio(bit, background);
+                assert_eq!(color.a, 1.0);
+                let contrast = uikit::color::contrast_ratio(color, background);
                 assert!(contrast >= 7.0, "{theme:?}: {contrast:.2}");
             }
         }
@@ -512,21 +508,15 @@ mod tests {
 
     #[test]
     fn incoming_and_outgoing_have_distinct_lightness_in_every_theme() {
-        use uikit::color::{contrast_ratio, over, with_alpha};
-
         for &theme in ThemeType::ALL {
-            let (background, _) = uikit::container::log_terminal_tones(theme == ThemeType::Dark);
             let [incoming, outgoing] = band_colors(theme);
-            for opacity in [console::STREAM_MIN_OPACITY, 1.0] {
-                let bit = |color| over(background, with_alpha(color, opacity));
-                let contrast = contrast_ratio(bit(incoming), bit(outgoing));
-                assert!(contrast >= 1.8, "{theme:?}: {contrast:.2}");
-            }
+            let contrast = uikit::color::contrast_ratio(incoming, outgoing);
+            assert!(contrast >= 1.8, "{theme:?}: {contrast:.2}");
         }
     }
 
     #[test]
-    fn switching_the_theme_recolors_both_directions_of_a_live_stream() {
+    fn switching_the_theme_recolors_both_charts() {
         let (mut app, _) = crate::app::App::new(ThemeType::Dark, false);
         app.state_mut()
             .connection
@@ -535,14 +525,8 @@ mod tests {
             });
         let mut palettes: Vec<[Color; 2]> = Vec::new();
         for _ in ThemeType::ALL {
-            let bands = lines(app.state())
-                .into_iter()
-                .find_map(|line| match line {
-                    Line::Stream(bands) => Some(bands),
-                    _ => None,
-                })
-                .expect("нет графика трафика");
-            let colors = bands.map(|(_, color)| color);
+            let colors = traces(app.state()).map(|trace| trace.color);
+            assert_eq!(colors, band_colors(app.state().theme));
             assert_ne!(colors[0], colors[1]);
             for previous in &palettes {
                 assert_ne!(previous[0], colors[0]);
@@ -554,30 +538,26 @@ mod tests {
     }
 
     #[test]
-    fn the_stream_stands_between_the_traffic_heading_and_its_numbers() {
+    fn each_rate_keeps_its_own_history_as_samples_arrive() {
+        use penguin_core::stats::{Throughput, Traffic};
+
         let mut state = with_profile();
         state.connection.set_tunnel(TunnelState::Connected {
             profile: ProfileId::new("home"),
             uptime_secs: 1,
         });
-        let lines = lines(&state);
-
-        let at = lines
-            .iter()
-            .position(|line| matches!(line, Line::Stream(_)))
-            .expect("потока нет");
-        assert!(matches!(lines[at - 1], Line::Section(_)), "без подписи");
-        let Line::Stream(bands) = lines[at] else {
-            unreachable!()
-        };
-        let s = crate::i18n::s();
-        assert_eq!(lines.len(), at + 1 + bands.len());
-        for (i, label) in [s.incoming, s.outgoing].iter().enumerate() {
-            let Line::Pair(name, _, marker) = &lines[at + i + 1] else {
-                panic!("нет подписи ленты");
-            };
-            assert_eq!(name, &label.to_uppercase());
-            assert_eq!(*marker, Some(bands[i].1));
+        let samples = [(1_000_000, 62_500), (250_000, 1_000_000), (0, 250_000)];
+        let incoming = [1.0, 0.5, 0.0];
+        let outgoing = [0.25, 1.0, 0.5];
+        for (i, (down_bps, up_bps)) in samples.into_iter().enumerate() {
+            state.connection.apply_throughput(
+                Throughput { down_bps, up_bps },
+                Traffic::default(),
+                1,
+            );
+            let [down, up] = traces(&state);
+            assert!(down.history.levels().eq(incoming[..=i].iter().copied()));
+            assert!(up.history.levels().eq(outgoing[..=i].iter().copied()));
         }
     }
 
@@ -587,7 +567,9 @@ mod tests {
         for stopping in [false, true] {
             state.connection.stopping = stopping;
             state.connection.mark_offline("служба остановлена");
-            assert!(matches!(lines(&state)[config(&state).len()], Line::Space));
+            for chart in traces(&state) {
+                assert!(chart.history.levels().eq([0.0]));
+            }
         }
     }
 
@@ -625,8 +607,8 @@ mod tests {
                     note: value,
                     ..
                 }) => (label.as_str(), value.as_str()),
-                Line::Section(label) => (label.as_str(), ""),
-                Line::Blank | Line::Stream(_) | Line::Space => continue,
+                Line::Section(label, note) => (label.as_str(), note.as_deref().unwrap_or("")),
+                Line::Blank => continue,
             };
 
             for glyph in RISKY {
