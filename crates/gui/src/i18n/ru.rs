@@ -55,6 +55,7 @@ pub static STRINGS: Strings = Strings {
 
     uploaded: "Отдано",
     downloaded: "Принято",
+    jitter: "Джиттер",
     connections: "Соединений",
 
     no_profiles: "Профилей нет. Добавьте сервер или подписку.",

@@ -6,11 +6,12 @@
 
 pub mod menu;
 
-use iced::Element;
 use iced::widget::text;
+use iced::{Color, Element, color};
 use penguin_config::schema::profile::Profile;
 use penguin_core::id::ProfileId;
 use penguin_core::state::TunnelState;
+use penguin_core::stats::format_bytes;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
 use uikit::tokens::type_scale;
 use uikit::widgets::Button;
@@ -57,17 +58,46 @@ pub fn view(state: &State) -> Element<'_, Message> {
 
 fn lines(state: &State) -> Vec<Line> {
     let mut lines = config(state);
-    let traffic_head = Line::Section(crate::i18n::s().traffic.to_uppercase());
+    let strings = crate::i18n::s();
+    let connection = &state.connection;
+    let down = rate(connection.rate.down_bps);
+    let up = rate(connection.rate.up_bps);
+    let traffic_head = Line::Section(strings.traffic.to_uppercase());
     if streaming(state) {
+        let jitter = connection.jitter_ms();
+        let colors = band_colors(&state.palette);
+        let loads = loads(state, jitter);
         lines.push(traffic_head);
-        lines.push(Line::Stream(load(state)));
+        lines.push(Line::Stream(std::array::from_fn(|i| (loads[i], colors[i]))));
+        let delay = jitter.map_or_else(|| NONE.to_owned(), |ms| format!("{ms} {}", strings.millis));
+        for (color, (label, value)) in colors.into_iter().zip([
+            (strings.downloaded, down),
+            (strings.uploaded, up),
+            (strings.jitter, delay),
+        ]) {
+            lines.push(Line::Pair(label.to_uppercase(), value, Some(color)));
+        }
     } else {
         // Пустота прижимает раздел трафика к нижнему краю.
         lines.push(Line::Space);
         lines.push(traffic_head);
+        lines.push(pair(strings.downloaded, down));
+        lines.push(pair(strings.uploaded, up));
     }
-    lines.extend(traffic(state));
+    lines.push(pair(
+        strings.connections,
+        connection.connections.to_string(),
+    ));
     lines
+}
+
+// Цвета различимы и в темах, где основной акцент совпадает с цветом успеха.
+fn band_colors(palette: &iced::theme::Palette) -> [Color; 3] {
+    if uikit::color::is_dark(palette.background) {
+        [color!(0x35dfb0), color!(0x60adff), color!(0xc296ff)]
+    } else {
+        [color!(0x008574), color!(0x2367c4), color!(0x8841bd)]
+    }
 }
 
 /// Поток показывается, пока тоннель поднимается, работает или переподключается.
@@ -80,23 +110,21 @@ fn streaming(state: &State) -> bool {
     )
 }
 
-/// Загрузка потока: свежая скорость долей от пика окна истории.
-///
-/// Ноль берётся из состояния, а не из отсчёта: после падения тоннеля в истории
-/// остаётся последняя ненулевая скорость. У поднятого тоннеля пол [`IDLE_FLOW`].
-fn load(state: &State) -> f32 {
+/// Обе скорости считаются от собственного пика. У джиттера половина хода
+/// приходится на 20 мс, при больших скачках ход плавно приближается к единице.
+fn loads(state: &State, jitter_ms: Option<u32>) -> [f32; 3] {
     let connection = &state.connection;
-    if !matches!(connection.tunnel, TunnelState::Connected { .. }) {
-        return 0.0;
+    if !connection.tunnel.is_active() {
+        return [0.0; 3];
     }
-
-    let scale = connection.graph_scale() as f32;
-    let rate = connection
-        .graph
-        .back()
-        .map_or(0.0, |point| point.up_bps.max(point.down_bps) as f32 / scale);
-
-    IDLE_FLOW + (1.0 - IDLE_FLOW) * rate
+    let peak = connection.graph_scale();
+    let flow = |rate: u64, max: u64| IDLE_FLOW + (1.0 - IDLE_FLOW) * (rate as f32 / max as f32);
+    let jitter = jitter_ms.unwrap_or_default() as f32;
+    [
+        flow(connection.rate.down_bps, peak.down_bps),
+        flow(connection.rate.up_bps, peak.up_bps),
+        jitter / (jitter + 20.0),
+    ]
 }
 
 fn reveal(state: &State) -> Reveal {
@@ -189,21 +217,9 @@ fn latency(state: &State, profile: &ProfileId) -> String {
         )
 }
 
-/// Цифры под потоком; заголовком им служит сам поток.
-fn traffic(state: &State) -> Vec<Line> {
-    let strings = crate::i18n::s();
-    let connection = &state.connection;
-
-    vec![
-        pair(strings.downloaded, rate(connection.rate.down_bps)),
-        pair(strings.uploaded, rate(connection.rate.up_bps)),
-        pair(strings.connections, connection.connections.to_string()),
-    ]
-}
-
 /// Строка «поле — значение»; заглавные только для консоли, переводы общие.
 fn pair(label: &str, value: String) -> Line {
-    Line::Pair(label.to_uppercase(), value)
+    Line::Pair(label.to_uppercase(), value, None)
 }
 
 fn button(state: &State) -> Element<'_, Message> {
@@ -227,26 +243,8 @@ fn button(state: &State) -> Element<'_, Message> {
         .into()
 }
 
-fn rate(bits: u64) -> String {
-    format!("{}/с", size(bits / 8))
-}
-
-fn size(bytes: u64) -> String {
-    const STEP: f64 = 1024.0;
-    const UNITS: [&str; 5] = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
-
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= STEP && unit + 1 < UNITS.len() {
-        value /= STEP;
-        unit += 1;
-    }
-
-    if unit == 0 {
-        format!("{bytes} {}", UNITS[0])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
+fn rate(bytes: u64) -> String {
+    format!("{}/с", format_bytes(bytes))
 }
 
 #[cfg(test)]
@@ -420,14 +418,18 @@ mod tests {
             0,
         );
 
-        assert_eq!(load(&state), 0.0, "тоннеля нет — полотно стоит");
+        assert_eq!(
+            loads(&state, Some(40)),
+            [0.0; 3],
+            "тоннеля нет — полотно стоит"
+        );
 
         state.connection.online = true;
         state.connection.set_tunnel(TunnelState::Connected {
             profile: ProfileId::new("home"),
             uptime_secs: 1,
         });
-        assert_eq!(load(&state), 1.0, "тоннель поднят — идёт обмен");
+        assert_eq!(loads(&state, None), [IDLE_FLOW, 1.0, 0.0]);
     }
 
     #[test]
@@ -439,7 +441,9 @@ mod tests {
             uptime_secs: 1,
         });
 
-        assert_eq!(load(&state), IDLE_FLOW, "молчащий тоннель остановил поток");
+        assert_eq!(loads(&state, None), [IDLE_FLOW, IDLE_FLOW, 0.0]);
+        assert_eq!(loads(&state, Some(20)), [IDLE_FLOW, IDLE_FLOW, 0.5]);
+        assert_eq!(loads(&state, Some(u32::MAX))[2], 1.0);
     }
 
     #[test]
@@ -450,7 +454,7 @@ mod tests {
             profile: ProfileId::new("home"),
             uptime_secs: 1,
         });
-        assert_eq!(load(&state), IDLE_FLOW, "истории нет — обмена нет");
+        assert_eq!(loads(&state, None), [IDLE_FLOW, IDLE_FLOW, 0.0]);
 
         for step in 1..=4 {
             state.connection.apply_throughput(
@@ -462,19 +466,19 @@ mod tests {
                 0,
             );
         }
-        assert_eq!(load(&state), 1.0, "свежий отсчёт он же и пик");
+        assert_eq!(loads(&state, None), [IDLE_FLOW, 1.0, 0.0]);
 
         state.connection.apply_throughput(
             penguin_core::stats::Throughput {
                 up_bps: 1_000,
-                down_bps: 0,
+                down_bps: 8_000_000,
             },
             penguin_core::stats::Traffic::default(),
             0,
         );
         assert_eq!(
-            load(&state),
-            IDLE_FLOW + (1.0 - IDLE_FLOW) * 0.25,
+            loads(&state, Some(20)),
+            [1.0, IDLE_FLOW + (1.0 - IDLE_FLOW) * 0.25, 0.5],
             "скорость упала вчетверо от пика"
         );
     }
@@ -493,7 +497,20 @@ mod tests {
             .position(|line| matches!(line, Line::Stream(_)))
             .expect("потока нет");
         assert!(matches!(lines[at - 1], Line::Section(_)), "без подписи");
-        assert!(matches!(lines[at + 1], Line::Pair(..)), "не перед цифрами");
+        let Line::Stream(bands) = lines[at] else {
+            unreachable!()
+        };
+        let s = crate::i18n::s();
+        for (i, label) in [s.downloaded, s.uploaded, s.jitter].iter().enumerate() {
+            let Line::Pair(name, value, marker) = &lines[at + i + 1] else {
+                panic!("нет подписи ленты");
+            };
+            assert_eq!(name, &label.to_uppercase());
+            assert_eq!(*marker, Some(bands[i].1));
+            if i == 2 {
+                assert_eq!(value, NONE);
+            }
+        }
     }
 
     #[test]
@@ -522,7 +539,7 @@ mod tests {
         for mode in TunnelMode::ALL {
             state.config.routing.mode = mode;
             let value = config(&state).into_iter().find_map(|line| match line {
-                Line::Pair(label, value) if label == title => Some(value),
+                Line::Pair(label, value, _) if label == title => Some(value),
                 _ => None,
             });
             assert_eq!(value.as_deref(), Some(crate::i18n::mode_label(mode)));
@@ -533,7 +550,7 @@ mod tests {
     fn no_console_value_uses_a_glyph_the_font_may_lack() {
         for line in &lines(&with_profile()) {
             let (label, value) = match line {
-                Line::Pair(label, value)
+                Line::Pair(label, value, _)
                 | Line::Pick(label, value, _)
                 | Line::Choice(Choice {
                     name: label,
@@ -562,7 +579,7 @@ mod tests {
         let latency = lines(&with_profile())
             .into_iter()
             .find_map(|line| match line {
-                Line::Pair(label, value) if label == crate::i18n::s().latency.to_uppercase() => {
+                Line::Pair(label, value, _) if label == crate::i18n::s().latency.to_uppercase() => {
                     Some(value)
                 }
                 _ => None,
@@ -574,14 +591,30 @@ mod tests {
 
     #[test]
     fn sizes_read_in_human_units() {
-        assert_eq!(size(0), "0 Б");
-        assert_eq!(size(512), "512 Б");
-        assert_eq!(size(1024), "1.0 КБ");
-        assert_eq!(size(1024 * 1024 * 3 / 2), "1.5 МБ");
+        assert_eq!(rate(0), "0 Б/с");
+        assert_eq!(rate(512), "512 Б/с");
+        assert_eq!(rate(1024), "1.0 КБ/с");
+        assert_eq!(rate(1024 * 1024 * 3 / 2), "1.5 МБ/с");
+    }
+
+    #[test]
+    fn the_console_shows_the_measured_bytes_per_second() {
+        use penguin_core::stats::Traffic;
+
+        let mut state = State::default();
+        let sample = Traffic {
+            downloaded: 2048,
+            uploaded: 1024,
+            ..Traffic::default()
+        };
+        let speed = sample.rate_since(&Traffic::default(), 2.0);
+        state.connection.apply_throughput(speed, sample, 1);
+        assert_eq!(rate(state.connection.rate.down_bps), "1.0 КБ/с");
+        assert_eq!(rate(state.connection.rate.up_bps), "512 Б/с");
     }
 
     #[test]
     fn rate_is_bytes_per_second_not_bits() {
-        assert_eq!(rate(8 * 1024), "1.0 КБ/с");
+        assert_eq!(rate(8 * 1024), "8.0 КБ/с");
     }
 }

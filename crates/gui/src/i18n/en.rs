@@ -55,6 +55,7 @@ pub static STRINGS: Strings = Strings {
 
     uploaded: "Sent",
     downloaded: "Received",
+    jitter: "Jitter",
     connections: "Connections",
 
     no_profiles: "No profiles yet. Add a server or subscription.",

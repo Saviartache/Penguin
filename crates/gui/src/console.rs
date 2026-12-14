@@ -79,16 +79,16 @@ fn filler_of(glyph: char) -> String {
 pub enum Line {
     /// Заголовок раздела: имя и черта до правого края.
     Section(String),
-    /// Поле и значение, точки между ними до правого края.
-    Pair(String, String),
+    /// Поле и значение, точки между ними и необязательная метка цвета ленты.
+    Pair(String, String, Option<Color>),
     /// Как [`Line::Pair`], но нажатие на значение шлёт [`Picker::toggle`]; флаг — перед значением.
     Pick(String, String, Option<Flag>),
     /// Пункт списка под [`Line::Pick`].
     Choice(Choice),
     /// Пустая строка той же высоты: держит место короткого списка.
     Blank,
-    /// Поток данных: загрузка от нуля до единицы; не больше одного на экран.
-    Stream(f32),
+    /// Загрузка и цвет трёх лент сверху вниз.
+    Stream([(f32, Color); 3]),
     /// Пустота на всю свободную высоту: держит место потока и прижимает нижние строки.
     Space,
 }
@@ -160,7 +160,7 @@ pub fn console<'a, Message: Clone + 'a>(
 /// Сколько знаков «набирается» в строке; поток появляется целиком.
 fn cost(line: &Line) -> usize {
     match line {
-        Line::Pair(label, value) | Line::Pick(label, value, _) => count(label) + count(value),
+        Line::Pair(label, value, _) | Line::Pick(label, value, _) => count(label) + count(value),
         Line::Section(label) => count(label),
         // Список открывают уже напечатанной консоли.
         Line::Choice(..) | Line::Blank | Line::Stream(_) | Line::Space => 0,
@@ -176,18 +176,18 @@ fn draw<'a, Message: Clone + 'a>(
 ) -> Element<'a, Message> {
     match line {
         Line::Section(label) => section(palette, label, typed),
-        Line::Pair(label, value) => duo(palette, label, value, typed, Look::plain(palette.text)),
+        Line::Pair(label, value, marker) => duo(palette, label, value, typed, Look::plain(*marker)),
         Line::Pick(label, value, flag) => {
             let look = Look {
-                ink: palette.text,
                 on_press: picker.map(|picker| picker.toggle.clone()),
                 flag: *flag,
+                marker: None,
             };
             duo(palette, label, value, typed, look)
         }
         Line::Choice(entry) => choice::row(palette, entry, picker),
         Line::Blank => iced::widget::Space::new().width(Length::Fill).into(),
-        Line::Stream(load) => stream(*load),
+        Line::Stream(bands) => stream(*bands),
         Line::Space => iced::widget::Space::new()
             .width(Length::Fill)
             .height(Length::Fill)
@@ -216,7 +216,7 @@ fn section<'a, Message: 'a>(
 
 /// Как рисовать значение строки.
 struct Look<Message> {
-    ink: Color,
+    marker: Option<Color>,
     /// Значение нажимается.
     on_press: Option<Message>,
     /// Флаг перед значением.
@@ -224,9 +224,9 @@ struct Look<Message> {
 }
 
 impl<Message> Look<Message> {
-    fn plain(ink: Color) -> Self {
+    fn plain(marker: Option<Color>) -> Self {
         Self {
-            ink,
+            marker,
             on_press: None,
             flag: None,
         }
@@ -259,7 +259,7 @@ fn duo<'a, Message: Clone + 'a>(
         ),
     };
 
-    let value = cell(value_shown, look.ink);
+    let value = cell(value_shown, palette.text);
     let value = match look.on_press {
         // Вид прежний: меняется только курсор.
         Some(message) => mouse_area(value)
@@ -269,8 +269,13 @@ fn duo<'a, Message: Clone + 'a>(
         None => value,
     };
 
-    let mut line = Flex::row()
-        .w(Size::FILL)
+    let mut line = Flex::row().w(Size::FILL);
+    if let Some(color) = look.marker {
+        let square = container(iced::widget::Space::new().width(CELL).height(CELL))
+            .style(move |_| container::Style::default().background(color));
+        line = line.push_auto(container(square).center_y(LINE));
+    }
+    line = line
         .push_auto(cell(label_shown, label_ink))
         .push(filler(palette, &DOTS, dotted));
     // С точками, а не раньше: перед пустым значением флаг висел бы сам по себе.
@@ -283,10 +288,9 @@ fn duo<'a, Message: Clone + 'a>(
 /// Ленты трафика занимают свободную высоту консоли.
 ///
 /// Снизу отступ шире на [`STREAM_SKEW`]: иначе зазор под потоком выходит меньше верхнего.
-fn stream<'a, Message: 'a>(load: f32) -> Element<'a, Message> {
+fn stream<'a, Message: 'a>(bands: [(f32, Color); 3]) -> Element<'a, Message> {
     container(
-        BitStream::new(load)
-            .ribbons()
+        BitStream::bands(bands)
             .reveal(STREAM_REVEAL)
             .w(Size::FILL)
             .h(Size::FILL),
@@ -374,8 +378,13 @@ mod tests {
             }),
             Line::Blank,
             Line::Section("ТРАФИК".to_owned()),
-            Line::Stream(0.5),
-            Line::Pair("СОЕДИНЕНИЙ".to_owned(), "0".to_owned()),
+            Line::Stream([(0.5, palette().primary); 3]),
+            Line::Pair(
+                "ПРИНЯТО".to_owned(),
+                "1 КБ/с".to_owned(),
+                Some(palette().primary),
+            ),
+            Line::Pair("СОЕДИНЕНИЙ".to_owned(), "0".to_owned(), None),
         ]
     }
 
@@ -424,7 +433,7 @@ mod tests {
 
     #[test]
     fn the_stream_takes_all_the_height_left_over() {
-        let element: Element<'_, ()> = stream(0.5);
+        let element: Element<'_, ()> = stream([(0.5, palette().primary); 3]);
         let size = element.as_widget().size();
         assert_eq!(size.width, Length::Fill);
         assert_eq!(size.height, Length::Fill);
@@ -432,7 +441,7 @@ mod tests {
 
     #[test]
     fn an_idle_stream_still_holds_its_place() {
-        let element: Element<'_, ()> = stream(0.0);
+        let element: Element<'_, ()> = stream([(0.0, palette().primary); 3]);
         assert_eq!(element.as_widget().size().height, Length::Fill);
     }
 

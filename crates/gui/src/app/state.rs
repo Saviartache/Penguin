@@ -193,6 +193,9 @@ pub struct Connection {
     pub connections: u64,
     /// История скорости.
     pub graph: VecDeque<Throughput>,
+    /// Замеры активного профиля идут отдельно от ручной очереди серверов.
+    pub(super) jitter: super::jitter::Jitter,
+    pub(super) jitter_task: Option<iced::task::Handle>,
     /// Журнал.
     pub log: VecDeque<LogLine>,
     /// Журнал строками для консоли кита: она берёт их взаймы.
@@ -215,6 +218,15 @@ impl Connection {
 
     /// При первом снимке событие журнала о сбое могло пройти до подписки.
     pub fn set_tunnel(&mut self, state: TunnelState) {
+        if self.tunnel.is_active()
+            && (!state.is_active() || self.tunnel.profile() != state.profile())
+        {
+            self.jitter_task = None;
+            self.jitter.reset();
+            self.graph.clear();
+            self.rate = Throughput::default();
+            self.connections = 0;
+        }
         if let TunnelState::Failed { reason } = &state
             && self.tunnel != state
             && !self
@@ -225,6 +237,11 @@ impl Connection {
             self.push_log(LogLevel::Error, reason.clone());
         }
         self.tunnel = state;
+    }
+
+    /// Разница соседних замеров задержки текущего сеанса в миллисекундах.
+    pub fn jitter_ms(&self) -> Option<u32> {
+        self.jitter.millis(Instant::now())
     }
 
     /// Принимает замер скорости.
@@ -296,14 +313,17 @@ impl Connection {
         self.connections = 0;
     }
 
-    /// Наибольшая скорость окна истории: общая шкала графика.
-    pub fn graph_scale(&self) -> u64 {
-        self.graph
-            .iter()
-            .map(|point| point.up_bps.max(point.down_bps))
-            .max()
-            .unwrap_or(1)
-            .max(1)
+    /// Шкала каждой ленты по пику её направления за последнюю минуту.
+    pub fn graph_scale(&self) -> Throughput {
+        let mut peak = Throughput {
+            down_bps: self.rate.down_bps.max(1),
+            up_bps: self.rate.up_bps.max(1),
+        };
+        for sample in &self.graph {
+            peak.down_bps = peak.down_bps.max(sample.down_bps);
+            peak.up_bps = peak.up_bps.max(sample.up_bps);
+        }
+        peak
     }
 }
 
@@ -484,6 +504,25 @@ mod tests {
     }
 
     #[test]
+    fn stream_metrics_belong_to_one_session() {
+        let connected = |name: &str, uptime_secs| TunnelState::Connected {
+            profile: name.into(),
+            uptime_secs,
+        };
+        for next in [TunnelState::Disconnected, connected("work", 1)] {
+            let mut connection = Connection::default();
+            connection.set_tunnel(connected("home", 1));
+            connection.apply_throughput(throughput(400), Traffic::default(), 3);
+            connection.set_tunnel(connected("home", 2));
+            assert_eq!(connection.graph_scale().down_bps, 400);
+            connection.set_tunnel(next);
+            assert!(connection.graph.is_empty());
+            assert_eq!(connection.rate, Throughput::default());
+            assert_eq!(connection.connections, 0);
+        }
+    }
+
+    #[test]
     fn a_failed_snapshot_always_leaves_one_reason_in_the_log() {
         for received_event in [false, true] {
             let mut connection = Connection::default();
@@ -536,7 +575,8 @@ mod tests {
     #[test]
     fn graph_scale_never_divides_by_zero() {
         let connection = Connection::default();
-        assert_eq!(connection.graph_scale(), 1);
+        assert_eq!(connection.graph_scale().down_bps, 1);
+        assert_eq!(connection.graph_scale().up_bps, 1);
     }
 
     #[test]
@@ -545,7 +585,8 @@ mod tests {
         connection.apply_throughput(throughput(100), Traffic::default(), 0);
         connection.apply_throughput(throughput(5_000), Traffic::default(), 0);
         connection.apply_throughput(throughput(200), Traffic::default(), 0);
-        assert_eq!(connection.graph_scale(), 5_000);
+        assert_eq!(connection.graph_scale().down_bps, 5_000);
+        assert_eq!(connection.graph_scale().up_bps, 1);
     }
 
     #[test]

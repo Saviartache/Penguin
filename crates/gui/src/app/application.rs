@@ -308,6 +308,11 @@ impl App {
         &self.state
     }
 
+    /// Видна консоль компактного экрана.
+    pub(super) fn compact_visible(&self) -> bool {
+        !self.hidden && !self.state.expanded && !self.state.updates.dialog
+    }
+
     /// Изменяемое состояние.
     pub fn state_mut(&mut self) -> &mut State {
         &mut self.state

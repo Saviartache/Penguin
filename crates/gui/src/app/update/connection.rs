@@ -1,5 +1,9 @@
 //! Подключение, отключение, смена профиля.
 
+mod latency;
+
+use std::time::Instant;
+
 use iced::Task;
 use penguin_config::schema::rule::RuleConfig;
 use penguin_core::id::ProfileId;
@@ -67,6 +71,15 @@ pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
             handle_response(app, Response::Explanation(result))
         }
         IpcMessage::ProbeResponse(serial, response) => queued_probe(app, serial, *response),
+        IpcMessage::StreamProbe(serial, rtt) => {
+            let connection = &mut app.state_mut().connection;
+            if connection.jitter_task.is_some()
+                && connection.jitter.finish(serial, Instant::now(), rtt)
+            {
+                connection.jitter_task = None;
+            }
+            Task::none()
+        }
         IpcMessage::Event(event) => handle_event(app, *event),
         IpcMessage::Disconnected(reason) => {
             let state = app.state_mut();
@@ -198,7 +211,12 @@ fn handle_event(app: &mut App, event: Event) -> Task<Message> {
             rate,
             total,
             connections,
-        } => connection.apply_throughput(rate, total, connections),
+        } => {
+            if connection.tunnel.is_active() {
+                connection.apply_throughput(rate, total, connections);
+                return latency::probe(app, Instant::now());
+            }
+        }
         Event::Log { level, message } => connection.push_log(level, message),
         Event::Progress { message } => connection.push_log(LogLevel::Info, message),
         Event::Decision {
@@ -240,10 +258,10 @@ fn on_connect(app: &mut App, was: &TunnelState, now: &TunnelState) -> Task<Messa
 }
 
 fn just_connected<'a>(was: &TunnelState, now: &'a TunnelState) -> Option<&'a ProfileId> {
-    match now {
-        TunnelState::Connected { profile, .. } if !was.is_active() => Some(profile),
-        _ => None,
-    }
+    let TunnelState::Connected { profile, .. } = now else {
+        return None;
+    };
+    (!was.is_active() || was.profile() != Some(profile)).then_some(profile)
 }
 
 /// Проверка одного профиля не стирает задержки остальных.

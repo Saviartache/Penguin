@@ -91,6 +91,8 @@ pub struct Strings {
     pub uploaded: &'static str,
     /// Принято.
     pub downloaded: &'static str,
+    /// Изменение задержки между замерами.
+    pub jitter: &'static str,
     /// Соединений открыто.
     pub connections: &'static str,
 
@@ -761,6 +763,7 @@ mod tests {
                 table.search,
                 table.uploaded,
                 table.downloaded,
+                table.jitter,
                 table.connections,
                 table.no_profiles,
                 table.no_answer,
