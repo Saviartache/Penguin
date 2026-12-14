@@ -87,8 +87,8 @@ pub enum Line {
     Choice(Choice),
     /// Пустая строка той же высоты: держит место короткого списка.
     Blank,
-    /// Загрузка и цвет трёх областей сверху вниз.
-    Stream([(f32, Color); 3]),
+    /// Загрузка и цвет двух областей сверху вниз.
+    Stream([(f32, Color); 2]),
     /// Пустота на всю свободную высоту: держит место потока и прижимает нижние строки.
     Space,
 }
@@ -288,9 +288,9 @@ fn duo<'a, Message: Clone + 'a>(
 /// График трафика занимает свободную высоту консоли.
 ///
 /// Снизу отступ шире на [`STREAM_SKEW`]: иначе зазор под потоком выходит меньше верхнего.
-fn stream<'a, Message: 'a>(bands: [(f32, Color); 3]) -> Element<'a, Message> {
+fn stream<'a, Message: 'a>(bands: [(f32, Color); 2]) -> Element<'a, Message> {
     container(
-        BitStream::stacked(bands)
+        BitStream::stacked_pair(bands)
             .reveal(STREAM_REVEAL)
             .w(Size::FILL)
             .h(Size::FILL),
@@ -378,13 +378,17 @@ mod tests {
             }),
             Line::Blank,
             Line::Section("ТРАФИК".to_owned()),
-            Line::Stream([(0.5, palette().primary); 3]),
+            Line::Stream([(0.5, palette().primary); 2]),
             Line::Pair(
-                "ПРИНЯТО".to_owned(),
+                "ВХОДЯЩИЙ".to_owned(),
                 "1 КБ/с".to_owned(),
                 Some(palette().primary),
             ),
-            Line::Pair("СОЕДИНЕНИЙ".to_owned(), "0".to_owned(), None),
+            Line::Pair(
+                "ИСХОДЯЩИЙ".to_owned(),
+                "1 КБ/с".to_owned(),
+                Some(palette().primary),
+            ),
         ]
     }
 
@@ -433,7 +437,7 @@ mod tests {
 
     #[test]
     fn the_stream_takes_all_the_height_left_over() {
-        let element: Element<'_, ()> = stream([(0.5, palette().primary); 3]);
+        let element: Element<'_, ()> = stream([(0.5, palette().primary); 2]);
         let size = element.as_widget().size();
         assert_eq!(size.width, Length::Fill);
         assert_eq!(size.height, Length::Fill);
@@ -441,7 +445,7 @@ mod tests {
 
     #[test]
     fn an_idle_stream_still_holds_its_place() {
-        let element: Element<'_, ()> = stream([(0.0, palette().primary); 3]);
+        let element: Element<'_, ()> = stream([(0.0, palette().primary); 2]);
         assert_eq!(element.as_widget().size().height, Length::Fill);
     }
 

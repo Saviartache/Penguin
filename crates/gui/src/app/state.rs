@@ -194,9 +194,6 @@ pub struct Connection {
     pub connections: u64,
     /// История скорости.
     pub graph: VecDeque<Throughput>,
-    /// Замеры активного профиля идут отдельно от ручной очереди серверов.
-    pub(super) jitter: super::jitter::Jitter,
-    pub(super) jitter_task: Option<iced::task::Handle>,
     /// Журнал.
     pub log: VecDeque<LogLine>,
     /// Журнал строками для консоли кита: она берёт их взаймы.
@@ -222,8 +219,6 @@ impl Connection {
         if self.tunnel.is_active()
             && (!state.is_active() || self.tunnel.profile() != state.profile())
         {
-            self.jitter_task = None;
-            self.jitter.reset();
             self.graph.clear();
             self.rate = Throughput::default();
             self.connections = 0;
@@ -238,11 +233,6 @@ impl Connection {
             self.push_log(LogLevel::Error, reason.clone());
         }
         self.tunnel = state;
-    }
-
-    /// Разница соседних замеров задержки текущего сеанса в миллисекундах.
-    pub fn jitter_ms(&self) -> Option<u32> {
-        self.jitter.millis(Instant::now())
     }
 
     /// Принимает замер скорости.

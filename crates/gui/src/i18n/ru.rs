@@ -53,10 +53,8 @@ pub static STRINGS: Strings = Strings {
     edit: "Править",
     search: "Поиск",
 
-    uploaded: "Отдано",
-    downloaded: "Принято",
-    jitter: "Джиттер",
-    connections: "Соединений",
+    incoming: "Входящий",
+    outgoing: "Исходящий",
 
     no_profiles: "Профилей нет. Добавьте сервер или подписку.",
     no_answer: "не ответил",

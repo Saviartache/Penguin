@@ -53,10 +53,8 @@ pub static STRINGS: Strings = Strings {
     edit: "Edit",
     search: "Search",
 
-    uploaded: "Sent",
-    downloaded: "Received",
-    jitter: "Jitter",
-    connections: "Connections",
+    incoming: "Incoming",
+    outgoing: "Outgoing",
 
     no_profiles: "No profiles yet. Add a server or subscription.",
     no_answer: "no answer",

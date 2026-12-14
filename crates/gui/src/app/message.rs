@@ -195,8 +195,6 @@ pub enum IpcMessage {
     RuleExplanation(u64, Box<penguin_ipc::schema::Explanation>),
     /// Ответ очереди замеров, которая ведёт свой учёт отмены и завершения.
     ProbeResponse(u64, Box<Response>),
-    /// Номер замера и время до свежего ответа через действующий тоннель.
-    StreamProbe(u64, Option<u32>),
     /// Пришло событие.
     Event(Box<Event>),
     /// Связь потеряна.

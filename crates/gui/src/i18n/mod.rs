@@ -87,14 +87,10 @@ pub struct Strings {
     pub search: &'static str,
 
     // --- главный экран ---
-    /// Отдано.
-    pub uploaded: &'static str,
-    /// Принято.
-    pub downloaded: &'static str,
-    /// Изменение задержки между замерами.
-    pub jitter: &'static str,
-    /// Соединений открыто.
-    pub connections: &'static str,
+    /// Входящий трафик.
+    pub incoming: &'static str,
+    /// Исходящий трафик.
+    pub outgoing: &'static str,
 
     // --- серверы ---
     /// Профилей нет.
@@ -761,10 +757,8 @@ mod tests {
                 table.select_hint,
                 table.edit,
                 table.search,
-                table.uploaded,
-                table.downloaded,
-                table.jitter,
-                table.connections,
+                table.incoming,
+                table.outgoing,
                 table.no_profiles,
                 table.no_answer,
                 table.millis,

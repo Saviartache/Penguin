@@ -24,7 +24,7 @@ pub(super) fn status(engine: &Arc<Engine>) -> Response {
     }))
 }
 
-/// Отдельный замер для джиттера. Обычный пинг может вернуть время прошлого рукопожатия.
+/// Измеряет время до свежего HTTP-ответа через действующий тоннель.
 pub(super) async fn probe(engine: &Engine) -> Response {
     let results = engine
         .tunnel_rtt()

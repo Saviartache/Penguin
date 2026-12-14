@@ -1,9 +1,5 @@
 //! Подключение, отключение, смена профиля.
 
-mod latency;
-
-use std::time::Instant;
-
 use iced::Task;
 use penguin_config::schema::rule::RuleConfig;
 use penguin_core::id::ProfileId;
@@ -71,15 +67,6 @@ pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
             handle_response(app, Response::Explanation(result))
         }
         IpcMessage::ProbeResponse(serial, response) => queued_probe(app, serial, *response),
-        IpcMessage::StreamProbe(serial, rtt) => {
-            let connection = &mut app.state_mut().connection;
-            if connection.jitter_task.is_some()
-                && connection.jitter.finish(serial, Instant::now(), rtt)
-            {
-                connection.jitter_task = None;
-            }
-            Task::none()
-        }
         IpcMessage::Event(event) => handle_event(app, *event),
         IpcMessage::Disconnected(reason) => {
             let state = app.state_mut();
@@ -214,7 +201,6 @@ fn handle_event(app: &mut App, event: Event) -> Task<Message> {
         } => {
             if connection.tunnel.is_active() {
                 connection.apply_throughput(rate, total, connections);
-                return latency::probe(app, Instant::now());
             }
         }
         Event::Log { level, message } => connection.push_log(level, message),
@@ -873,6 +859,28 @@ mod tests {
         assert!(app.state().connection.tunnel.is_active());
         assert!(app.state().config.app.autoconnect);
         assert!(app.state().connection.autoconnected);
+        assert_eq!(app.state().connection.connections, 3);
+    }
+
+    #[test]
+    fn throughput_updates_the_graph_without_starting_a_probe() {
+        let mut app = App::online_for_test();
+        let state = app.state_mut();
+        state.connection.set_tunnel(TunnelState::Connected {
+            profile: "home".into(),
+            uptime_secs: 5,
+        });
+        let rate = penguin_core::stats::Throughput {
+            down_bps: 1024,
+            up_bps: 512,
+        };
+        let event = Event::Throughput {
+            rate,
+            total: Default::default(),
+            connections: 3,
+        };
+        assert_eq!(handle_event(&mut app, event).units(), 0);
+        assert_eq!(app.state().connection.graph.back(), Some(&rate));
         assert_eq!(app.state().connection.connections, 3);
     }
 

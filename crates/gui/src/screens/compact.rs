@@ -59,43 +59,33 @@ fn lines(state: &State) -> Vec<Line> {
     let mut lines = config(state);
     let strings = crate::i18n::s();
     let connection = &state.connection;
-    let down = rate(connection.rate.down_bps);
-    let up = rate(connection.rate.up_bps);
-    let traffic_head = Line::Section(strings.traffic.to_uppercase());
-    if streaming(state) {
-        let jitter = connection.jitter_ms();
-        let colors = band_colors(&state.palette);
-        let loads = loads(state, jitter);
-        lines.push(traffic_head);
-        lines.push(Line::Stream(std::array::from_fn(|i| (loads[i], colors[i]))));
-        let delay = jitter.map_or_else(|| NONE.to_owned(), |ms| format!("{ms} {}", strings.millis));
-        for (color, (label, value)) in colors.into_iter().zip([
-            (strings.downloaded, down),
-            (strings.uploaded, up),
-            (strings.jitter, delay),
-        ]) {
-            lines.push(Line::Pair(label.to_uppercase(), value, Some(color)));
-        }
-    } else {
+    let colors = streaming(state).then(|| band_colors(&state.palette));
+    if colors.is_none() {
         // Пустота прижимает раздел трафика к нижнему краю.
         lines.push(Line::Space);
-        lines.push(traffic_head);
-        lines.push(pair(strings.downloaded, down));
-        lines.push(pair(strings.uploaded, up));
     }
-    lines.push(pair(
-        strings.connections,
-        connection.connections.to_string(),
-    ));
+    lines.push(Line::Section(strings.traffic.to_uppercase()));
+    if let Some(colors) = colors {
+        let loads = loads(state);
+        lines.push(Line::Stream(std::array::from_fn(|i| (loads[i], colors[i]))));
+    }
+    let directions = [
+        (strings.incoming, connection.rate.down_bps),
+        (strings.outgoing, connection.rate.up_bps),
+    ];
+    for (i, (label, speed)) in directions.into_iter().enumerate() {
+        let marker = colors.map(|colors| colors[i]);
+        lines.push(Line::Pair(label.to_uppercase(), rate(speed), marker));
+    }
     lines
 }
 
 // Цвета различимы и в темах, где основной акцент совпадает с цветом успеха.
-fn band_colors(palette: &iced::theme::Palette) -> [Color; 3] {
+fn band_colors(palette: &iced::theme::Palette) -> [Color; 2] {
     if uikit::color::is_dark(palette.background) {
-        [color!(0x35dfb0), color!(0x60adff), color!(0xc296ff)]
+        [color!(0x35dfb0), color!(0x60adff)]
     } else {
-        [color!(0x008574), color!(0x2367c4), color!(0x8841bd)]
+        [color!(0x008574), color!(0x2367c4)]
     }
 }
 
@@ -110,21 +100,15 @@ fn streaming(state: &State) -> bool {
 }
 
 /// Обе скорости на одной шкале. Корень сохраняет видимость слабого потока.
-/// У джиттера половина шкалы приходится на 20 мс.
-fn loads(state: &State, jitter_ms: Option<u32>) -> [f32; 3] {
+fn loads(state: &State) -> [f32; 2] {
     let connection = &state.connection;
     if !connection.tunnel.is_active() {
-        return [0.0; 3];
+        return [0.0; 2];
     }
     let peak = connection.graph_scale();
     let scale = peak.down_bps.max(peak.up_bps).max(MIN_SCALE) as f32;
     let flow = |rate: u64| (rate as f32 / scale).sqrt();
-    let jitter = jitter_ms.unwrap_or_default() as f32;
-    [
-        flow(connection.rate.down_bps),
-        flow(connection.rate.up_bps),
-        jitter / (jitter + 20.0),
-    ]
+    [flow(connection.rate.down_bps), flow(connection.rate.up_bps)]
 }
 
 fn reveal(state: &State) -> Reveal {
@@ -382,6 +366,11 @@ mod tests {
                 .position(|line| matches!(line, Line::Space))
                 .expect("пустоты нет");
             assert!(matches!(lines[at + 1], Line::Section(_)), "не над трафиком");
+            assert_eq!(lines.len(), at + 4);
+            let s = crate::i18n::s();
+            for (line, label) in lines[at + 2..].iter().zip([s.incoming, s.outgoing]) {
+                assert!(matches!(line, Line::Pair(name, _, None) if name == &label.to_uppercase()));
+            }
         }
     }
 
@@ -418,32 +407,14 @@ mod tests {
             0,
         );
 
-        assert_eq!(
-            loads(&state, Some(40)),
-            [0.0; 3],
-            "тоннеля нет — полотно стоит"
-        );
+        assert_eq!(loads(&state), [0.0; 2], "тоннеля нет — полотно стоит");
 
         state.connection.online = true;
         state.connection.set_tunnel(TunnelState::Connected {
             profile: ProfileId::new("home"),
             uptime_secs: 1,
         });
-        assert_eq!(loads(&state, None), [0.0, 0.25, 0.0]);
-    }
-
-    #[test]
-    fn a_silent_tunnel_only_shows_measured_jitter() {
-        let mut state = State::default();
-        state.connection.online = true;
-        state.connection.set_tunnel(TunnelState::Connected {
-            profile: ProfileId::new("home"),
-            uptime_secs: 1,
-        });
-
-        assert_eq!(loads(&state, None), [0.0; 3]);
-        assert_eq!(loads(&state, Some(20)), [0.0, 0.0, 0.5]);
-        assert_eq!(loads(&state, Some(u32::MAX))[2], 1.0);
+        assert_eq!(loads(&state), [0.0, 0.25]);
     }
 
     #[test]
@@ -460,9 +431,9 @@ mod tests {
                 0,
             );
         }
-        assert_eq!(loads(&state, Some(20)), [0.5; 3]);
+        assert_eq!(loads(&state), [0.5; 2]);
         state.connection.rate.up_bps = 10_000;
-        assert_eq!(loads(&state, None), [0.5, 0.1, 0.0]);
+        assert_eq!(loads(&state), [0.5, 0.1]);
     }
 
     #[test]
@@ -473,7 +444,7 @@ mod tests {
             profile: ProfileId::new("home"),
             uptime_secs: 1,
         });
-        assert_eq!(loads(&state, None), [0.0; 3]);
+        assert_eq!(loads(&state), [0.0; 2]);
 
         for step in 1..=4 {
             state.connection.apply_throughput(
@@ -485,7 +456,7 @@ mod tests {
                 0,
             );
         }
-        assert_eq!(loads(&state, None), [0.0, 1.0, 0.0]);
+        assert_eq!(loads(&state), [0.0, 1.0]);
 
         state.connection.apply_throughput(
             penguin_core::stats::Throughput {
@@ -496,8 +467,8 @@ mod tests {
             0,
         );
         assert_eq!(
-            loads(&state, Some(20)),
-            [0.25, 0.5, 0.5],
+            loads(&state),
+            [0.25, 0.5],
             "скорость упала вчетверо от пика"
         );
     }
@@ -520,15 +491,13 @@ mod tests {
             unreachable!()
         };
         let s = crate::i18n::s();
-        for (i, label) in [s.downloaded, s.uploaded, s.jitter].iter().enumerate() {
-            let Line::Pair(name, value, marker) = &lines[at + i + 1] else {
+        assert_eq!(lines.len(), at + 1 + bands.len());
+        for (i, label) in [s.incoming, s.outgoing].iter().enumerate() {
+            let Line::Pair(name, _, marker) = &lines[at + i + 1] else {
                 panic!("нет подписи ленты");
             };
             assert_eq!(name, &label.to_uppercase());
             assert_eq!(*marker, Some(bands[i].1));
-            if i == 2 {
-                assert_eq!(value, NONE);
-            }
         }
     }
 
