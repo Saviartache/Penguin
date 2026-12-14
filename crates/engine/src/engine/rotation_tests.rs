@@ -5,7 +5,7 @@ use std::time::Duration;
 use penguin_config::schema::outbound::RawOutbound;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 
 use super::*;
@@ -21,7 +21,7 @@ fn managed(server: &TcpListener, uuid: &str) -> Profile {
     profile
 }
 
-async fn answer(server: &TcpListener, uuid: &str, accept: bool) {
+async fn request(server: &TcpListener, uuid: &str) -> TcpStream {
     let (mut socket, _) = server.accept().await.expect("запрос VLESS");
     let mut request = [0; 512];
     let mut len = 0;
@@ -32,12 +32,28 @@ async fn answer(server: &TcpListener, uuid: &str, accept: bool) {
     }
     let expected = uuid.parse::<penguin_core::uuid::Uuid>().expect("UUID");
     assert_eq!(&request[1..17], expected.as_bytes());
+    socket
+}
+
+async fn answer(server: &TcpListener, uuid: &str, accept: bool) {
+    let mut socket = request(server, uuid).await;
     if accept {
         socket
             .write_all(b"\0\0HTTP/1.1 204 No Content\r\n\r\n")
             .await
             .expect("ответ через VLESS");
     }
+}
+
+// Виртуальные часы ускоряют паузы, но TCP на петле работает в реальном времени.
+async fn unanswered_probe(server: &TcpListener, uuid: &str, delay: Duration) -> TcpStream {
+    tokio::time::sleep(delay).await;
+    tokio::time::resume();
+    let socket = timeout(Duration::from_secs(2), request(server, uuid))
+        .await
+        .expect("проверка должна дойти до сервера");
+    tokio::time::pause();
+    socket
 }
 
 #[tokio::test]
@@ -134,6 +150,9 @@ async fn stalled_tunnel_recovers_even_when_refresh_returns_the_same_uuid() {
     tokio::time::pause();
     engine.watch_subscription(&profile, &recovery, cancel.clone());
     timeout(Duration::from_secs(60), async {
+        let _primary = unanswered_probe(&server, uuid, Duration::from_secs(30)).await;
+        // 8 секунд на ответ и 10 секунд до повторной проверки.
+        let _secondary = unanswered_probe(&server, uuid, Duration::from_secs(18)).await;
         while !matches!(
             events.recv().await.unwrap(),
             Event::SubscriptionStalled { .. }
@@ -150,16 +169,12 @@ async fn stalled_tunnel_recovers_even_when_refresh_returns_the_same_uuid() {
         .updated_at = 42;
     engine.reload(config).unwrap();
     timeout(Duration::from_secs(2), async {
-        let _missed = (
-            server.accept().await.unwrap(),
-            server.accept().await.unwrap(),
-        );
         let _verify = server.accept().await.unwrap();
         answer(&server, uuid, true).await;
         while !matches!(events.recv().await.unwrap(), Event::ProfileChanged { .. }) {}
     })
     .await
-    .unwrap();
+    .expect("после обновления должен ответить новый экземпляр направления");
     assert!(!recovery.stalled());
     assert!(!Arc::ptr_eq(
         &first,
