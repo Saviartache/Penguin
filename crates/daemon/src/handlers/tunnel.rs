@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use penguin_core::id::ProfileId;
 use penguin_engine::Engine;
-use penguin_ipc::schema::{Response, StatusReport};
+use penguin_ipc::schema::{ProbeResult, Response, StatusReport};
 use tokio_util::sync::CancellationToken;
 
 /// Собирает полное состояние клиента.
@@ -22,6 +22,21 @@ pub(super) fn status(engine: &Arc<Engine>) -> Response {
         mode: engine.router().mode().as_str().to_owned(),
         rtt: None,
     }))
+}
+
+/// Отдельный замер для джиттера. Обычный пинг может вернуть время прошлого рукопожатия.
+pub(super) async fn probe(engine: &Engine) -> Response {
+    let results = engine
+        .tunnel_rtt()
+        .await
+        .into_iter()
+        .map(|(profile, rtt)| ProbeResult {
+            profile: profile.to_string(),
+            rtt_millis: Some(rtt.millis),
+            error: None,
+        })
+        .collect();
+    Response::Probes { results }
 }
 
 /// Поднимает тоннель.

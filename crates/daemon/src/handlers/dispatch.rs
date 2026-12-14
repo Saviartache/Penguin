@@ -104,6 +104,7 @@ impl Handler for DaemonHandler {
                     .await
             }
             Request::Probe { profile } => profiles::probe_profiles(&self.engine, profile).await,
+            Request::ProbeTunnel => tunnel::probe(&self.engine).await,
 
             Request::Explain {
                 destination,
@@ -192,6 +193,16 @@ mod tests {
             panic!("не тот ответ");
         };
         assert_eq!(status.state, TunnelState::Disconnected);
+    }
+
+    #[tokio::test]
+    async fn probing_an_idle_tunnel_does_not_connect_a_profile() {
+        let (_dir, handler) = handler();
+        let Response::Probes { results } = handler.handle(Request::ProbeTunnel).await else {
+            panic!("нет результата замера");
+        };
+        assert!(results.is_empty());
+        assert_eq!(handler.engine.state(), TunnelState::Disconnected);
     }
 
     #[tokio::test]

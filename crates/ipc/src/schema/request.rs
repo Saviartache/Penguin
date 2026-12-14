@@ -56,6 +56,9 @@ pub enum Request {
         profile: Option<ProfileId>,
     },
 
+    /// Замер до ответа через действующий тоннель. Без ответа список замеров пуст.
+    ProbeTunnel,
+
     /// Подписаться на события; соединение становится потоком событий.
     Subscribe,
 
@@ -124,6 +127,7 @@ impl Request {
                 | Self::SetConfig { .. }
                 | Self::Shutdown
                 | Self::Probe { .. }
+                | Self::ProbeTunnel
                 | Self::Explain { .. }
                 | Self::ListProcesses
                 | Self::PutGeoIp { .. }
@@ -143,6 +147,7 @@ impl Request {
             Self::Explain { .. } => "explain",
             Self::ListProcesses => "list_processes",
             Self::Probe { .. } => "probe",
+            Self::ProbeTunnel => "probe_tunnel",
             Self::Subscribe => "subscribe",
             Self::Shutdown => "shutdown",
             Self::PutGeoIp { .. } => "put_geoip",
@@ -171,6 +176,17 @@ mod tests {
         };
         assert!(explain.does_work());
         assert!(!explain.is_mutating());
+    }
+
+    #[test]
+    fn a_tunnel_probe_has_no_target_parameter_and_is_read_only() {
+        let request = Request::ProbeTunnel;
+        assert!(request.does_work());
+        assert!(!request.is_mutating());
+        assert_eq!(request.name(), "probe_tunnel");
+        let wire = serde_json::to_string(&request).unwrap();
+        assert_eq!(wire, r#"{"request":"probe_tunnel"}"#);
+        assert_eq!(serde_json::from_str::<Request>(&wire).unwrap(), request);
     }
 
     #[test]
