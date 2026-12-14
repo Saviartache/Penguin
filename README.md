@@ -4,72 +4,67 @@
 
 # Penguin
 
-**VPN-клиент с раздельным тоннелированием: по приложениям, по адресам и по тому и другому сразу.**
+**VPN-клиент с раздельным тоннелированием по приложениям и адресам.**
 
-[![Rust](https://img.shields.io/badge/Rust-1.98-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](#лицензия)
-[![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)](crates/platform)
-[![macOS](https://img.shields.io/badge/macOS-arm64%20%7C%20x64-000000?logo=apple&logoColor=white)](crates/platform)
-[![Linux](https://img.shields.io/badge/Linux-x64-FCC624?logo=linux&logoColor=black)](crates/platform)
+[![Rust 1.98](https://img.shields.io/badge/Rust-1.98-2563EB?style=flat-square&labelColor=242938&logo=rust&logoColor=white)](rust-toolchain.toml)
+[![Windows x64](https://img.shields.io/badge/Windows-x64-2563EB?style=flat-square&labelColor=242938)](crates/platform)
+[![macOS arm64 и x64](https://img.shields.io/badge/macOS-arm64%20%7C%20x64-2563EB?style=flat-square&labelColor=242938)](crates/platform)
+[![Linux x64](https://img.shields.io/badge/Linux-x64-2563EB?style=flat-square&labelColor=242938)](crates/platform)
 
-<br>
-
-<img src="assets/screens/light.png" alt="Активное подключение и график трафика в светлой теме" width="360">
-&nbsp;&nbsp;&nbsp;
-<img src="assets/screens/dark.png" alt="Активное подключение и график трафика в тёмной теме" width="360">
-
-<br>
-<br>
+[Быстрый старт](#быстрый-старт) · [Возможности](#возможности) · [Технологии](#технологии) · [Сборка](#сборка-из-исходников) · [Документация](#документация)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screens/servers-dark.png">
-  <img src="assets/screens/servers-light.png" alt="Вкладка «Серверы» с личными профилями и серверами из подписки" width="740">
+  <img src="assets/screens/servers-light.png" width="740" alt="Вкладка «Серверы» с личными профилями и серверами из подписки">
 </picture>
-
 <br>
 <sub>Профили, адреса серверов и показатели соединения вымышлены.</sub>
 
 </div>
 
----
+## Быстрый старт
 
-## Что он делает
+1. Распакуйте [архив для своей системы](https://github.com/Saviartache/Penguin/releases/latest) и запустите Penguin от обычного пользователя. Для установки или восстановления службы клиент сам запросит права.
+2. На вкладке **Серверы** нажмите **Добавить сервер** или **Добавить подписку**. Для [подписки](docs/subscriptions.md) вставьте ссылку от провайдера.
+3. Выберите профиль и нажмите **Подключить**. На вкладке **Правила** задайте исключения для приложений и адресов.
 
-Забирает трафик машины через TUN-адаптер, узнаёт для каждого соединения
-приложение-владельца и адрес назначения и решает: **в тоннель**, **напрямую**
-или **оборвать**.
+## Возможности
 
-- **Правила по владельцу** — путь, имя или шаблон пути к `.exe`. Владелец
-  определяется по локальному порту средствами ОС: без своего драйвера.
-- **Правила по назначению** — домен, суффикс, подстрока, regex, CIDR, порт,
-  диапазон, GeoIP, GeoSite, вид трафика; складываются в `all` / `any` / `not`.
-- **`rules explain`** — показывает сработавшее правило и те, что сработали бы
-  без него.
-- **Свой DNS** — fake-IP, кеш, hosts, апстримы UDP и DoT.
-- **Kill switch и доступ к локальной сети** — переключателями.
-- **Локальный SOCKS5 и HTTP-прокси** — без прав администратора.
-- **Окно, терминал и служба** — в одном исполняемом файле.
+Penguin получает трафик через TUN-адаптер и проверяет правила сверху вниз. По первому совпадению клиент направляет трафик **через тоннель**, пропускает его **напрямую** или **блокирует** соединение. Если совпадений нет, действует **Общий режим**.
 
-В компактном окне зелёная область сверху показывает приём, синяя в середине —
-отдачу, фиолетовая снизу — джиттер. Чем выше показатель относительно остальных,
-тем больше места занимает его цвет. Небольшая полоса остаётся у каждого цвета
-даже при нуле. Верхняя отметка общей шкалы скоростей равна пику за последнюю
-минуту, но не опускается ниже 64 КБ/с. Середина шкалы джиттера — 20 мс.
-Для оценки джиттера Penguin через активный тоннель отправляет `HEAD /generate_204`
-на `cp.cloudflare.com` не чаще раза в 5 секунд. Число в миллисекундах показывает,
-насколько различается время до двух соседних ответов. Пока пары нет или выбран
-профиль Direct, на месте числа стоит прочерк.
+| Задача | Как это сделать |
+| --- | --- |
+| **Выбрать приложение** | Укажите имя, путь или шаблон пути к исполняемому файлу. Penguin определяет владельца соединения по локальному порту средствами ОС. |
+| **Задать условия маршрутизации** | Используйте домен, суффикс, подстроку, регулярное выражение, CIDR, порт, диапазон, GeoIP, GeoSite или вид трафика. Условия можно объединять через `all`, `any` и `not`. |
+| **Проверить маршрут** | Команда `rules explain` показывает сработавшее правило и те, которые сработали бы без него. |
+| **Настроить DNS** | Выберите серверы UDP или DNS over TLS. Встроенный DNS поддерживает FakeIP, кеш и `hosts`. |
+| **Ограничить доступ** | Включите Kill switch и отдельно настройте доступ к локальной сети. |
+| **Запустить прокси** | Используйте локальный SOCKS5 или HTTP-прокси без прав администратора. |
 
----
+<p align="center">
+  <a href="assets/screens/light.png"><img src="assets/screens/light.png" width="46%" alt="Активное подключение и график трафика в светлой теме"></a>
+  &nbsp;
+  <a href="assets/screens/dark.png"><img src="assets/screens/dark.png" width="46%" alt="Активное подключение и график трафика в тёмной теме"></a>
+  <br>
+  <sub>Компактное окно в светлой и тёмной темах.</sub>
+</p>
 
-## Протоколы
+<details>
+<summary>Как читать график трафика</summary>
 
-Pingwin (свой, поверх HTTP/3, с сервером в этом же дереве), WireGuard, Hysteria 2, TUIC,
-Juicity, AnyTLS, VLESS, VMess, Trojan, Shadowsocks, NaiveProxy, MASQUE,
-TrustTunnel, SOCKS5.
+Зелёная область сверху показывает приём, синяя в середине — отдачу, фиолетовая снизу — джиттер. Чем выше показатель относительно остальных, тем больше места занимает его цвет. Небольшая полоса остаётся у каждого цвета даже при нуле.
 
-Что умеет и чего не умеет каждый — в документе его крейта в
-[`protocols/`](protocols).
+Верхняя отметка общей шкалы скоростей равна пику за последнюю минуту, но не опускается ниже 64 КБ/с. Середина шкалы джиттера — 20 мс.
+
+Для оценки джиттера Penguin отправляет через активный тоннель `HEAD /generate_204` на `cp.cloudflare.com` не чаще раза в 5 секунд. Число в миллисекундах показывает разницу во времени ожидания двух соседних ответов. Пока пары нет или выбран профиль **Direct**, на месте числа стоит прочерк.
+
+</details>
+
+### Протоколы
+
+Собственный протокол [Pingwin](protocols/pingwin) работает поверх HTTP/3. Его [сервер](servers/pingwin) входит в репозиторий.
+
+В [`protocols/`](protocols) также есть реализации WireGuard, Hysteria 2, TUIC, Juicity, AnyTLS, VLESS, VMess, Trojan, Shadowsocks, NaiveProxy, MASQUE, TrustTunnel и SOCKS5. Для I2P отдельно установите i2pd. Возможности и ограничения каждого протокола описаны в документации его крейта.
 
 **Настройки → Обход DPI** управляют первой посылкой TCP. Можно разделить
 запись TCP, уменьшить TTL первого фрагмента или разделить ClientHello на записи TLS.
@@ -77,32 +72,39 @@ TrustTunnel, SOCKS5.
 Для работы без VPN выберите профиль **Direct**. Сайты увидят ваш IP-адрес.
 Блокировку по IP эти методы не обходят. [Совместимость и ограничения](docs/dpi.md).
 
----
+## Технологии
 
-## Стек
+| Часть приложения | Технологии |
+| --- | --- |
+| Язык | Rust, редакция 2024 |
+| Интерфейс | rust-ui-kit, Iced |
+| Фоновые задачи | Tokio |
+| Транспорт | `quinn`, `rustls`, `h3` |
+| Стек TCP/IP | `smoltcp` |
 
-| Слой | Windows | Linux | macOS |
-|---|---|---|---|
-| Транспорт | `quinn`, `rustls`, `h3` | ← | ← |
-| Стек TCP/IP | `smoltcp` | ← | ← |
-| Адаптер | `wintun` | `/dev/net/tun` | `utun` |
-| Маршруты | IP Helper | netlink | `PF_ROUTE` |
-| Kill switch | Windows Firewall | nftables | pf |
-| Настройки DNS | `netsh` | `resolvectl`, `resolv.conf` | `networksetup` |
-| Владелец соединения | IP Helper | procfs | libproc |
-| Служба | SCM | systemd | launchd |
-| Права | UAC | polkit | Authorization Services |
-| Канал управления | named pipe | unix socket | unix socket |
+<details>
+<summary>Системные компоненты Windows, macOS и Linux</summary>
+
+| Компонент | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Адаптер | `wintun` | `utun` | `/dev/net/tun` |
+| Маршруты | IP Helper | `PF_ROUTE` | netlink |
+| Kill switch | Windows Firewall | pf | nftables |
+| Настройки DNS | `netsh` | `networksetup` | `resolvectl`, `resolv.conf` |
+| Владелец соединения | IP Helper | libproc | procfs |
+| Служба | SCM | launchd | systemd |
+| Права | UAC | Authorization Services | polkit |
+| Канал управления | Named pipe | Unix socket | Unix socket |
 | Системный слой | `windows-rs` | `nix`, `libc` | `nix`, `libc` |
 
-Асинхронность — `tokio`, окно — `iced`. Разбор команд находится в
-[`crates/cli/src/args`](crates/cli/src/args).
+</details>
 
----
+<details>
+<summary>Устройство клиента и структура репозитория</summary>
 
-## Устройство
+Окно, [командная строка](crates/cli/src/args) и служба собраны в одном исполняемом файле.
 
-```
+```text
 приложение → penguin-tun → penguin-netstack → penguin-router → Tunnel / Direct / Block
                               │                    ▲
                               ├── penguin-process ─┤  кто владелец: порт → pid → путь
@@ -110,68 +112,57 @@ TrustTunnel, SOCKS5.
                               └── engine::sniff ───┘  SNI из первых байт
 ```
 
-| Каталог | Что там |
-|---|---|
-| `crates/` | инфраструктура клиента: транспорт, маршрутизация, DNS, демон, GUI, CLI |
-| `protocols/` | реализации протоколов, по крейту на протокол |
-| `servers/` | серверы для другой машины; сейчас один — `pingwin` |
-| `vendor/rust-ui-kit` | UI-кит поверх `iced`, подключён submodule'ом |
+| Каталог | Назначение |
+| --- | --- |
+| [`crates/`](crates) | Транспорт, маршрутизация, DNS, служба, GUI и CLI |
+| [`protocols/`](protocols) | Реализации протоколов, по крейту на протокол |
+| [`servers/`](servers) | Сервер Pingwin для установки на отдельной машине |
+| `vendor/rust-ui-kit` | Библиотека компонентов на базе Iced, подключённая как подмодуль |
 
-Протокол не знает ни про TUN, ни про правила, ни про GUI — он умеет только
-открыть соединение к адресу. Всё остальное описано контрактом в `penguin-proto`.
+Протокол открывает соединение по указанному адресу и не зависит от TUN, правил или интерфейса. Контракт описан в [`penguin-proto`](crates/proto).
 
----
+</details>
 
-## Сборка и запуск
+## Сборка из исходников
 
-```bash
-git clone --recurse-submodules git@github.com:Saviartache/penguin.git
+Понадобятся rustup и доступ к репозиторию подмодуля `rust-ui-kit`.
+
+- **Windows x64.** После сборки, перед запуском, положите оригинальную `wintun.dll` версии 0.14.1 рядом с `penguin.exe`. В архиве выпуска она уже есть.
+- **Linux.** Для сборки `penguin-gui` нужны заголовки GTK 3. В Debian и Ubuntu установите их командой `sudo apt install libgtk-3-dev`. Для значка в лотке при запуске нужен `libayatana-appindicator3-1` или `libappindicator3-1`. Без него окно работает, но значок не появится.
+
+```sh
+git clone --recurse-submodules git@github.com:Saviartache/Penguin.git
+cd Penguin
 cargo build --locked --workspace
 cargo run --locked -p penguin-app
 ```
 
-Запускайте окно от обычного пользователя. Для первой установки и ремонта
-службы Penguin сам запросит права. На Windows x64 для установки положите
-оригинальную `wintun.dll` 0.14.1 рядом с `penguin.exe`. В архиве выпуска
-она уже есть. Подмодули можно получить через `git submodule update --init --recursive`.
+Если у вас уже есть копия репозитория без подмодулей, перед сборкой выполните `git submodule update --init --recursive`.
 
-Пользовательские файлы лежат в `Documents\Saviartache's Projects\k7m3v9qx`.
-В папке могут быть ключи подписок. Проверьте настройки облачной синхронизации.
-Служба хранит рабочие настройки отдельно в защищённом системном каталоге.
-Для `config.toml` требуется `version = 3`. Автоматического переноса старых профилей нет.
+### Диагностика
 
-На Linux значку в лотке нужен gtk — без его заголовков `penguin-gui` не
-соберётся:
+`doctor` проверяет настройки, профили, правила и права. Команда `rules explain` объясняет выбор маршрута для конкретного приложения и адреса.
 
-```bash
-sudo apt install libgtk-3-dev
+```sh
+cargo run --locked -p penguin-app -- doctor
+cargo run --locked -p penguin-app -- rules explain steamcontent.com:443 --process steam.exe
 ```
 
-Сам appindicator в сборке не участвует: он грузится на запуске, и на машине, где
-клиент работает, должен стоять `libayatana-appindicator3-1` или
-`libappindicator3-1`. Без него окно работает как прежде — не будет только
-значка.
+В [`config.toml`](assets/config.example.toml) требуется `version = 3`. Автоматического переноса старых профилей нет. Служба хранит рабочие настройки отдельно в защищённом системном каталоге.
 
-```bash
-cargo run -p penguin-app -- doctor
-cargo run -p penguin-app -- rules explain steamcontent.com:443 --process steam.exe
-```
-
-`doctor` проверяет настройки, профили, правила и права. Все поля настроек — в
-[`assets/config.example.toml`](assets/config.example.toml).
-
----
+> В папке `Documents\Saviartache's Projects\k7m3v9qx` могут храниться ключи подписок. Проверьте настройки облачной синхронизации.
 
 ## Документация
 
-| Где | О чём |
-|---|---|
-| [Запуск и диагностика](docs/startup.md) | права, служба, форматы настроек, журналы и проверка Windows |
-| [`AGENTS.md`](AGENTS.md) | правила репозитория: граф зависимостей, раскладка, ошибки |
-| [`.obsidian-penguin`](.obsidian-penguin/Penguin.md) | база знаний Obsidian: протокол Pingwin, его сервер, проверка interop |
-
----
+| Руководство | Содержание |
+| --- | --- |
+| [Запуск и диагностика](docs/startup.md) | Права, служба, журналы и проверка в Windows |
+| [Подписки](docs/subscriptions.md) | Импорт серверов, обновления и приоритет правил |
+| [Обход DPI](docs/dpi.md) | Совместимость и ограничения транспортов |
+| [Пример конфигурации](assets/config.example.toml) | Поля и значения `config.toml` |
+| [Правила репозитория](AGENTS.md) | Зависимости, структура крейтов и обработка ошибок |
+| [База знаний Obsidian](.obsidian-penguin/Penguin.md) | Протокол Pingwin, его сервер и проверка совместимости |
 
 ## Лицензия
 
-MIT
+[MIT](Cargo.toml)
