@@ -2,7 +2,7 @@
 //! TUN стал маршрутом по умолчанию, запрос уходит в ещё не поднятый тоннель;
 //! тогда нужны [`super::udp`] или [`super::dot`].
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use async_trait::async_trait;
 
@@ -17,17 +17,22 @@ pub struct SystemUpstream;
 impl Resolver for SystemUpstream {
     async fn resolve(&self, host: &str) -> DnsResult<Vec<IpAddr>> {
         // Порт формальный: `lookup_host` принимает только пару.
-        let addresses: Vec<IpAddr> = tokio::net::lookup_host((host, 0))
-            .await
-            .map_err(|e| DnsError::Upstream(format!("{host}: {e}")))?
-            .map(|addr| addr.ip())
-            .collect();
-
-        if addresses.is_empty() {
-            return Err(DnsError::NotFound(host.to_owned()));
-        }
-        Ok(addresses)
+        addresses(host, tokio::net::lookup_host((host, 0)).await)
     }
+}
+
+fn addresses(
+    host: &str,
+    lookup: std::io::Result<impl Iterator<Item = SocketAddr>>,
+) -> DnsResult<Vec<IpAddr>> {
+    let addresses: Vec<IpAddr> = lookup
+        .map_err(|e| DnsError::Upstream(format!("{host}: {e}")))?
+        .map(|addr| addr.ip())
+        .collect();
+    if addresses.is_empty() {
+        return Err(DnsError::NotFound(host.to_owned()));
+    }
+    Ok(addresses)
 }
 
 #[cfg(test)]
@@ -43,11 +48,16 @@ mod tests {
         assert_eq!(addresses, vec![IpAddr::from([127, 0, 0, 1])]);
     }
 
-    #[tokio::test]
-    async fn missing_name_is_not_found_rather_than_empty() {
-        let result = SystemUpstream
-            .resolve("этого-имени-точно-нет.invalid")
-            .await;
-        assert!(result.is_err());
+    #[test]
+    fn missing_name_is_not_found_rather_than_empty() {
+        let result = addresses("missing.invalid", Ok(std::iter::empty()));
+        assert!(matches!(result, Err(DnsError::NotFound(name)) if name == "missing.invalid"));
+    }
+
+    #[test]
+    fn system_lookup_failure_is_an_upstream_error() {
+        let failure = Err::<std::iter::Empty<SocketAddr>, _>(std::io::ErrorKind::NotFound.into());
+        let result = addresses("missing.invalid", failure);
+        assert!(matches!(result, Err(DnsError::Upstream(_))));
     }
 }

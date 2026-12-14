@@ -84,8 +84,8 @@ impl BootstrapResolver {
     }
 
     /// Запасной путь: система может быть подменена нами же, поэтому подставные адреса отбрасываются.
-    async fn ask_the_system(&self, host: &str) -> Vec<IpAddr> {
-        let Ok(addresses) = SystemResolver.resolve(host).await else {
+    async fn ask_the_system(&self, host: &str, system: &impl Resolver) -> Vec<IpAddr> {
+        let Ok(addresses) = system.resolve(host).await else {
             return Vec::new();
         };
         addresses
@@ -123,12 +123,9 @@ impl BootstrapResolver {
         }
         Vec::new()
     }
-}
 
-#[async_trait]
-impl Resolver for BootstrapResolver {
     /// IPv6 спрашивается, только если IPv4 нет; систему зовут последней.
-    async fn resolve(&self, host: &str) -> DnsResult<Vec<IpAddr>> {
+    async fn resolve_with(&self, host: &str, system: &impl Resolver) -> DnsResult<Vec<IpAddr>> {
         if let Ok(address) = host.parse::<IpAddr>() {
             return Ok(vec![address]);
         }
@@ -136,7 +133,7 @@ impl Resolver for BootstrapResolver {
         let mut addresses = self.resolve_upstreams(host).await;
         if addresses.is_empty() {
             tracing::debug!(host, "загрузочные апстримы молчат — спрашиваю систему");
-            addresses = self.ask_the_system(host).await;
+            addresses = self.ask_the_system(host, system).await;
         }
 
         if addresses.is_empty() {
@@ -147,6 +144,13 @@ impl Resolver for BootstrapResolver {
         }
         tracing::debug!(host, ?addresses, "загрузочное разрешение");
         Ok(addresses)
+    }
+}
+
+#[async_trait]
+impl Resolver for BootstrapResolver {
+    async fn resolve(&self, host: &str) -> DnsResult<Vec<IpAddr>> {
+        self.resolve_with(host, &SystemResolver).await
     }
 }
 
@@ -236,11 +240,20 @@ mod tests {
 
     #[tokio::test]
     async fn nobody_answering_is_an_error_not_an_empty_list() {
-        // Заведомо несуществующее имя: система тоже не назовёт адреса.
+        struct Missing;
+
+        #[async_trait]
+        impl Resolver for Missing {
+            async fn resolve(&self, host: &str) -> DnsResult<Vec<IpAddr>> {
+                Err(DnsError::NotFound(host.to_owned()))
+            }
+        }
+
         let resolver = guarded(vec![Arc::new(Canned(Err(DnsError::Upstream(
             "молчит".to_owned(),
         ))))]);
-        assert!(resolver.resolve("такого-имени-нет.invalid").await.is_err());
+        let result = resolver.resolve_with("missing.invalid", &Missing).await;
+        assert!(matches!(result, Err(DnsError::Upstream(_))));
     }
 
     #[test]
