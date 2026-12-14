@@ -453,8 +453,8 @@ pub struct Strings {
     pub action: &'static str,
     /// Правило выключено — меткой в строке.
     pub rule_off: &'static str,
-    /// Как включить или выключить правило — подсказкой у нижнего края таблицы.
-    pub toggle_hint: &'static str,
+    /// Приоритет, общий режим, переключение, правка, перетаскивание и удаление.
+    pub rule_hints: [&'static str; 6],
     /// Проверить правило — кнопкой над таблицей.
     pub probe_rule: &'static str,
     /// Проверка правил.
@@ -934,7 +934,6 @@ mod tests {
                 table.condition,
                 table.action,
                 table.rule_off,
-                table.toggle_hint,
                 table.probe_rule,
                 table.rule_probe,
                 table.probe_hint,
@@ -1046,6 +1045,7 @@ mod tests {
             for label in all
                 .into_iter()
                 .chain(table.screens)
+                .chain(table.rule_hints)
                 .chain(table.dpi_strategies)
                 .chain(table.dpi_positions)
                 .chain(table.dpi_http_cases)

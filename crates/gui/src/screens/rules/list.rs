@@ -24,8 +24,11 @@ use crate::screens::rules::describe::{condition_values, describe_action, describ
 use crate::screens::table::{self, BUTTON_HEIGHT, ROW_GAP, glyphs, grid};
 use crate::ui;
 
+mod hint;
 mod manual;
 mod providers;
+
+pub(in crate::screens) use hint::rule_hint;
 
 /// Оставляем место и для имени профиля после подписи маршрута.
 const ACTION_WIDTH: f32 = 160.0;
@@ -91,7 +94,7 @@ fn toolbar(state: &State) -> Element<'_, Message> {
 }
 
 fn panel(state: &State) -> Element<'_, Message> {
-    let hint = table::hint(&state.palette, crate::i18n::s().toggle_hint);
+    let hint = rule_hint(&state.palette, crate::i18n::s().rule_hints);
     table::panel(
         &state.palette,
         table::search(

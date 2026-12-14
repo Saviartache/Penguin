@@ -150,6 +150,31 @@ fn personal_and_provider_rules_share_the_same_columns_and_action_slots() {
 }
 
 #[test]
+fn rule_hint_is_compact_and_uppercase_in_both_languages() {
+    let state = State::default();
+    for strings in [&crate::i18n::ru::STRINGS, &crate::i18n::en::STRINGS] {
+        let hints = strings.rule_hints;
+        let view = || rules::list::rule_hint(&state.palette, hints);
+        let labels = Labels::measure(view(), 540.0);
+        let top = labels.get(hints[0]).y;
+        for label in hints {
+            assert_eq!(label, label.to_uppercase());
+            assert_eq!(labels.get(label).y, top, "{label}");
+        }
+        let narrow = Labels::measure(view(), 300.0);
+        for (symbol, label) in [
+            (uikit::font::glyph::PENCIL, hints[3]),
+            (uikit::font::glyph::TRASH, hints[5]),
+        ] {
+            let icon = narrow.get(&symbol.to_string());
+            let text = narrow.get(label);
+            assert!(icon.x < text.x);
+            assert_eq!(icon.center_y(), text.center_y());
+        }
+    }
+}
+
+#[test]
 fn settings_values_fit_the_current_text_and_share_the_right_edge() {
     let mut state = State::default();
     state.config.network.dpi.enabled = true;
