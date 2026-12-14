@@ -29,8 +29,8 @@ const BUTTON_HEIGHT: f32 = 40.0;
 /// Значение, которого нет: дефис, а не тире (см. правило про глифы в [`crate::console`]).
 const NONE: &str = "-";
 
-/// Ход потока у поднятого, но молчащего тоннеля.
-const IDLE_FLOW: f32 = 0.2;
+/// Нижняя граница шкалы в байтах в секунду, чтобы мелкие пакеты не давали полный ход.
+const MIN_SCALE: u64 = 64 * 1024;
 
 /// Собирает компактный экран.
 pub fn view(state: &State) -> Element<'_, Message> {
@@ -110,19 +110,20 @@ fn streaming(state: &State) -> bool {
     )
 }
 
-/// Обе скорости считаются от собственного пика. У джиттера половина хода
-/// приходится на 20 мс, при больших скачках ход плавно приближается к единице.
+/// Обе скорости на одной шкале. Корень сохраняет видимость слабого потока.
+/// У джиттера половина шкалы приходится на 20 мс.
 fn loads(state: &State, jitter_ms: Option<u32>) -> [f32; 3] {
     let connection = &state.connection;
     if !connection.tunnel.is_active() {
         return [0.0; 3];
     }
     let peak = connection.graph_scale();
-    let flow = |rate: u64, max: u64| IDLE_FLOW + (1.0 - IDLE_FLOW) * (rate as f32 / max as f32);
+    let scale = peak.down_bps.max(peak.up_bps).max(MIN_SCALE) as f32;
+    let flow = |rate: u64| (rate as f32 / scale).sqrt();
     let jitter = jitter_ms.unwrap_or_default() as f32;
     [
-        flow(connection.rate.down_bps, peak.down_bps),
-        flow(connection.rate.up_bps, peak.up_bps),
+        flow(connection.rate.down_bps),
+        flow(connection.rate.up_bps),
         jitter / (jitter + 20.0),
     ]
 }
@@ -411,7 +412,7 @@ mod tests {
         let mut state = State::default();
         state.connection.apply_throughput(
             penguin_core::stats::Throughput {
-                up_bps: 5_000,
+                up_bps: 4_096,
                 down_bps: 0,
             },
             penguin_core::stats::Traffic::default(),
@@ -429,11 +430,11 @@ mod tests {
             profile: ProfileId::new("home"),
             uptime_secs: 1,
         });
-        assert_eq!(loads(&state, None), [IDLE_FLOW, 1.0, 0.0]);
+        assert_eq!(loads(&state, None), [0.0, 0.25, 0.0]);
     }
 
     #[test]
-    fn a_silent_tunnel_still_keeps_the_stream_going() {
+    fn a_silent_tunnel_only_shows_measured_jitter() {
         let mut state = State::default();
         state.connection.online = true;
         state.connection.set_tunnel(TunnelState::Connected {
@@ -441,9 +442,28 @@ mod tests {
             uptime_secs: 1,
         });
 
-        assert_eq!(loads(&state, None), [IDLE_FLOW, IDLE_FLOW, 0.0]);
-        assert_eq!(loads(&state, Some(20)), [IDLE_FLOW, IDLE_FLOW, 0.5]);
+        assert_eq!(loads(&state, None), [0.0; 3]);
+        assert_eq!(loads(&state, Some(20)), [0.0, 0.0, 0.5]);
         assert_eq!(loads(&state, Some(u32::MAX))[2], 1.0);
+    }
+
+    #[test]
+    fn both_directions_use_the_same_scale_even_after_different_peaks() {
+        let mut state = State::default();
+        state.connection.set_tunnel(TunnelState::Connected {
+            profile: ProfileId::new("home"),
+            uptime_secs: 1,
+        });
+        for (down_bps, up_bps) in [(1_000_000, 0), (250_000, 250_000)] {
+            state.connection.apply_throughput(
+                penguin_core::stats::Throughput { down_bps, up_bps },
+                penguin_core::stats::Traffic::default(),
+                0,
+            );
+        }
+        assert_eq!(loads(&state, Some(20)), [0.5; 3]);
+        state.connection.rate.up_bps = 10_000;
+        assert_eq!(loads(&state, None), [0.5, 0.1, 0.0]);
     }
 
     #[test]
@@ -454,31 +474,31 @@ mod tests {
             profile: ProfileId::new("home"),
             uptime_secs: 1,
         });
-        assert_eq!(loads(&state, None), [IDLE_FLOW, IDLE_FLOW, 0.0]);
+        assert_eq!(loads(&state, None), [0.0; 3]);
 
         for step in 1..=4 {
             state.connection.apply_throughput(
                 penguin_core::stats::Throughput {
-                    up_bps: step * 1_000,
+                    up_bps: step * 1_000_000,
                     down_bps: 0,
                 },
                 penguin_core::stats::Traffic::default(),
                 0,
             );
         }
-        assert_eq!(loads(&state, None), [IDLE_FLOW, 1.0, 0.0]);
+        assert_eq!(loads(&state, None), [0.0, 1.0, 0.0]);
 
         state.connection.apply_throughput(
             penguin_core::stats::Throughput {
-                up_bps: 1_000,
-                down_bps: 8_000_000,
+                up_bps: 1_000_000,
+                down_bps: 250_000,
             },
             penguin_core::stats::Traffic::default(),
             0,
         );
         assert_eq!(
             loads(&state, Some(20)),
-            [1.0, IDLE_FLOW + (1.0 - IDLE_FLOW) * 0.25, 0.5],
+            [0.25, 0.5, 0.5],
             "скорость упала вчетверо от пика"
         );
     }

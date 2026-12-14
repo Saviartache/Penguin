@@ -313,7 +313,7 @@ impl Connection {
         self.connections = 0;
     }
 
-    /// Шкала каждой ленты по пику её направления за последнюю минуту.
+    /// Пиковые скорости в обоих направлениях за последнюю минуту.
     pub fn graph_scale(&self) -> Throughput {
         let mut peak = Throughput {
             down_bps: self.rate.down_bps.max(1),
