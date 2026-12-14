@@ -1,6 +1,6 @@
 <div align="center">
 
-<br>
+<img src="assets/icon.svg" width="80" alt="">
 
 # Penguin
 
