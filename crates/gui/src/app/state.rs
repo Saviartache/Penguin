@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use penguin_config::RootConfig;
+use penguin_config::schema::profile::Profile;
+use penguin_core::id::ProfileId;
 use penguin_core::state::TunnelState;
 use penguin_core::stats::{Throughput, Traffic};
 use penguin_ipc::schema::{AppInfo, Explanation, LogLevel, StatusReport};
@@ -70,7 +72,7 @@ pub struct PendingSave {
     /// Отправлены изменённые правила.
     pub rules: bool,
     /// Подключиться после подтверждения последнего снимка.
-    pub connect: Option<penguin_core::id::ProfileId>,
+    pub connect: Option<ProfileId>,
 }
 
 /// Что окно знает об обновлении.
@@ -174,9 +176,8 @@ pub struct Connection {
     pub error: Option<String>,
     /// Состояние тоннеля по последнему сообщению службы.
     pub tunnel: TunnelState,
-    /// Перед подключением обновляется подписка: демон ещё не подключается,
-    /// а окно уже показывает подключение. Сброс — отмена.
-    pub reload: Option<iced::task::Handle>,
+    /// Целевая локация обновляется, пока прежний тоннель ещё может работать.
+    pub reload: Option<(ProfileId, iced::task::Handle)>,
     /// Автоподключение этого запуска уже сработало.
     pub autoconnected: bool,
     /// Номер последней непрочитанной ошибки в журнале.
@@ -293,13 +294,9 @@ impl Connection {
         self.starting || self.stopping
     }
 
-    /// Профиль менять нельзя: тоннель поднят или поднимается.
+    /// Во время перехода или обновления локации нельзя начать ещё одно переключение.
     pub fn locks_profile(&self) -> bool {
-        self.reload.is_some()
-            || !matches!(
-                self.tunnel,
-                TunnelState::Disconnected | TunnelState::Failed { .. }
-            )
+        self.reload.is_some() || self.tunnel.is_busy() || self.is_busy_with_service()
     }
 
     /// Отмечает потерю связи; «подключено» без демона было бы враньём.
@@ -464,6 +461,15 @@ pub struct ServersState {
 }
 
 impl State {
+    /// Пока служба использует прежний профиль, показываем его на обоих экранах.
+    pub(crate) fn selected_profile(&self) -> Option<&Profile> {
+        self.connection
+            .tunnel
+            .profile()
+            .and_then(|id| self.config.profile(id))
+            .or_else(|| self.config.active())
+    }
+
     pub(crate) fn can_edit_subscription(&self) -> bool {
         self.connection.online && !self.connection.stopping && !self.servers.subscription_locked()
     }

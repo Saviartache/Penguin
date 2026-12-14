@@ -1,7 +1,7 @@
 use iced::advanced::graphics::text::font_system;
 use iced::advanced::renderer::Headless;
 use iced::advanced::widget::{Id, Operation, Tree};
-use iced::advanced::{Layout, layout};
+use iced::advanced::{Layout, Shell, clipboard, layout, mouse};
 use iced::{Element, Pixels, Rectangle, Renderer, Size};
 use penguin_config::schema::outbound::RawOutbound;
 use penguin_config::schema::profile::Profile;
@@ -9,8 +9,8 @@ use penguin_config::schema::rule::{Condition, Leaf, RuleAction};
 use penguin_config::schema::{SubscriptionRouting, SubscriptionRule};
 use serde_json::json;
 
-use crate::app::{Message, State};
-use crate::screens::{rules, servers, settings};
+use crate::app::{App, COMPACT, Message, State};
+use crate::screens::{compact, rules, servers, settings};
 
 #[derive(Default)]
 struct Labels(Vec<(String, Rectangle)>);
@@ -26,7 +26,21 @@ impl Operation for Labels {
 }
 
 impl Labels {
-    fn measure(mut view: Element<'_, Message>, width: f32) -> Self {
+    fn measure(view: Element<'_, Message>, width: f32) -> Self {
+        Self::inspect(view, width, None).0
+    }
+
+    fn click(view: Element<'_, Message>, width: f32, label: &str) -> Message {
+        let (_, mut messages) = Self::inspect(view, width, Some(label));
+        assert_eq!(messages.len(), 1, "{label}");
+        messages.remove(0)
+    }
+
+    fn inspect(
+        mut view: Element<'_, Message>,
+        width: f32,
+        click: Option<&str>,
+    ) -> (Self, Vec<Message>) {
         font_system()
             .write()
             .unwrap()
@@ -43,7 +57,26 @@ impl Labels {
         let mut labels = Self::default();
         view.as_widget_mut()
             .operate(&mut tree, Layout::new(&node), &renderer, &mut labels);
-        labels
+        let mut messages = Vec::new();
+        if let Some(label) = click {
+            let cursor = mouse::Cursor::Available(labels.get(label).center());
+            for event in [
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                view.as_widget_mut().update(
+                    &mut tree,
+                    &iced::Event::Mouse(event),
+                    Layout::new(&node),
+                    cursor,
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                    &node.bounds(),
+                );
+            }
+        }
+        (labels, messages)
     }
 
     fn get(&self, label: &str) -> Rectangle {
@@ -108,6 +141,38 @@ fn sample() -> State {
     ];
     state.servers.latencies.push(("de".into(), Some(42)));
     state
+}
+
+#[test]
+fn switching_profiles_by_click_in_compact_and_servers_waits_for_the_save() {
+    use crate::app::message::IpcMessage;
+    use penguin_core::state::TunnelState;
+
+    for in_compact in [true, false] {
+        let mut app = App::online_for_test();
+        let state = app.state_mut();
+        *state = sample();
+        state.connection.set_tunnel(TunnelState::Connected {
+            profile: "home".into(),
+            uptime_secs: 1,
+        });
+        let choose = if in_compact {
+            let open = Labels::click(compact::view(app.state()), COMPACT.width, "Дом");
+            let _ = app.update(open);
+            assert!(app.state().profile_menu.is_some());
+            Labels::click(compact::view(app.state()), COMPACT.width, "Франкфурт")
+        } else {
+            Labels::click(servers::view(app.state()), 848.0, "Франкфурт")
+        };
+        let _ = app.update(choose);
+        assert!(app.state().profile_menu.is_none());
+        assert_eq!(app.state().saved.active_profile, Some("de".into()));
+        let pending = app.state().writing.as_ref().unwrap();
+        assert_eq!(pending.connect, Some("de".into()));
+        assert_eq!(app.state().selected_profile().unwrap().id.as_str(), "home");
+        let connect = app.update(Message::Ipc(IpcMessage::Saved(Ok(()))));
+        assert_eq!(connect.units(), 1);
+    }
 }
 
 #[test]

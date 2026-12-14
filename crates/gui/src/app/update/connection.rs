@@ -11,7 +11,7 @@ use penguin_core::state::TunnelState;
 use penguin_ipc::schema::{Event, LogLevel, Request, Response};
 
 use crate::app::App;
-use crate::app::message::{HomeMessage, IpcMessage, Message, ServersMessage};
+use crate::app::message::{HomeMessage, IpcMessage, Message};
 use crate::app::update::profiles::probe_current;
 use crate::app::update::request;
 use crate::forms::flow::Flow;
@@ -282,15 +282,13 @@ pub fn handle_home(app: &mut App, message: HomeMessage) -> Task<Message> {
             if open && app.state().connection.locks_profile() {
                 return Task::none();
             }
-            let config = &app.state().config;
+            let state = app.state();
             let top = open.then(|| {
-                let active = config.active().and_then(|active| {
-                    config
-                        .profiles
-                        .iter()
-                        .position(|profile| profile.id == active.id)
-                });
-                menu::opened_at(active, config.profiles.len())
+                let profiles = &state.config.profiles;
+                let active = state
+                    .selected_profile()
+                    .and_then(|active| profiles.iter().position(|profile| profile.id == active.id));
+                menu::opened_at(active, profiles.len())
             });
             app.state_mut().profile_menu = top;
             Task::none()
@@ -302,16 +300,11 @@ pub fn handle_home(app: &mut App, message: HomeMessage) -> Task<Message> {
             Task::none()
         }
         HomeMessage::ProfileChosen(at) => {
-            let state = app.state_mut();
-            state.profile_menu = None;
-            if state.connection.locks_profile() {
-                return Task::none();
-            }
-            let Some(profile) = state.config.profiles.get(at) else {
+            let Some(profile) = app.state().config.profiles.get(at) else {
+                app.state_mut().profile_menu = None;
                 return Task::none();
             };
-            let id = profile.id.as_str().to_owned();
-            Task::done(Message::Servers(ServersMessage::Select(id)))
+            super::profiles::select(app, profile.id.clone())
         }
     }
 }
@@ -344,8 +337,8 @@ fn toggle_connection(app: &mut App) -> Task<Message> {
                 return Task::none();
             }
         }
-        // Демон ещё не подключается: отмена — забыть ответ шлюза.
-        if connection.reload.take().is_some() {
+        // При смене локации отменяем обновление и отключаем ещё работающий тоннель.
+        if connection.reload.take().is_some() && !connection.tunnel.is_active() {
             tracing::info!("обновление перед подключением отменено");
             connection.set_tunnel(TunnelState::Disconnected);
             return Task::none();
@@ -380,22 +373,24 @@ pub(super) fn connect(app: &mut App) -> Task<Message> {
     state.profile_menu = None;
     match managed {
         Some((profile, id, country)) => {
-            state
-                .connection
-                .set_tunnel(TunnelState::Connecting { profile });
+            if !state.connection.tunnel.is_active() {
+                state.connection.set_tunnel(TunnelState::Connecting {
+                    profile: profile.clone(),
+                });
+            }
             let (task, handle) = Task::perform(
                 crate::subscription::refresh_subscription(id, country),
                 |result| Message::Home(HomeMessage::ReloadedForConnect(result)),
             )
             .abortable();
-            state.connection.reload = Some(handle.abort_on_drop());
+            state.connection.reload = Some((profile, handle.abort_on_drop()));
             task
         }
         None => request(app, Request::Connect { profile: None }),
     }
 }
 
-fn reload_needed(profile: &penguin_config::schema::profile::Profile) -> bool {
+pub(super) fn reload_needed(profile: &penguin_config::schema::profile::Profile) -> bool {
     profile
         .subscription
         .as_ref()
@@ -411,10 +406,7 @@ fn reloaded_for_connect(
     result: Result<Vec<penguin_config::schema::profile::Profile>, String>,
 ) -> Task<Message> {
     let state = app.state_mut();
-    if state.connection.reload.take().is_none() {
-        return Task::none();
-    }
-    let Some(active) = state.connection.tunnel.profile().cloned() else {
+    let Some((active, _)) = state.connection.reload.take() else {
         return Task::none();
     };
     let Some(selected) = state
@@ -422,7 +414,9 @@ fn reloaded_for_connect(
         .active()
         .filter(|p| p.id == active && p.is_managed())
     else {
-        state.connection.set_tunnel(TunnelState::Disconnected);
+        if !state.connection.tunnel.is_active() {
+            state.connection.set_tunnel(TunnelState::Disconnected);
+        }
         return Task::none();
     };
     match result {
@@ -464,7 +458,7 @@ mod tests {
     use penguin_ipc::schema::{LogLevel, StatusReport};
 
     use super::*;
-    use crate::app::message::ServiceOutcome;
+    use crate::app::message::{ServersMessage, ServiceOutcome};
 
     fn app() -> App {
         let (app, _task) = App::new(uikit::ThemeType::Dark, false);
@@ -596,28 +590,84 @@ mod tests {
     }
 
     #[test]
-    fn the_quick_pick_is_locked_while_the_tunnel_is_up() {
+    fn switching_profiles_from_servers_refreshes_amnezia_before_reconnecting() {
+        let mut app = online_with_managed();
+        let state = app.state_mut();
+        state.config.profiles.push(managed("a-de", "amnezia-1"));
+        state.connection.set_tunnel(TunnelState::Connected {
+            profile: "a-nl".into(),
+            uptime_secs: 5,
+        });
+        let _ = app.update(Message::Servers(ServersMessage::Select("a-de".into())));
+        assert!(app.state().connection.reload.is_some());
+        assert_eq!(app.state().selected_profile().unwrap().id.as_str(), "a-nl");
+        assert_eq!(handle(&mut app, IpcMessage::Saved(Ok(()))).units(), 0);
+
+        let mut fresh = managed("a-de", "amnezia-1");
+        fresh.name = "fresh".into();
+        let _ = reloaded_for_connect(&mut app, Ok(vec![fresh]));
+        assert_eq!(app.state().saved.active().unwrap().name, "fresh");
+        assert_eq!(
+            app.state().writing.as_ref().unwrap().connect,
+            Some("a-de".into())
+        );
+        assert_eq!(handle(&mut app, IpcMessage::Saved(Ok(()))).units(), 1);
+    }
+
+    #[test]
+    fn switching_profiles_cannot_resume_after_cancellation_or_a_rejected_save() {
+        for cancel in [false, true] {
+            let mut app = online_with_managed();
+            let state = app.state_mut();
+            state.config.profiles.push(managed("a-de", "amnezia-1"));
+            state.connection.set_tunnel(TunnelState::Connected {
+                profile: "a-nl".into(),
+                uptime_secs: 5,
+            });
+            let _ = handle_home(&mut app, HomeMessage::ProfileChosen(1));
+            assert!(app.state().connection.reload.is_some());
+            if cancel {
+                assert_eq!(
+                    handle_home(&mut app, HomeMessage::ToggleConnection).units(),
+                    1
+                );
+                assert_eq!(handle(&mut app, IpcMessage::Saved(Ok(()))).units(), 0);
+            } else {
+                let _ = handle(&mut app, IpcMessage::Saved(Err("invalid".into())));
+            }
+            assert!(app.state().connection.reload.is_none());
+            let late = Ok(vec![managed("a-de", "amnezia-1")]);
+            assert_eq!(reloaded_for_connect(&mut app, late).units(), 0);
+            assert!(app.state().writing.is_none());
+            assert_eq!(app.state().selected_profile().unwrap().id.as_str(), "a-nl");
+        }
+    }
+
+    #[test]
+    fn switching_profiles_is_locked_only_during_transitions() {
         let mut app = online_with_managed();
         app.state_mut()
             .config
             .profiles
-            .push(managed("a-de", "amnezia-1"));
-        app.state_mut()
-            .connection
-            .set_tunnel(TunnelState::Connected {
-                profile: ProfileId::new("a-nl"),
-                uptime_secs: 1,
-            });
-
-        let _ = handle_home(&mut app, HomeMessage::ProfileMenu(true));
-        assert!(app.state().profile_menu.is_none(), "список не открылся");
-
-        let _ = handle_home(&mut app, HomeMessage::ProfileChosen(1));
-        assert_eq!(
-            app.state().config.active_profile,
-            Some(ProfileId::new("a-nl"))
-        );
-
+            .push(managed("b", "https-2"));
+        for tunnel in [
+            TunnelState::Connecting {
+                profile: "a-nl".into(),
+            },
+            TunnelState::Reconnecting {
+                profile: "a-nl".into(),
+                attempt: 1,
+                reason: "offline".into(),
+            },
+            TunnelState::Disconnecting,
+        ] {
+            app.state_mut().connection.set_tunnel(tunnel);
+            let _ = handle_home(&mut app, HomeMessage::ProfileMenu(true));
+            assert!(app.state().profile_menu.is_none());
+            let _ = app.update(Message::Servers(ServersMessage::Select("b".into())));
+            assert!(app.state().writing.is_none());
+            assert_eq!(app.state().config.active_profile, Some("a-nl".into()));
+        }
         app.state_mut()
             .connection
             .set_tunnel(TunnelState::Disconnected);

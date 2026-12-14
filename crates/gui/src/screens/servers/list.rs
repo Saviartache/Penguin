@@ -106,7 +106,7 @@ fn rows(state: &State) -> Element<'_, Message> {
         return table::empty(&state.palette, crate::i18n::s().nothing_found);
     }
 
-    let active = state.config.active().map(|profile| &profile.id);
+    let active = state.selected_profile().map(|profile| &profile.id);
     let mut list = Flex::col().w(Size::FILL).gap(ROW_GAP);
     for (id, profiles) in shown {
         if let Some(id) = id {
@@ -146,7 +146,8 @@ fn row<'a>(
     let select = table::selectable(
         cells,
         selected,
-        (!selected).then(|| Message::Servers(ServersMessage::Select(id.clone()))),
+        (!selected && !state.connection.locks_profile())
+            .then(|| Message::Servers(ServersMessage::Select(id.clone()))),
     );
 
     let t = crate::i18n::s();

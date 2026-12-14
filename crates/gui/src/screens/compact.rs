@@ -48,7 +48,6 @@ pub fn view(state: &State) -> Element<'_, Message> {
             &state.palette,
             &lines(state),
             reveal(state),
-            // При тоннеле профиль не меняется: выбор не нажимается.
             (!state.connection.locks_profile()).then_some(&picker),
         ))
         .push_auto(button(state))
@@ -139,7 +138,7 @@ fn config(state: &State) -> Vec<Line> {
     let strings = crate::i18n::s();
     let head = Line::Section(strings.configuration.to_uppercase());
 
-    let Some(profile) = state.config.active() else {
+    let Some(profile) = state.selected_profile() else {
         return vec![head, pair(strings.profile, strings.no_profiles.to_owned())];
     };
 
@@ -181,7 +180,7 @@ fn details(state: &State, profile: &Profile) -> [Line; menu::ROWS] {
 /// Видимое окно списка профилей; недостающие строки пустые, чтобы ниже ничего не съехало.
 fn choices(state: &State, top: f32) -> Vec<Line> {
     let config = &state.config;
-    let active = config.active().map(|profile| &profile.id);
+    let active = state.selected_profile().map(|profile| &profile.id);
     let mut lines: Vec<Line> = menu::window(top, config.profiles.len())
         .map(|at| {
             let profile = &config.profiles[at];

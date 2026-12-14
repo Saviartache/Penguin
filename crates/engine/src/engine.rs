@@ -220,7 +220,7 @@ impl Engine {
         )
     }
 
-    /// Поднимает тоннель; при уже поднятом — не ошибка.
+    /// Поднимает тоннель. Явный выбор другого профиля перезапускает сеанс.
     pub async fn connect(&self, profile: Option<ProfileId>) -> EngineResult<()> {
         self.connect_inner(profile, false).await
     }
@@ -232,7 +232,7 @@ impl Engine {
 
     async fn connect_inner(&self, profile: Option<ProfileId>, retry: bool) -> EngineResult<()> {
         let mut session = self.session.lock().await;
-        if session.is_some() {
+        if session.is_some() && (profile.is_none() || self.state().profile() == profile.as_ref()) {
             tracing::debug!("тоннель уже поднят");
             return Ok(());
         }
@@ -240,10 +240,20 @@ impl Engine {
         let config = self.config();
         let profile = self.pick_profile(&config, profile.as_ref())?;
         let profile_id = profile.id.clone();
+        if session.is_some() {
+            // Ошибка параметров нового профиля не должна рвать рабочий сеанс.
+            self.outbounds.validate(profile)?;
+        }
 
-        // До «подключаемся»: увидевший это состояние должен успеть отменить.
+        // Отключение может прийти уже во время остановки прежнего сеанса.
         let abort = CancellationToken::new();
         *self.connecting.lock() = Some(abort.clone());
+        if session.is_some()
+            && let Err(err) = self.stop_session(&mut session).await
+        {
+            self.connecting.lock().take();
+            return Err(err);
+        }
         self.state.connecting(profile_id.clone());
         self.events.emit(Event::log(
             LogLevel::Info,
@@ -272,6 +282,8 @@ impl Engine {
             Ok(outbound)
         };
         let connected = tokio::select! {
+            biased;
+            () = abort.cancelled() => None,
             result = async {
                 if retry {
                     crate::retry::connect(connect, &self.state, &profile_id).await
@@ -279,7 +291,6 @@ impl Engine {
                     connect().await
                 }
             } => Some(result),
-            () = abort.cancelled() => None,
         };
         self.connecting.lock().take();
 
@@ -368,6 +379,10 @@ impl Engine {
             abort.cancel();
         }
         let mut session = self.session.lock().await;
+        self.stop_session(&mut session).await
+    }
+
+    async fn stop_session(&self, session: &mut Option<TunnelSession>) -> EngineResult<()> {
         // Снимается всегда: интерфейса после смены сети может не быть.
         self.dialer.protect_with(0);
 
@@ -437,6 +452,59 @@ mod tests {
         let config = engine.config();
         let profile = engine.pick_profile(&config, None).expect("профиль есть");
         assert_eq!(profile.id.as_str(), "home");
+    }
+
+    #[tokio::test]
+    async fn switching_profiles_restarts_the_session_only_for_a_new_target() {
+        let mut config = config_with_profiles(&["home", "office"]);
+        for profile in &mut config.profiles {
+            profile.outbound = RawOutbound::new("direct", json!({}));
+        }
+        let engine = Engine::new(config.clone()).unwrap();
+        engine.connect(None).await.unwrap();
+        config.active_profile = Some("office".into());
+        engine.reload(config).unwrap();
+        let mut events = engine.events().subscribe();
+        engine.connect(None).await.unwrap();
+        engine.connect(Some("home".into())).await.unwrap();
+        assert!(events.try_recv().is_err());
+        assert_eq!(engine.state().profile(), Some(&"home".into()));
+
+        engine.connect(Some("office".into())).await.unwrap();
+        assert_eq!(engine.state().profile(), Some(&"office".into()));
+        assert_eq!(engine.router().active(), OutboundId::from("office"));
+        assert!(engine.outbounds().get(&"home".into()).is_none());
+        let mut states = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let Event::State { state } = event {
+                states.push(state);
+            }
+        }
+        assert!(matches!(
+            states.as_slice(),
+            [
+                TunnelState::Disconnecting,
+                TunnelState::Disconnected,
+                TunnelState::Connecting { .. },
+                TunnelState::Connected { .. }
+            ]
+        ));
+        engine.disconnect().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn switching_profiles_rejects_bad_targets_before_stopping_the_tunnel() {
+        let mut config = config_with_profiles(&["home", "broken"]);
+        config.profiles[0].outbound = RawOutbound::new("direct", json!({}));
+        config.profiles[1].outbound = RawOutbound::new("direct", json!({"invalid": true}));
+        let engine = Engine::new(config).unwrap();
+        engine.connect(None).await.unwrap();
+        for id in ["missing", "broken"] {
+            assert!(engine.connect(Some(id.into())).await.is_err());
+            assert!(engine.state().is_active());
+            assert_eq!(engine.state().profile(), Some(&"home".into()));
+        }
+        engine.disconnect().await.unwrap();
     }
 
     #[tokio::test]

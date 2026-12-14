@@ -23,7 +23,7 @@ pub(in crate::app::update) fn startup(app: &mut App) -> Task<Message> {
     if sync.connect.is_some() {
         state.connection.autoconnected = true;
     }
-    if state.connection.locks_profile() {
+    if state.connection.tunnel.is_active() || state.connection.locks_profile() {
         sync.connect = None;
     }
     advance(app)

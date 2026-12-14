@@ -106,6 +106,9 @@ pub(super) fn saved(app: &mut App, result: Result<(), String>) -> Task<Message> 
     }
     if result.is_err() {
         state.dirty |= pending.rules;
+        if state.connection.tunnel.is_active() {
+            state.connection.reload = None;
+        }
         if pending.connect.is_some() && !state.connection.tunnel.is_active() {
             state
                 .connection

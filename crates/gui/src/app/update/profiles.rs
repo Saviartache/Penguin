@@ -19,7 +19,7 @@ pub fn handle(app: &mut App, message: ServersMessage) -> Task<Message> {
             app.state_mut().servers.search = value;
             Task::none()
         }
-        ServersMessage::Select(id) => select(app, &id),
+        ServersMessage::Select(id) => select(app, id.into()),
         ServersMessage::Probe => {
             let state = app.state_mut();
             let tunnel = &state.connection.tunnel;
@@ -323,13 +323,35 @@ pub fn probe_current(queue: &ProbeQueue) -> Task<Message> {
     })
 }
 
-fn select(app: &mut App, id: &str) -> Task<Message> {
-    let profile = ProfileId::new(id);
-    app.state_mut().servers.sync.connect = None;
-    app.state_mut().config.active_profile = Some(profile.clone());
-
-    let reconnect = app.state().connection.tunnel.is_active().then_some(profile);
-    super::commands::save_profile(app, reconnect)
+pub(super) fn select(app: &mut App, profile: ProfileId) -> Task<Message> {
+    let state = app.state_mut();
+    state.profile_menu = None;
+    let connection = &state.connection;
+    let queued = state
+        .writing
+        .as_ref()
+        .and_then(|save| save.connect.as_ref());
+    if !connection.online
+        || connection.locks_profile()
+        || connection.tunnel.profile() == Some(&profile)
+        || queued == Some(&profile)
+    {
+        return Task::none();
+    }
+    let Some(target) = state.config.profile(&profile) else {
+        return Task::none();
+    };
+    let reconnect = connection.tunnel.is_active();
+    let refresh = reconnect && super::connection::reload_needed(target);
+    state.servers.sync.connect = None;
+    state.config.active_profile = Some(profile.clone());
+    if refresh {
+        if let Some(pending) = &mut state.writing {
+            pending.connect = None;
+        }
+        return Task::batch([save(app), super::connection::connect(app)]);
+    }
+    super::commands::save_profile(app, reconnect.then_some(profile))
 }
 
 fn choose_protocol(app: &mut App, id: &str) -> Task<Message> {
@@ -495,6 +517,7 @@ mod tests {
         let mut app = app_with_profiles(&["home", "office"]);
         let _ = handle(&mut app, ServersMessage::Select("office".to_owned()));
 
+        assert!(app.state().writing.as_ref().unwrap().connect.is_none());
         assert_eq!(
             app.state()
                 .config
@@ -502,6 +525,37 @@ mod tests {
                 .as_ref()
                 .map(ProfileId::as_str),
             Some("office")
+        );
+    }
+
+    #[test]
+    fn switching_profiles_ignores_stale_and_repeated_clicks_and_respects_disconnect() {
+        use crate::app::message::HomeMessage;
+
+        let mut app = app_with_profiles(&["home", "office"]);
+        app.state_mut()
+            .connection
+            .set_tunnel(penguin_core::state::TunnelState::Connected {
+                profile: "home".into(),
+                uptime_secs: 1,
+            });
+        for id in ["missing", "home"] {
+            assert_eq!(
+                handle(&mut app, ServersMessage::Select(id.into())).units(),
+                0
+            );
+            assert!(app.state().writing.is_none());
+        }
+        let _ = handle(&mut app, ServersMessage::Select("office".into()));
+        assert_eq!(
+            app.state().writing.as_ref().unwrap().connect,
+            Some("office".into())
+        );
+        let _ = app.update(Message::Home(HomeMessage::ToggleConnection));
+        assert!(app.state().writing.as_ref().unwrap().connect.is_none());
+        assert_eq!(
+            app.update(Message::Ipc(IpcMessage::Saved(Ok(())))).units(),
+            0
         );
     }
 
