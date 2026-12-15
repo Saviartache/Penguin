@@ -186,5 +186,9 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+[profile.dev]
+debug = 0
+incremental = false
+
 [profile.dev.package."*"]
 opt-level = 2

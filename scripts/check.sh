@@ -8,15 +8,6 @@
 set -uo pipefail
 cd -P "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
-# На внешнем томе macOS медленно запускает каждый тестовый бинарник.
-# Кэш проверок сохраняется между запусками отдельно для каждой копии проекта.
-# CARGO_TARGET_DIR=target bash scripts/check.sh вернёт сборку в каталог проекта.
-if [[ $OSTYPE == darwin* && $PWD == /Volumes/* && ${HOME:-} == /* &&
-      -z ${CARGO_TARGET_DIR+x} && -z ${CARGO_BUILD_TARGET_DIR+x} ]]; then
-    checkout=$(printf '%s' "$PWD" | shasum -a 256) || exit 1
-    export CARGO_TARGET_DIR="$HOME/Library/Caches/Penguin/check/${checkout%% *}"
-fi
-
 FAST=0
 [[ "${1:-}" == "--fast" ]] && FAST=1
 
