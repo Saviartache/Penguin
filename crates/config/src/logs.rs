@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Сколько дневных частей журнала хранить.
-pub const KEEP_FILES: usize = 7;
-const PART_LIMIT: u64 = 8 * 1024 * 1024;
+pub const KEEP_FILES: usize = 3;
+const PART_LIMIT: u64 = 1024 * 1024;
 
 /// Журнал `<prefix>.ГГГГ-ММ-ДД` (UTC): новый файл на каждые сутки.
 ///
@@ -46,28 +46,38 @@ impl DailyLog {
     }
 
     /// При переполнении сохраняем одну предыдущую часть за сутки.
-    fn roll(&mut self) -> io::Result<()> {
+    fn roll(&mut self, incoming: u64) -> io::Result<()> {
         let day = today();
-        if day == self.day && self.written < PART_LIMIT {
+        let available = PART_LIMIT - incoming;
+        if day == self.day && self.written <= available {
             return Ok(());
         }
         let path = day_path(&self.directory, &self.prefix, day);
-        if day == self.day && path.metadata()?.len() >= PART_LIMIT {
+        let mut file = open_day(&path)?;
+        let mut written = file.metadata()?.len();
+        if written > available {
             std::fs::rename(&path, path.with_added_extension("previous"))?;
+            file = open_day(&path)?;
+            written = file.metadata()?.len();
         }
-        let file = open_day(&path)?;
-        self.written = file.metadata()?.len();
+        self.written = written;
         self.file = file;
+        if day != self.day {
+            prune(&self.directory, &self.prefix, KEEP_FILES);
+        }
         self.day = day;
-        prune(&self.directory, &self.prefix, KEEP_FILES);
         Ok(())
     }
 }
 
 impl Write for DailyLog {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.roll()?;
-        let n = self.file.write(buf)?;
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let chunk = &buf[..buf.len().min(PART_LIMIT as usize)];
+        self.roll(chunk.len() as u64)?;
+        let n = self.file.write(chunk)?;
         self.written = self.written.saturating_add(n as u64);
         Ok(n)
     }
@@ -265,6 +275,34 @@ mod tests {
         assert_eq!(std::fs::read(&path).expect("active"), b"new");
         prune(dir.path(), PREFIX, 0);
         assert!(!path.exists() && !previous.exists());
+    }
+
+    #[test]
+    fn rotates_before_a_record_crosses_the_limit() {
+        let dir = tempfile::tempdir().expect("directory");
+        let path = day_path(dir.path(), PREFIX, today());
+        File::create(&path)
+            .expect("log")
+            .set_len(PART_LIMIT - 1)
+            .expect("size");
+        let mut log = DailyLog::open(dir.path(), PREFIX).expect("open");
+        log.write_all(b"event\n").expect("rotate");
+        assert_eq!(path.metadata().expect("active").len(), 6);
+        assert_eq!(std::fs::read(&path).expect("active"), b"event\n");
+        let previous = path.with_added_extension("previous");
+        assert_eq!(previous.metadata().expect("previous").len(), PART_LIMIT - 1);
+    }
+
+    #[test]
+    fn oversized_writes_never_grow_either_part_beyond_the_limit() {
+        let dir = tempfile::tempdir().expect("directory");
+        let path = day_path(dir.path(), PREFIX, today());
+        let mut log = DailyLog::open(dir.path(), PREFIX).expect("open");
+        log.write_all(&vec![b'x'; PART_LIMIT as usize + 1])
+            .expect("write");
+        assert_eq!(path.metadata().expect("active").len(), 1);
+        let previous = path.with_added_extension("previous");
+        assert_eq!(previous.metadata().expect("previous").len(), PART_LIMIT);
     }
 
     #[test]

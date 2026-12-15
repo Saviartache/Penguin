@@ -34,7 +34,6 @@ pub(super) const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <key>PathState</key><dict><key>/Library/Application Support/Penguin/start</key><true/></dict>
   </dict>
   <key>ExitTimeOut</key><integer>10</integer>
-  <key>StandardErrorPath</key><string>/var/log/penguin-service.log</string>
 </dict>
 </plist>
 "#;
@@ -75,7 +74,8 @@ mod tests {
         assert!(HELPER_PATH.starts_with(HELPER_DIR));
         assert!(PLIST.contains("<key>RunAtLoad</key><true/>"));
         assert!(PLIST.contains("<key>SuccessfulExit</key><false/>"));
-        assert!(PLIST.contains("<key>StandardErrorPath</key>"));
+        assert!(!PLIST.contains("<key>StandardErrorPath</key>"));
+        assert!(!PLIST.contains("<key>StandardOutPath</key>"));
     }
 
     #[test]
