@@ -332,7 +332,7 @@ mod tests {
                 flag: Flag::of("de"),
             }),
             Line::Blank,
-            Line::Section("ТРАФИК".to_owned(), Some("60 с".into())),
+            Line::Section("ТРАФИК".to_owned(), Some("00:05:00".into())),
             Line::Pair(
                 "ВХОДЯЩИЙ".to_owned(),
                 "1 КБ/с".to_owned(),

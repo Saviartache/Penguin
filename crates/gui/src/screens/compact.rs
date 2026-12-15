@@ -5,6 +5,8 @@
 
 pub mod menu;
 
+use std::time::Instant;
+
 use iced::widget::text;
 use iced::{Color, Element, color};
 use penguin_config::schema::profile::Profile;
@@ -43,7 +45,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .h(Size::FILL)
         .push(console::console(
             &state.palette,
-            &lines(state),
+            &lines(state, Instant::now()),
             reveal(state),
             (!state.connection.locks_profile()).then_some(&picker),
         ))
@@ -52,7 +54,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .build()
 }
 
-fn lines(state: &State) -> Vec<Line<'_>> {
+fn lines(state: &State, now: Instant) -> Vec<Line<'_>> {
     let mut lines = config(state);
     let strings = crate::i18n::s();
     let connection = &state.connection;
@@ -60,7 +62,7 @@ fn lines(state: &State) -> Vec<Line<'_>> {
     let [incoming, outgoing] = band_colors(state.theme);
     lines.push(Line::Section(
         strings.traffic.to_uppercase(),
-        Some(format!("{} {}", down.seconds(), strings.seconds)),
+        Some(uptime(connection.uptime_secs(now))),
     ));
     lines.push(Line::Pair(
         strings.incoming.to_uppercase(),
@@ -202,6 +204,13 @@ fn button(state: &State) -> Element<'_, Message> {
         .into()
 }
 
+fn uptime(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = seconds / 60 % 60;
+    let seconds = seconds % 60;
+    format!("{hours:02}:{minutes:02}:{seconds:02}")
+}
+
 fn rate(bytes: u64) -> String {
     format!("{}/с", format_bytes(bytes))
 }
@@ -247,18 +256,18 @@ mod tests {
     }
 
     fn traces(state: &State) -> [Trace<'_>; 2] {
-        let rows = lines(state);
-        let [Line::Section(title, period), down, up] = &rows[config(state).len()..] else {
+        let rows = lines(state, Instant::now());
+        let [Line::Section(title, time), down, up] = &rows[config(state).len()..] else {
             panic!("ожидались заголовок трафика и две скорости");
         };
         let strings = crate::i18n::s();
         assert_eq!(title, &strings.traffic.to_uppercase());
-        let (count, speeds) = if state.connection.tunnel.is_active() {
-            (state.connection.graph.len(), state.connection.rate)
+        let speeds = if state.connection.tunnel.is_active() {
+            state.connection.rate
         } else {
-            (0, Default::default())
+            assert_eq!(time.as_deref(), Some("00:00:00"));
+            Default::default()
         };
-        assert_eq!(*period, Some(format!("{count} {}", strings.seconds)));
         [
             trace(down, strings.incoming, speeds.down_bps),
             trace(up, strings.outgoing, speeds.up_bps),
@@ -278,15 +287,16 @@ mod tests {
     #[test]
     fn the_profile_line_opens_a_menu() {
         let mut state = with_profile();
+        let now = Instant::now();
         assert!(
-            lines(&state)
+            lines(&state, now)
                 .iter()
                 .any(|line| matches!(line, Line::Pick(..)))
         );
 
-        let closed = lines(&state).len();
+        let closed = lines(&state, now).len();
         state.profile_menu = Some(0.0);
-        let open = lines(&state);
+        let open = lines(&state, now);
         // Раскрытие списка не должно сдвигать графики.
         assert_eq!(open.len(), closed, "список сдвинул строки под собой");
         assert!(matches!(
@@ -356,10 +366,26 @@ mod tests {
     #[test]
     fn the_console_opens_with_the_configuration() {
         let state = with_profile();
-        let Some(Line::Section(head, None)) = lines(&state).into_iter().next() else {
+        let Some(Line::Section(head, None)) = lines(&state, Instant::now()).into_iter().next()
+        else {
             panic!("первой строкой не заголовок раздела")
         };
         assert_eq!(head, crate::i18n::s().configuration.to_uppercase());
+    }
+
+    #[test]
+    fn traffic_header_shows_connection_time_even_without_graph_samples() {
+        let mut state = with_profile();
+        let now = Instant::now();
+        state.connection.set_tunnel(TunnelState::Connected {
+            profile: ProfileId::new("home"),
+            uptime_secs: 90_061,
+        });
+        let rows = lines(&state, now);
+        let Line::Section(_, time) = &rows[config(&state).len()] else {
+            panic!("нет заголовка трафика");
+        };
+        assert_eq!(time.as_deref(), Some("25:01:01"));
     }
 
     #[test]
@@ -598,7 +624,7 @@ mod tests {
 
     #[test]
     fn no_console_value_uses_a_glyph_the_font_may_lack() {
-        for line in &lines(&with_profile()) {
+        for line in &lines(&with_profile(), Instant::now()) {
             let (label, value) = match line {
                 Line::Pair(label, value, _)
                 | Line::Pick(label, value, _)
@@ -626,7 +652,7 @@ mod tests {
 
     #[test]
     fn a_profile_without_a_latency_still_ends_at_the_right_edge() {
-        let latency = lines(&with_profile())
+        let latency = lines(&with_profile(), Instant::now())
             .into_iter()
             .find_map(|line| match line {
                 Line::Pair(label, value, _) if label == crate::i18n::s().latency.to_uppercase() => {

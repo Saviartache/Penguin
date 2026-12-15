@@ -26,14 +26,6 @@ impl<'a> History<'a> {
         })
     }
 
-    pub(crate) fn seconds(self) -> usize {
-        if self.connection.tunnel.is_active() {
-            self.connection.graph.len().min(GRAPH_POINTS)
-        } else {
-            0
-        }
-    }
-
     pub(crate) fn current(self) -> u64 {
         if self.connection.tunnel.is_active() {
             self.speed(self.connection.rate)
@@ -53,7 +45,11 @@ impl<'a> History<'a> {
     /// Высоты от старых замеров к новым. Корень сохраняет видимость слабого потока.
     pub(crate) fn levels(self) -> impl ExactSizeIterator<Item = f32> + DoubleEndedIterator + 'a {
         let samples = &self.connection.graph;
-        let count = self.seconds().max(1);
+        let count = if self.connection.tunnel.is_active() {
+            samples.len().clamp(1, GRAPH_POINTS)
+        } else {
+            1
+        };
         let current = self.current();
         (0..count).map(move |index| {
             // Снимок состояния может обновить скорость раньше следующего замера.

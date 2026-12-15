@@ -186,6 +186,8 @@ pub struct Connection {
     pub error: Option<String>,
     /// Состояние тоннеля по последнему сообщению службы.
     pub tunnel: TunnelState,
+    /// Когда окно получило длительность текущего подключения от службы.
+    pub(super) uptime_received_at: Option<Instant>,
     /// Целевая локация обновляется, пока прежний тоннель ещё может работать.
     pub reload: Option<(ProfileId, iced::task::Handle)>,
     /// Автоподключение этого запуска уже сработало.
@@ -242,7 +244,19 @@ impl Connection {
         {
             self.push_log(LogLevel::Error, reason.clone());
         }
+        self.uptime_received_at = state.is_active().then(Instant::now);
         self.tunnel = state;
+    }
+
+    /// Время подключения с учётом секунд, прошедших после снимка службы.
+    pub(crate) fn uptime_secs(&self, now: Instant) -> u64 {
+        let TunnelState::Connected { uptime_secs, .. } = self.tunnel else {
+            return 0;
+        };
+        let elapsed = self
+            .uptime_received_at
+            .map_or(0, |at| now.saturating_duration_since(at).as_secs());
+        uptime_secs.saturating_add(elapsed)
     }
 
     /// Принимает замер скорости.
@@ -507,6 +521,31 @@ mod tests {
             connection.apply_throughput(throughput(step), Traffic::default(), 0);
         }
         assert_eq!(connection.graph.len(), GRAPH_POINTS);
+    }
+
+    #[test]
+    fn uptime_follows_the_service_even_without_traffic() {
+        let mut connection = Connection::default();
+        let connected = |uptime_secs| TunnelState::Connected {
+            profile: "home".into(),
+            uptime_secs,
+        };
+        connection.set_tunnel(connected(59));
+        let at = connection.uptime_received_at.unwrap();
+        let later = at + Duration::from_secs(65);
+        assert_eq!(connection.uptime_secs(at), 59);
+        assert_eq!(connection.uptime_secs(later), 124);
+        connection.mark_offline("offline");
+        assert_eq!(connection.uptime_secs(later), 0);
+        connection.set_tunnel(connected(0));
+        let reconnected = connection.uptime_received_at.unwrap();
+        assert_eq!(connection.uptime_secs(reconnected), 0);
+        connection.set_tunnel(connected(u64::MAX));
+        let updated = connection.uptime_received_at.unwrap();
+        assert_eq!(
+            connection.uptime_secs(updated + Duration::from_secs(1)),
+            u64::MAX
+        );
     }
 
     #[test]
