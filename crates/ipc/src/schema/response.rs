@@ -49,6 +49,12 @@ pub enum Response {
         /// Нужно ли ему что-то сделать, прежде чем повторять.
         needs_user_action: bool,
     },
+
+    /// Результат проверки файла перед передачей.
+    UploadStatus {
+        /// У службы уже есть подходящая копия.
+        current: bool,
+    },
 }
 
 impl Response {
@@ -157,6 +163,8 @@ mod tests {
                 build: "1700000000".to_owned(),
             },
             Response::error("не удалось подключиться", false),
+            Response::UploadStatus { current: false },
+            Response::UploadStatus { current: true },
             Response::Processes {
                 apps: vec![AppInfo {
                     path: "c:/apps/app.exe".to_owned(),

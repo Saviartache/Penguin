@@ -8,6 +8,7 @@ pub mod appearance;
 pub mod autostart;
 pub mod bind;
 mod build;
+mod checksum;
 #[cfg(windows)]
 mod com;
 // Внутренний модуль: системные программы там, где нативного интерфейса нет.
@@ -36,6 +37,7 @@ pub mod sockets;
 pub mod window;
 
 pub use build::stamp as build_stamp;
+pub use checksum::file_sha256;
 pub use dns_settings::DnsOverride as DnsOverrideHandle;
 pub use elevate::run_elevated;
 pub use error::{PlatformError, PlatformResult};

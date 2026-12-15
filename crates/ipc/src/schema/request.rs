@@ -96,6 +96,15 @@ pub enum Request {
         /// Адреса и порты назначения для процесса, открывшего канал.
         targets: Vec<std::net::SocketAddr>,
     },
+
+    /// Совпадает ли загруженная службой база с файлом окна.
+    CheckGeoIp {
+        /// SHA-256 локальной базы.
+        sha256: [u8; 32],
+    },
+
+    /// Проверить установленный i2pd по закреплённому в службе выпуску.
+    CheckI2pd,
 }
 
 /// Наибольший кусок базы GeoIP: в hex он вдвое длиннее и обязан влезть в
@@ -132,6 +141,8 @@ impl Request {
                 | Self::ListProcesses
                 | Self::PutGeoIp { .. }
                 | Self::PutI2pd { .. }
+                | Self::CheckGeoIp { .. }
+                | Self::CheckI2pd
         )
     }
 
@@ -153,6 +164,8 @@ impl Request {
             Self::PutGeoIp { .. } => "put_geoip",
             Self::PutI2pd { .. } => "put_i2pd",
             Self::SubscriptionRoute { .. } => "subscription_route",
+            Self::CheckGeoIp { .. } => "check_geoip",
+            Self::CheckI2pd => "check_i2pd",
         }
     }
 }
@@ -248,6 +261,18 @@ mod tests {
         ] {
             assert!(!request.name().is_empty());
         }
+    }
+
+    #[test]
+    fn upload_checks_are_read_only_and_have_a_fixed_checksum_size() {
+        for request in [Request::CheckGeoIp { sha256: [42; 32] }, Request::CheckI2pd] {
+            assert!(!request.is_mutating());
+            assert!(request.does_work());
+            let json = serde_json::to_string(&request).unwrap();
+            assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+        }
+        let short = r#"{"request":"check_geo_ip","sha256":[0]}"#;
+        assert!(serde_json::from_str::<Request>(short).is_err());
     }
 
     #[test]

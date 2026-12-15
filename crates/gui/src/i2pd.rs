@@ -27,8 +27,11 @@ pub(crate) fn probe_now(profile: &Profile, tunnel: &TunnelState) -> bool {
         || matches!(tunnel, TunnelState::Connected { profile: active, .. } if *active == profile.id)
 }
 
-/// Скачивает i2pd (если его нет) и передаёт службе.
+/// Восстанавливает i2pd, только если служба не подтвердила свою копию.
 pub(crate) async fn send_to_service() -> Result<(), String> {
+    if crate::ipc::upload::i2pd_installed().await? {
+        return Ok(());
+    }
     let path = tokio::task::spawn_blocking(|| {
         let output = crate::self_exec::run_self(&["i2pd", "install", "--json"])?;
         path_of(&output)

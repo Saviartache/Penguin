@@ -106,7 +106,7 @@ fn handle_response(app: &mut App, response: Response) -> Task<Message> {
     let state = app.state_mut();
 
     match response {
-        Response::Ok | Response::Pong { .. } => {}
+        Response::Ok | Response::Pong { .. } | Response::UploadStatus { .. } => {}
         Response::Status(status) => {
             let was = state.connection.tunnel.clone();
             state.connection.apply_status(&status);

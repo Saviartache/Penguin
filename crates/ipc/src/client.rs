@@ -124,6 +124,7 @@ fn unexpected(response: &Response) -> IpcError {
         Response::Explanation(_) => IpcError::UnexpectedResponse("explanation".into()),
         Response::Processes { .. } => IpcError::UnexpectedResponse("processes".into()),
         Response::Probes { .. } => IpcError::UnexpectedResponse("probes".into()),
+        Response::UploadStatus { .. } => IpcError::UnexpectedResponse("upload_status".into()),
     }
 }
 

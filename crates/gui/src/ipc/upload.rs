@@ -16,14 +16,34 @@ pub(crate) enum Upload {
     I2pd,
 }
 
+/// Служба знает закреплённый выпуск. Проверяем его до запуска загрузчика.
+pub(crate) async fn i2pd_installed() -> Result<bool, String> {
+    let response = super::client::send(Request::CheckI2pd)
+        .await
+        .map_err(display)?;
+    current(response)
+}
+
+fn current(response: Response) -> Result<bool, String> {
+    match response {
+        Response::UploadStatus { current } => Ok(current),
+        Response::Error { message, .. } => Err(message),
+        _ => Err("служба не подтвердила проверку файла".to_owned()),
+    }
+}
+
 impl Upload {
     pub(crate) async fn send(self, path: &Path) -> Result<(), String> {
         let started = Instant::now();
         let result = tokio::time::timeout(TIMEOUT, self.transfer(path)).await;
         let elapsed_ms = started.elapsed().as_millis() as u64;
         match result {
+            Ok(Ok(0)) => {
+                tracing::debug!(elapsed_ms, "служба уже использует эту базу GeoIP");
+                Ok(())
+            }
             Ok(Ok(total)) => {
-                tracing::info!(file = ?self, total, elapsed_ms, "файл передан службе");
+                tracing::info!(bytes = total, elapsed_ms, "файл передан службе");
                 Ok(())
             }
             Ok(Err(reason)) => {
@@ -38,13 +58,40 @@ impl Upload {
     }
 
     async fn transfer(self, path: &Path) -> Result<u64, String> {
-        let mut file = tokio::fs::File::open(path).await.map_err(display)?;
-        let metadata = file.metadata().await.map_err(display)?;
-        let total = metadata.len();
-        if !metadata.is_file() || !(1..=MAX_UPLOAD_SIZE).contains(&total) {
-            return Err(format!("недопустимый размер файла: {total}"));
-        }
+        let path = path.to_owned();
+        let (file, total, digest) = tokio::task::spawn_blocking(move || {
+            let mut file = penguin_config::open_regular(&path).map_err(display)?;
+            let total = file.metadata().map_err(display)?.len();
+            if !(1..=MAX_UPLOAD_SIZE).contains(&total) {
+                return Err(format!("недопустимый размер файла: {total}"));
+            }
+            let digest = match self {
+                Self::GeoIp => {
+                    Some(penguin_platform::file_sha256(&mut file, total).map_err(display)?)
+                }
+                Self::I2pd => None,
+            };
+            Ok((file, total, digest))
+        })
+        .await
+        .map_err(display)??;
         let mut client = super::client::connect().await.map_err(display)?;
+        if let Some(sha256) = digest {
+            let request = Request::CheckGeoIp { sha256 };
+            if current(client.request(request).await.map_err(display)?)? {
+                return Ok(0);
+            }
+        }
+        self.send_chunks(client, tokio::fs::File::from_std(file), total)
+            .await
+    }
+
+    async fn send_chunks(
+        self,
+        mut client: penguin_ipc::Client,
+        mut file: tokio::fs::File,
+        total: u64,
+    ) -> Result<u64, String> {
         let mut offset = 0;
         while offset < total {
             let data = read_chunk(&mut file, total - offset)
@@ -86,6 +133,14 @@ fn display(err: impl std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_confirmed_match_skips_the_transfer() {
+        assert!(current(Response::UploadStatus { current: true }).unwrap());
+        assert!(!current(Response::UploadStatus { current: false }).unwrap());
+        assert!(current(Response::Ok).is_err());
+        assert!(current(Response::error("отказ", false)).is_err());
+    }
 
     #[tokio::test]
     async fn reads_one_bounded_chunk_then_the_tail_and_rejects_truncation() {

@@ -119,6 +119,20 @@ impl Handler for DaemonHandler {
                     Response::error("список приложений недоступен", false)
                 }),
 
+            Request::CheckGeoIp { sha256 } => {
+                self.persist(move |engine, store| Response::UploadStatus {
+                    current: engine.has_geoip()
+                        && geoip::matches_database(&store.paths().geoip_file(), sha256),
+                })
+                .await
+            }
+            Request::CheckI2pd => {
+                self.persist(|engine, _| Response::UploadStatus {
+                    current: engine.i2pd_installed(),
+                })
+                .await
+            }
+
             Request::PutGeoIp {
                 offset,
                 total,
@@ -193,6 +207,22 @@ mod tests {
             panic!("не тот ответ");
         };
         assert_eq!(status.state, TunnelState::Disconnected);
+    }
+
+    #[tokio::test]
+    async fn missing_assets_and_unloaded_geoip_still_need_uploads() {
+        let (_dir, handler) = handler();
+        let missing = Response::UploadStatus { current: false };
+        assert_eq!(handler.handle(Request::CheckI2pd).await, missing);
+        let path = handler.store.paths().geoip_file();
+        penguin_config::write_private(&path, b"broken").unwrap();
+        assert!(handler.engine.load_geoip(&path).is_err());
+        let mut file = penguin_config::open_regular(&path).unwrap();
+        let sha256 = penguin_platform::file_sha256(&mut file, 1024).unwrap();
+        assert_eq!(
+            handler.handle(Request::CheckGeoIp { sha256 }).await,
+            missing
+        );
     }
 
     #[tokio::test]

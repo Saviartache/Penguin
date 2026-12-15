@@ -47,6 +47,11 @@ impl Engine {
         Ok(())
     }
 
+    /// Удалось ли загрузить базу в действующий набор правил.
+    pub fn has_geoip(&self) -> bool {
+        self.geoip.lock().is_some()
+    }
+
     fn prepare_rules(
         &self,
         config: Arc<RootConfig>,

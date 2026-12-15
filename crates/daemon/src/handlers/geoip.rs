@@ -8,6 +8,20 @@ use std::path::Path;
 
 use penguin_engine::Engine;
 use penguin_ipc::schema::Response;
+use penguin_ipc::schema::request::MAX_UPLOAD_SIZE;
+
+/// Путь известен только службе. При ошибке чтения окно пришлёт базу заново.
+pub(super) fn matches_database(target: &Path, sha256: [u8; 32]) -> bool {
+    match penguin_config::open_regular(target)
+        .and_then(|mut file| penguin_platform::file_sha256(&mut file, MAX_UPLOAD_SIZE))
+    {
+        Ok(actual) => actual == sha256,
+        Err(err) => {
+            tracing::debug!(error_kind = ?err.kind(), "нужна новая копия GeoIP");
+            false
+        }
+    }
+}
 
 /// Принимает кусок; на последнем загружает базу.
 pub(super) fn put(
@@ -56,14 +70,25 @@ fn part_of(target: &Path) -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use penguin_ipc::schema::request::MAX_UPLOAD_SIZE;
-
     use super::*;
 
     fn target() -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().expect("каталог");
         let path = dir.path().join("geoip.mmdb");
         (dir, path)
+    }
+
+    #[test]
+    fn only_an_identical_file_matches_without_starting_an_upload() {
+        let (_dir, path) = target();
+        assert!(!matches_database(&path, [0; 32]));
+        std::fs::write(&path, b"abc").unwrap();
+        let mut file = penguin_config::open_regular(&path).unwrap();
+        let sha256 = penguin_platform::file_sha256(&mut file, 3).unwrap();
+        assert!(matches_database(&path, sha256));
+        std::fs::write(&path, b"abd").unwrap();
+        assert!(!matches_database(&path, sha256));
+        assert!(!part_of(&path).exists());
     }
 
     #[test]
