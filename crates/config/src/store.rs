@@ -75,7 +75,7 @@ impl ConfigStore {
         })
     }
 
-    /// Записывает через временный файл и `rename`; прежний файл остаётся в `.bak`.
+    /// Атомарно сохраняет изменения. В `.bak` остаётся предыдущая версия.
     pub fn save(&self, config: &RootConfig) -> ConfigResult<()> {
         validate::validate(config)?;
         self.paths.ensure_dirs()?;
@@ -83,9 +83,19 @@ impl ConfigStore {
         let path = self.paths.config_file();
         let body = serialize(&path, config)?;
         let _lock = self.lock()?;
-        if path.try_exists().map_err(|e| ConfigError::io(&path, e))? {
-            let backup = backup_path(&path);
-            private::backup(&path, &backup).map_err(|e| ConfigError::io(backup, e))?;
+        match private::open_regular(&path) {
+            Ok(mut file) => {
+                if private::matches_private(&mut file, body.as_bytes())
+                    .map_err(|e| ConfigError::io(&path, e))?
+                {
+                    tracing::debug!(changed = false, "настройки уже сохранены");
+                    return Ok(());
+                }
+                let backup = backup_path(&path);
+                private::backup(file, &backup).map_err(|e| ConfigError::io(backup, e))?;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(ConfigError::io(path, err)),
         }
         private::write_private(&path, body.as_bytes()).map_err(|e| ConfigError::io(path, e))?;
         tracing::info!(profiles = config.profiles.len(), "настройки сохранены");
@@ -192,6 +202,51 @@ mod tests {
 
         assert!(backup_path(&store.paths().config_file()).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn equal_length_changes_keep_the_complete_previous_file() {
+        let dir = tempfile::tempdir().expect("directory");
+        let store = ConfigStore::new(Paths::rooted(dir.path()));
+        let path = store.paths().config_file();
+        let mut config = sample();
+        store.save(&config).expect("first");
+        let original = std::fs::read(&path).expect("previous");
+        config.profiles[0].name = "Гостевой".to_owned();
+        store.save(&config).expect("second");
+        assert_eq!(path.metadata().expect("file").len(), original.len() as u64);
+        assert_eq!(store.load().expect("current"), config);
+        assert_eq!(std::fs::read(backup_path(&path)).expect("backup"), original);
+    }
+
+    #[test]
+    fn saving_unchanged_settings_preserves_the_last_distinct_backup() {
+        let dir = tempfile::tempdir().expect("directory");
+        let store = ConfigStore::new(Paths::rooted(dir.path()));
+        let path = store.paths().config_file();
+        store.save(&RootConfig::default()).expect("original");
+        let original = std::fs::read(&path).expect("original bytes");
+        store.save(&RootConfig::default()).expect("no change");
+        assert!(!backup_path(&path).exists());
+
+        store.save(&sample()).expect("change");
+        store.save(&sample()).expect("no change");
+        assert_eq!(std::fs::read(backup_path(&path)).expect("backup"), original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_unchanged_settings_still_repairs_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("directory");
+        let store = ConfigStore::new(Paths::rooted(dir.path()));
+        let path = store.paths().config_file();
+        store.save(&sample()).expect("first save");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("mode");
+        store.save(&sample()).expect("repair");
+        let mode = path.metadata().expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

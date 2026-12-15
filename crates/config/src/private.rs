@@ -1,7 +1,7 @@
 //! Запись рядом с целью, без общих временных имён.
 
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 
 use tempfile::NamedTempFile;
@@ -80,8 +80,30 @@ pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
     publish(temp, path, true).map(drop)
 }
 
-pub(crate) fn backup(source: &Path, target: &Path) -> io::Result<()> {
-    let mut input = open_regular(source)?;
+pub(crate) fn matches_private(file: &mut File, contents: &[u8]) -> io::Result<bool> {
+    let metadata = file.metadata()?;
+    if metadata.len() != contents.len() as u64 {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.mode() & 0o7777 != 0o600 || metadata.nlink() != 1 {
+            return Ok(false);
+        }
+    }
+    let mut buf = [0; 8192];
+    for chunk in contents.chunks(buf.len()) {
+        file.read_exact(&mut buf[..chunk.len()])?;
+        if &buf[..chunk.len()] != chunk {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) fn backup(mut input: File, target: &Path) -> io::Result<()> {
+    input.rewind()?;
     let mut temp = temporary(target)?;
     let modified = input.metadata()?.modified()?;
     io::copy(&mut input, &mut temp)?;
