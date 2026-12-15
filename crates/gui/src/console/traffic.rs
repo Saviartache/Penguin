@@ -1,15 +1,11 @@
-//! Подпись скорости и кривая последних замеров в компактном окне.
+//! Кривая последних замеров скорости в компактном окне.
 
 use iced::mouse::Cursor;
 use iced::widget::canvas::{self, Frame, Geometry, LineJoin, Path, Stroke, gradient};
-use iced::widget::{Space, text};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme};
 use uikit::color::with_alpha;
-use uikit::font::icon;
-use uikit::layout::{Flex, Sizable, Size};
-use uikit::tokens::type_scale;
 
-use super::{CELL, History, cell};
+use super::History;
 use crate::app::state::GRAPH_POINTS;
 
 const HALO: f32 = 5.0;
@@ -20,34 +16,18 @@ const ROWS: usize = 3;
 pub(crate) struct Trace<'a> {
     pub(crate) history: History<'a>,
     pub(crate) color: Color,
-    pub(crate) arrow: char,
 }
 
 impl<'a> Trace<'a> {
-    pub(crate) fn new(history: History<'a>, color: Color, arrow: char) -> Self {
-        Self {
-            history,
-            color,
-            arrow,
-        }
+    pub(crate) fn new(history: History<'a>, color: Color) -> Self {
+        Self { history, color }
     }
 
-    pub(super) fn view<Message: 'a>(self, label: String, speed: String) -> Element<'a, Message> {
-        let heading = Flex::row()
-            .push_auto(icon(self.arrow).size(type_scale::TITLE).color(self.color))
-            .push_auto(cell(label, self.color))
-            .push(Space::new().width(Length::Fill))
-            .push_auto(text(speed).size(type_scale::TITLE).color(self.color))
-            .gap(CELL);
-        Flex::col()
-            .h(Size::FILL)
-            .push_auto(heading)
-            .push(
-                canvas::Canvas::new(self)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            )
-            .build()
+    pub(super) fn view<Message: 'a>(self) -> Element<'a, Message> {
+        canvas::Canvas::new(self)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 }
 

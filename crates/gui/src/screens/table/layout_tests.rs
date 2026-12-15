@@ -7,6 +7,7 @@ use penguin_config::schema::outbound::RawOutbound;
 use penguin_config::schema::profile::Profile;
 use penguin_config::schema::rule::{Condition, Leaf, RuleAction};
 use penguin_config::schema::{SubscriptionRouting, SubscriptionRule};
+use penguin_core::state::TunnelState;
 use serde_json::json;
 
 use crate::app::{App, COMPACT, Message, State};
@@ -144,9 +145,40 @@ fn sample() -> State {
 }
 
 #[test]
+fn compact_traffic_matches_configuration_rows() {
+    let mut state = sample();
+    state.connection.set_tunnel(TunnelState::Connected {
+        profile: "home".into(),
+        uptime_secs: 1,
+    });
+    state.connection.rate.down_bps = 1024;
+    let labels = Labels::measure(compact::view(&state), COMPACT.width);
+    let strings = crate::i18n::s();
+    let label = labels.get(&strings.profile.to_uppercase());
+    let value = labels.get("Дом");
+    let config_y = labels.get(&strings.configuration.to_uppercase()).y;
+    let traffic_y = labels.get(&strings.traffic.to_uppercase()).y;
+    let incoming_y = labels.get(&strings.incoming.to_uppercase()).y;
+    assert!(((incoming_y - traffic_y) - (label.y - config_y)).abs() < 0.01);
+    for (name, rate) in [(strings.incoming, "1.0 КБ/с"), (strings.outgoing, "0 Б/с")] {
+        let direction = labels.get(&name.to_uppercase());
+        let speed = labels.get(rate);
+        assert_eq!(direction.x, label.x);
+        assert_eq!(direction.height, label.height);
+        assert_eq!(speed.height, value.height);
+        assert!((speed.x + speed.width - value.x - value.width).abs() < 0.01);
+        assert!(labels.0.iter().any(|(text, dots)| {
+            text.starts_with("...")
+                && (dots.y - direction.y).abs() < 0.01
+                && dots.x >= direction.x + direction.width
+                && dots.x < speed.x
+        }));
+    }
+}
+
+#[test]
 fn switching_profiles_by_click_in_compact_and_servers_waits_for_the_save() {
     use crate::app::message::IpcMessage;
-    use penguin_core::state::TunnelState;
 
     for in_compact in [true, false] {
         let mut app = App::online_for_test();

@@ -132,11 +132,11 @@ pub fn console<'a, Message: Clone + 'a>(
         at = end;
 
         if let Some(element) = shown {
-            body = match line {
-                Line::Pair(_, _, Some(_)) => body.push(element),
-                // Высота явная: точки и черта мерятся разными шрифтами.
-                _ => body.push_sized(element, px(LINE)),
-            };
+            // Высота явная: точки и черта мерятся разными шрифтами.
+            body = body.push_sized(element, px(LINE));
+            if let Line::Pair(_, _, Some(chart)) = line {
+                body = body.push(chart.view());
+            }
         }
     }
 
@@ -168,12 +168,9 @@ fn draw<'a, Message: Clone + 'a>(
 ) -> Element<'a, Message> {
     match line {
         Line::Section(label, note) => section(palette, label, note.as_deref(), typed),
-        Line::Pair(label, value, chart) => {
+        Line::Pair(label, value, _) => {
             let (label, dotted, value) = fields(label, value, typed);
-            match chart {
-                Some(chart) => chart.view(label, value),
-                None => duo(palette, label, value, dotted, None, None),
-            }
+            duo(palette, label, value, dotted, None, None)
         }
         Line::Pick(label, value, flag) => {
             let toggle = picker.map(|picker| picker.toggle.clone());
@@ -306,7 +303,6 @@ fn count(value: &str) -> usize {
 mod tests {
     use super::*;
     use crate::app::state::Connection;
-    use uikit::font::glyph;
 
     fn palette() -> Palette {
         uikit::ThemeType::Dark.to_iced_theme().palette()
@@ -340,12 +336,12 @@ mod tests {
             Line::Pair(
                 "ВХОДЯЩИЙ".to_owned(),
                 "1 КБ/с".to_owned(),
-                Some(Trace::new(down, palette().primary, glyph::ARROW_DOWN)),
+                Some(Trace::new(down, palette().primary)),
             ),
             Line::Pair(
                 "ИСХОДЯЩИЙ".to_owned(),
                 "1 КБ/с".to_owned(),
-                Some(Trace::new(up, palette().primary, glyph::ARROW_UP)),
+                Some(Trace::new(up, palette().primary)),
             ),
         ]
     }
@@ -405,12 +401,8 @@ mod tests {
             uptime_secs: 1,
         });
         connection.rate.down_bps = 65_536;
-        let chart = Trace::new(
-            History::pair(&connection)[0],
-            palette().primary,
-            glyph::ARROW_DOWN,
-        );
-        let element: Element<'_, ()> = chart.view("ВХОДЯЩИЙ".into(), "64 КБ/с".into());
+        let chart = Trace::new(History::pair(&connection)[0], palette().primary);
+        let element: Element<'_, ()> = chart.view();
         let size = element.as_widget().size();
         assert_eq!(size.width, Length::Fill);
         assert_eq!(size.height, Length::Fill);
@@ -419,12 +411,8 @@ mod tests {
     #[test]
     fn an_idle_chart_still_holds_its_place() {
         let connection = Connection::default();
-        let chart = Trace::new(
-            History::pair(&connection)[1],
-            palette().primary,
-            glyph::ARROW_UP,
-        );
-        let element: Element<'_, ()> = chart.view("ИСХОДЯЩИЙ".into(), "0 Б/с".into());
+        let chart = Trace::new(History::pair(&connection)[1], palette().primary);
+        let element: Element<'_, ()> = chart.view();
         assert_eq!(element.as_widget().size().height, Length::Fill);
     }
 

@@ -65,17 +65,17 @@ fn lines(state: &State) -> Vec<Line<'_>> {
     lines.push(Line::Pair(
         strings.incoming.to_uppercase(),
         rate(down.current()),
-        Some(Trace::new(down, incoming, uikit::font::glyph::ARROW_DOWN)),
+        Some(Trace::new(down, incoming)),
     ));
     lines.push(Line::Pair(
         strings.outgoing.to_uppercase(),
         rate(up.current()),
-        Some(Trace::new(up, outgoing, uikit::font::glyph::ARROW_UP)),
+        Some(Trace::new(up, outgoing)),
     ));
     lines
 }
 
-/// Цвета кривых и подписей. Средний тон пары совпадает с акцентом темы.
+/// Цвета кривых. Средний тон пары совпадает с акцентом темы.
 fn band_colors(theme: ThemeType) -> [Color; 2] {
     match theme {
         ThemeType::LightBlue => [color!(0x10155c), color!(0x005359)],
@@ -242,6 +242,7 @@ mod tests {
         };
         assert_eq!(name, &label.to_uppercase());
         assert_eq!(value, &rate(speed));
+        assert_eq!(trace.history.current(), speed);
         *trace
     }
 
@@ -258,11 +259,10 @@ mod tests {
             (0, Default::default())
         };
         assert_eq!(*period, Some(format!("{count} {}", strings.seconds)));
-        let incoming = trace(down, strings.incoming, speeds.down_bps);
-        let outgoing = trace(up, strings.outgoing, speeds.up_bps);
-        assert_eq!(incoming.arrow, uikit::font::glyph::ARROW_DOWN);
-        assert_eq!(outgoing.arrow, uikit::font::glyph::ARROW_UP);
-        [incoming, outgoing]
+        [
+            trace(down, strings.incoming, speeds.down_bps),
+            trace(up, strings.outgoing, speeds.up_bps),
+        ]
     }
 
     #[test]
