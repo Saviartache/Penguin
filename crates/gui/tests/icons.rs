@@ -15,6 +15,12 @@ fn assert_penguin(rgba: &[u8], width: u32, mark: usize) {
             "спина и ласта {w}px"
         );
     }
+    assert_eq!(pixel(70, 42), pixels[0], "просвет над спиной {w}px");
+    for (x, y) in [(151, 173), (170, 159)] {
+        let [red, _, blue, alpha] = pixel(x, y);
+        // На 16 px лапка занимает лишь часть пикселя.
+        assert!(blue > 155 && red < 135 && alpha >= 192, "лапка {x} {w}px");
+    }
     assert_eq!(pixel(218, 198), pixels[0], "просвет под клювом {w}px");
 }
 
@@ -69,16 +75,24 @@ fn macos_masks_its_own_corners_and_linux_preserves_alpha() {
 }
 
 #[test]
-fn tray_template_preserves_the_belly_flippers_and_eye() {
+fn tray_template_preserves_the_belly_flipper_feet_and_eye() {
     let png = include_bytes!("../../../assets/tray.png");
     let (rgba, size) = icon::from_file_data(png, None).expect("tray").into_raw();
     assert_eq!((size.width, size.height), (64, 64));
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
     let alpha = |x: usize, y: usize| rgba[(y * 64 + x) * 4 + 3];
-    for (x, y) in [(19, 16), (39, 15), (29, 41), (45, 29), (40, 35)] {
+    for (x, y) in [(39, 15), (29, 41), (45, 29), (40, 35), (39, 42), (45, 38)] {
         assert_eq!(alpha(x, y), 255, "знак ({x}, {y})");
     }
-    for (x, y) in [(0, 0), (46, 14), (39, 28), (39, 42), (55, 49), (63, 63)] {
+    for (x, y) in [
+        (0, 0),
+        (19, 16),
+        (46, 14),
+        (39, 28),
+        (43, 41),
+        (55, 49),
+        (63, 63),
+    ] {
         assert_eq!(alpha(x, y), 0, "просвет ({x}, {y})");
     }
 }
