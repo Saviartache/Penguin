@@ -170,7 +170,7 @@ impl Engine {
         Arc::clone(&self.config.borrow())
     }
 
-    /// Каталог i2pd службы: исполняемый файл, данные, журнал.
+    /// Каталог исполняемого файла и данных i2pd службы.
     pub fn use_i2pd(&self, home: std::path::PathBuf) {
         #[cfg(feature = "i2p")]
         self.i2pd.set_home(home);
@@ -192,15 +192,27 @@ impl Engine {
         }
     }
 
-    /// Ставит i2pd, если файл совпал с закреплённым выпуском.
-    pub fn install_i2pd(&self, bytes: &[u8]) -> EngineResult<()> {
+    /// Сверяет установленный i2pd с закреплённым выпуском.
+    pub fn i2pd_installed(&self) -> bool {
         #[cfg(feature = "i2p")]
         {
-            self.i2pd.install(bytes).map_err(EngineError::I2pd)
+            self.i2pd.installed()
         }
         #[cfg(not(feature = "i2p"))]
         {
-            let _ = bytes;
+            false
+        }
+    }
+
+    /// Публикует загрузку службы после проверки закреплённой суммы.
+    pub fn install_i2pd(&self, part: &std::path::Path) -> EngineResult<()> {
+        #[cfg(feature = "i2p")]
+        {
+            self.i2pd.install(part).map_err(EngineError::I2pd)
+        }
+        #[cfg(not(feature = "i2p"))]
+        {
+            let _ = part;
             Err(EngineError::Protocol(
                 penguin_proto::error::ProtocolError::Unsupported("I2P в этой сборке"),
             ))

@@ -97,9 +97,15 @@ impl I2pd {
         }
     }
 
+    pub(crate) fn installed(&self) -> bool {
+        self.0
+            .get()
+            .is_some_and(|sidecar| penguin_i2pd::install::check(sidecar.home()).is_ok())
+    }
+
     /// Ставит присланный файл i2pd.
-    pub(crate) fn install(&self, bytes: &[u8]) -> Result<(), I2pdError> {
-        self.sidecar()?.install(bytes)
+    pub(crate) fn install(&self, part: &std::path::Path) -> Result<(), I2pdError> {
+        self.sidecar()?.install(part)
     }
 
     fn sidecar(&self) -> Result<&Sidecar, I2pdError> {
@@ -125,6 +131,6 @@ mod tests {
     #[test]
     fn a_missing_binary_is_not_retried_and_a_slow_start_is() {
         assert!(!to_protocol(I2pdError::NotInstalled).is_retryable());
-        assert!(to_protocol(I2pdError::NotReady(90, PathBuf::new())).is_retryable());
+        assert!(to_protocol(I2pdError::NotReady(90)).is_retryable());
     }
 }

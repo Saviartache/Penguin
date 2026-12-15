@@ -9,7 +9,7 @@ pub enum Progress {
     Downloading(String),
     /// Узлы не скачались.
     DownloadFailed,
-    /// HTTP-прокси открыт; узлов в базе столько.
+    /// HTTP-прокси открыт. Ноль означает, что новых узлов не наблюдали.
     Ready(usize),
 }
 
@@ -20,7 +20,7 @@ impl Progress {
             Self::Starting => "I2P: запуск i2pd".to_owned(),
             Self::Downloading(host) => format!("I2P: загрузка узлов сети с {host}"),
             Self::DownloadFailed => "I2P: узлы сети не скачались — повтор".to_owned(),
-            Self::Ready(0) => "I2P: узлы уже есть, строятся туннели".to_owned(),
+            Self::Ready(0) => "I2P: HTTP-прокси открыт, строятся туннели".to_owned(),
             Self::Ready(routers) => {
                 format!("I2P: получено узлов — {routers}, строятся туннели")
             }
@@ -98,5 +98,6 @@ mod tests {
         assert!(Progress::DownloadFailed.is_warning());
         assert!(!Progress::Ready(75).is_warning());
         assert!(Progress::Ready(75).message().contains("75"));
+        assert!(!Progress::Ready(0).message().contains("узлы уже есть"));
     }
 }

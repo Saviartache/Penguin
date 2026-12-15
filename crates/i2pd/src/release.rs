@@ -5,6 +5,8 @@
 //! файл, не совпавший с этой таблицей.
 
 use std::fmt::Write;
+use std::io::{Read, Seek};
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
@@ -15,6 +17,9 @@ pub const VERSION: &str = "3.0.0";
 
 /// Тег релиза с поставками i2pd в репозитории Penguin.
 pub const TAG: &str = "i2pd-3.0.0";
+
+/// Верхняя граница размера сборки при загрузке и проверке на диске.
+pub const MAX_BINARY_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Поставка под одну систему.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +79,31 @@ impl Build {
 
     /// Совпадает ли файл с закреплённой суммой.
     pub fn verify(&self, bytes: &[u8]) -> I2pdResult<()> {
-        let actual = sha256_hex(bytes);
+        self.verify_digest(Sha256::digest(bytes).into())
+    }
+
+    /// Проверяет файл без загрузки всей сборки в память.
+    pub fn verify_file(&self, path: &Path, mut file: &std::fs::File) -> I2pdResult<()> {
+        let io = |error| I2pdError::io(path, error);
+        file.rewind().map_err(io)?;
+        let mut digest = Sha256::new();
+        let mut buffer = [0; 32 * 1024];
+        let mut total = 0;
+        loop {
+            let size = file.read(&mut buffer).map_err(io)?;
+            if size == 0 {
+                return self.verify_digest(digest.finalize().into());
+            }
+            total += size as u64;
+            if total > MAX_BINARY_BYTES {
+                return Err(io(std::io::ErrorKind::InvalidData.into()));
+            }
+            digest.update(&buffer[..size]);
+        }
+    }
+
+    fn verify_digest(&self, digest: [u8; 32]) -> I2pdResult<()> {
+        let actual = sha256_hex(&digest);
         if actual != self.sha256 {
             return Err(I2pdError::ChecksumMismatch {
                 expected: self.sha256,
@@ -91,8 +120,8 @@ pub fn file_name() -> &'static str {
 }
 
 /// SHA-256 в нижнем регистре.
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
+fn sha256_hex(digest: &[u8; 32]) -> String {
+    digest
         .iter()
         .fold(String::with_capacity(64), |mut out, byte| {
             let _ = write!(out, "{byte:02x}");

@@ -24,24 +24,34 @@ pub(super) fn put(engine: &Engine, home: &Path, offset: u64, total: u64, data: &
 }
 
 fn install(engine: &Engine, part: &Path) -> Response {
-    let result = std::fs::read(part)
-        .map_err(|err| {
-            tracing::error!(error_kind = ?err.kind(), "не удалось прочитать выпуск i2pd");
-            "не удалось прочитать выпуск i2pd".to_owned()
-        })
-        .and_then(|bytes| engine.install_i2pd(&bytes).map_err(|err| err.to_string()));
-    if let Err(err) = std::fs::remove_file(part) {
-        tracing::warn!(error_kind = ?err.kind(), "временный файл i2pd не удалён");
-    }
-    match result {
-        Ok(()) => {
-            tracing::info!("i2pd установлен");
-            Response::Ok
+    if engine.install_i2pd(part).is_err() {
+        tracing::error!(stage = "install", "выпуск i2pd не установлен");
+        if let Err(err) = std::fs::remove_file(part)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(error_kind = ?err.kind(), "временный файл i2pd не удалён");
         }
-        Err(reason) => Response::error(reason, false),
+        return Response::error("не удалось проверить или установить выпуск i2pd", false);
     }
+    tracing::info!("i2pd установлен");
+    Response::Ok
 }
 
 fn part_of(home: &Path) -> PathBuf {
     home.join("upload.part")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_upload_is_removed_without_leaving_a_second_file() {
+        let dir = tempfile::tempdir().expect("directory");
+        let engine = Engine::new(penguin_config::RootConfig::default()).expect("engine");
+        engine.use_i2pd(dir.path().to_owned());
+        assert!(!engine.i2pd_installed());
+        assert!(put(&engine, dir.path(), 0, 3, b"bad").is_error());
+        assert_eq!(std::fs::read_dir(dir.path()).expect("directory").count(), 0);
+    }
 }

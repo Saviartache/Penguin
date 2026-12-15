@@ -23,6 +23,7 @@ pub mod bypass;
 pub mod conf;
 pub mod error;
 pub mod install;
+mod output;
 pub mod progress;
 pub mod release;
 pub mod sidecar;

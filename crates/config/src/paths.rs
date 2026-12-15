@@ -127,7 +127,7 @@ impl Paths {
         self.data_dir.join("geoip.mmdb")
     }
 
-    /// Каталог i2pd: исполняемый файл, его данные и журнал.
+    /// Каталог исполняемого файла и данных i2pd.
     pub fn i2pd_dir(&self) -> PathBuf {
         self.i2pd_dir.clone()
     }

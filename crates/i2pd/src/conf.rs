@@ -19,11 +19,15 @@ pub const RESEED: &str =
 pub fn render(bypass: SocketAddr) -> String {
     let proxy = format!("socks://{bypass}");
     let port = HTTP_PROXY.port();
+    // В i2pd 3.0.0 сборка WIN32_APP принудительно выбирает вывод в файл.
+    let logging = if cfg!(windows) {
+        "log = file\nlogfile = NUL\nloglevel = none"
+    } else {
+        "log = stdout\nloglevel = info"
+    };
     format!(
         "\
-log = file
-# Ход reseed пишется на info; журнал служба заводит заново на каждый запуск.
-loglevel = info
+{logging}
 ipv4 = true
 ipv6 = false
 notransit = true
@@ -67,6 +71,18 @@ enabled = false
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_never_uses_a_disk_file() {
+        let config = render("127.0.0.1:1".parse().expect("адрес"));
+        assert!(!config.contains("i2pd.log"));
+        if cfg!(windows) {
+            assert!(config.contains("logfile = NUL\nloglevel = none\n"));
+        } else {
+            assert!(config.contains("log = stdout\nloglevel = info\n"));
+            assert!(!config.contains("logfile"));
+        }
+    }
 
     #[test]
     fn every_way_out_goes_through_the_bypass() {

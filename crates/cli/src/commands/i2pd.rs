@@ -8,13 +8,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use penguin_config::Paths;
 use penguin_i2pd::Build;
-use penguin_i2pd::release::{TAG, VERSION, file_name};
+use penguin_i2pd::release::{MAX_BINARY_BYTES, TAG, VERSION, file_name};
 use serde::Serialize;
 
 use crate::output::{Format, emit};
-
-/// Файл ~5–10 МБ; предел с запасом.
-const LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Что поставлено.
 #[derive(Debug, Serialize)]
@@ -29,7 +26,7 @@ pub fn install(paths: &Paths, format: Format) -> Result<()> {
     let path = paths.i2pd_dir().join(file_name());
 
     if !matches_pinned(&build, &path) {
-        let bytes = penguin_update::download_release_asset(TAG, build.asset, LIMIT)?;
+        let bytes = penguin_update::download_release_asset(TAG, build.asset, MAX_BINARY_BYTES)?;
         build.verify(&bytes)?;
         penguin_config::write_private(&path, &bytes).context("сохранение i2pd")?;
         tracing::info!(bytes = bytes.len(), "проверенная копия i2pd сохранена");
@@ -47,12 +44,5 @@ pub fn install(paths: &Paths, format: Format) -> Result<()> {
 }
 
 fn matches_pinned(build: &Build, path: &Path) -> bool {
-    use std::io::Read;
-    let Ok(file) = penguin_config::open_regular(path) else {
-        return false;
-    };
-    let mut bytes = Vec::new();
-    file.take(LIMIT + 1).read_to_end(&mut bytes).is_ok()
-        && bytes.len() as u64 <= LIMIT
-        && build.verify(&bytes).is_ok()
+    penguin_config::open_regular(path).is_ok_and(|file| build.verify_file(path, &file).is_ok())
 }
