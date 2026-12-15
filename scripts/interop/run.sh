@@ -181,8 +181,7 @@ fi
 
 # Один профиль на запуск: файл переписывается целиком перед каждой проверкой.
 #
-# Раскладка — та же, что в `assets/config.example.toml`: `active_profile` и
-# `version` стоят до первой таблицы, иначе TOML отнесёт их к ней.
+# `active_profile` и `version` стоят до первой таблицы, иначе TOML отнесёт их к ней.
 write_profile() {
     local protocol="$1" params="$2"
     cat > "$CONFIG_DIR/config.toml" <<TOML

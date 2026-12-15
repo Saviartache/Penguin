@@ -153,7 +153,7 @@ cargo run --locked -p penguin-app -- doctor
 cargo run --locked -p penguin-app -- rules explain steamcontent.com:443 --process steam.exe
 ```
 
-В [`config.toml`](assets/config.example.toml) требуется `version = 3`. Автоматического переноса старых профилей нет. Служба хранит рабочие настройки отдельно в защищённом системном каталоге.
+В `config.toml` требуется `version = 3`. Автоматического переноса старых профилей нет. Служба хранит рабочие настройки отдельно в защищённом системном каталоге.
 
 > В папке `Documents\Saviartache's Projects\k7m3v9qx` могут храниться ключи подписок. Проверьте настройки облачной синхронизации.
 
@@ -164,7 +164,7 @@ cargo run --locked -p penguin-app -- rules explain steamcontent.com:443 --proces
 | [Запуск и диагностика](docs/startup.md) | Права, служба, журналы и проверка в Windows |
 | [Подписки](docs/subscriptions.md) | Импорт серверов, обновления и приоритет правил |
 | [Обход DPI](docs/dpi.md) | Совместимость и ограничения транспортов |
-| [Пример конфигурации](assets/config.example.toml) | Поля и значения `config.toml` |
+| [Схема конфигурации](crates/config/src/schema) | Разделы и поля файла `config.toml` |
 | [Правила репозитория](AGENTS.md) | Зависимости, структура крейтов и обработка ошибок |
 | [База знаний Obsidian](.obsidian-penguin/Penguin.md) | Протокол Pingwin, его сервер и проверка совместимости |
 

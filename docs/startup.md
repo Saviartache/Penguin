@@ -44,7 +44,7 @@ Windows может перенаправить «Документы» в OneDrive
 `Документы\Saviartache's Projects\Shared\theme.json`.
 
 Клиент не ищет и не копирует файлы из прежних каталогов. Перед обновлением
-проверьте `config.toml` по [образцу](../assets/config.example.toml).
+сверьте `config.toml` с [текущей схемой](../crates/config/src/schema).
 В начале файла обязательна строка `version = 3`. Допустимые значения
 `routing.mode` — `tunnel`, `direct` и `block`. Если существующий файл
 повреждён или его схема не поддерживается, служба останавливает запуск
