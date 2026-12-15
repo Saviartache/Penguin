@@ -1,18 +1,31 @@
-//! Временный маршрут только для процесса синхронизации и проверенных пар IP:порт.
+//! Сигналы восстановления сеанса. Временный маршрут подписки доступен
+//! только процессу синхронизации и проверенным парам IP:порт.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
 use parking_lot::Mutex;
+use penguin_core::id::OutboundId;
 use penguin_core::network::Network;
 use penguin_core::public_ip::public;
 use penguin_process::resolver::system_resolver;
+use penguin_proto::error::ProtocolError;
+use penguin_proto::outbound::Outbound;
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
+
+use crate::outbounds::OutboundPool;
 
 #[derive(Default)]
 pub(crate) struct Recovery {
     stalled: AtomicBool,
     route: Mutex<Weak<Route>>,
+    pub(crate) network_restored: Notify,
+    pub(crate) refresh_routes: AtomicBool,
+    pub(crate) watched: OnceLock<(OutboundId, CancellationToken)>,
+    pub(crate) check_transport: Notify,
+    pub(crate) replaced: Notify,
 }
 
 struct Route {
@@ -21,6 +34,34 @@ struct Route {
 }
 
 impl Recovery {
+    /// Потоки к упавшему серверу ждут общей попытки, иначе каждый стоял бы
+    /// за собственным рукопожатием, задерживая в том числе отключение.
+    pub(crate) async fn live(
+        &self,
+        pool: &OutboundPool,
+        outbound: Arc<dyn Outbound>,
+    ) -> Result<Arc<dyn Outbound>, ProtocolError> {
+        if outbound.is_alive() {
+            return Ok(outbound);
+        }
+        let Some((id, cancel)) = self.watched.get().filter(|(id, _)| *id == outbound.id()) else {
+            return pool.revive(outbound).await;
+        };
+        let replaced = self.replaced.notified();
+        if pool.is_current(&outbound) {
+            self.check_transport.notify_one();
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => {}
+                () = replaced => {}
+                () = tokio::time::sleep(penguin_transport::deadline::DEFAULT) => {}
+            }
+        }
+        pool.get(id)
+            .filter(|current| !cancel.is_cancelled() && current.is_alive())
+            .ok_or_else(|| ProtocolError::Disconnected("сервер недоступен".into()))
+    }
+
     pub(crate) fn stalled(&self) -> bool {
         self.stalled.load(Ordering::Acquire)
     }

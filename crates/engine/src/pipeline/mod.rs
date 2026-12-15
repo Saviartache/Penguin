@@ -236,7 +236,7 @@ impl InboundHandler for Pipeline {
             )));
         };
 
-        let outbound = self.outbounds.revive(outbound).await?;
+        let outbound = self.recovery.live(&self.outbounds, outbound).await?;
         let target = pinned_target(request, &flow, &verdict);
         let stream = outbound
             .connect_tcp(target.as_ref().unwrap_or(&request.target))
@@ -262,7 +262,7 @@ impl InboundHandler for Pipeline {
             )));
         };
 
-        let outbound = self.outbounds.revive(outbound).await?;
+        let outbound = self.recovery.live(&self.outbounds, outbound).await?;
         // Напрямую нельзя: QUIC браузера показал бы сайту настоящий адрес. Отказ
         // уводит приложение на TCP; DNS сюда не доходит, его отвечает перехват.
         if !outbound.capabilities().udp {

@@ -57,6 +57,43 @@ async fn unanswered_probe(server: &TcpListener, uuid: &str, delay: Duration) -> 
 }
 
 #[tokio::test]
+async fn silent_manual_tunnel_recovers_without_reload_or_new_connections() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let uuid = "11111111-1111-4111-8111-111111111111";
+    let mut profile = managed(&server, uuid);
+    profile.subscription = None;
+    let engine = Engine::new(RootConfig {
+        profiles: vec![profile.clone()],
+        ..Default::default()
+    })
+    .unwrap();
+    engine.connect(None).await.unwrap();
+    let _verify = server.accept().await.unwrap();
+    let id = OutboundId::from(profile.id.clone());
+    let first = engine.outbounds.get(&id).unwrap();
+    assert!(first.is_alive());
+    let mut events = engine.events.subscribe();
+
+    tokio::time::pause();
+    let _primary = unanswered_probe(&server, uuid, Duration::from_secs(30)).await;
+    let _secondary = unanswered_probe(&server, uuid, Duration::from_secs(18)).await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    tokio::time::resume();
+    timeout(Duration::from_secs(2), async {
+        let _verify = server.accept().await.unwrap();
+        answer(&server, uuid, true).await;
+        while !matches!(events.recv().await.unwrap(), Event::ProfileChanged { .. }) {}
+        assert!(!engine.outbounds.is_current(&first));
+        let (measured, ()) = tokio::join!(engine.tunnel_rtt(), answer(&server, uuid, true));
+        assert_eq!(measured.unwrap().0, profile.id);
+    })
+    .await
+    .expect("тоннель должен восстановиться без участия окна");
+    assert_eq!(engine.state().profile(), Some(&profile.id));
+    engine.disconnect().await.unwrap();
+}
+
+#[tokio::test]
 async fn committed_rotation_reaches_the_live_tunnel_without_a_second_connect() {
     let original = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let replacement = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -71,7 +108,7 @@ async fn committed_rotation_reaches_the_live_tunnel_without_a_second_connect() {
     engine.state.connected(old.id.clone());
     engine.release_probe(&old.id).await;
     let cancel = CancellationToken::new();
-    engine.watch_subscription(&old, &Arc::default(), cancel.clone());
+    engine.watch_session(&old, &Arc::default(), cancel.clone());
 
     let uuid = "22222222-2222-4222-8222-222222222222";
     let new = managed(&replacement, uuid);
@@ -148,7 +185,7 @@ async fn stalled_tunnel_recovers_even_when_refresh_returns_the_same_uuid() {
     let recovery = Arc::default();
     let mut events = engine.events.subscribe();
     tokio::time::pause();
-    engine.watch_subscription(&profile, &recovery, cancel.clone());
+    engine.watch_session(&profile, &recovery, cancel.clone());
     timeout(Duration::from_secs(60), async {
         let _primary = unanswered_probe(&server, uuid, Duration::from_secs(30)).await;
         // 8 секунд на ответ и 10 секунд до повторной проверки.

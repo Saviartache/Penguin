@@ -1,6 +1,7 @@
 //! Linux: таблица маршрутизации через netlink.
 
 mod netlink;
+pub(crate) mod outside;
 
 use std::net::IpAddr;
 

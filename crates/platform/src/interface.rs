@@ -3,7 +3,9 @@
 
 use std::net::IpAddr;
 
-use crate::error::{PlatformError, PlatformResult};
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use crate::error::PlatformError;
+use crate::error::PlatformResult;
 
 /// Физический интерфейс, через который машина выходит наружу.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,10 +22,31 @@ pub struct DefaultRoute {
 
 /// Находит интерфейс выхода наружу: спрашивается путь до адреса из RFC 5737, а не «маршрут по умолчанию».
 pub fn default_route() -> PlatformResult<DefaultRoute> {
-    let probe: IpAddr = "192.0.2.1"
-        .parse()
-        .map_err(|_| PlatformError::Interface("не разбирается пробный адрес".to_owned()))?;
-    route_to(probe)
+    route_to(PROBE)
+}
+
+pub(crate) const PROBE: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
+
+/// Действующий маршрут IPv4 по умолчанию вне своего адаптера. При поднятом
+/// тоннеле обычный поиск пути до узла выбирает один из перехваченных /1.
+/// Отсутствие маршрута — `Ok(None)`, ошибка чтения таблицы не означает потерю сети.
+pub fn outside_route(tunnel_index: u32) -> PlatformResult<Option<DefaultRoute>> {
+    #[cfg(target_os = "linux")]
+    use crate::route::linux::outside;
+    #[cfg(target_os = "macos")]
+    use crate::route::macos::outside;
+    #[cfg(windows)]
+    use crate::route::windows::outside;
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    {
+        outside::lookup(tunnel_index)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = tunnel_index;
+        Err(PlatformError::Unsupported("поиск маршрута вне тоннеля"))
+    }
 }
 
 /// Имя интерфейса, если путь наружу ведёт через чужой тоннель (чужой VPN режет QUIC); на Windows не проверяется.
@@ -69,8 +92,13 @@ fn is_tunnel(name: &str) -> bool {
 
 /// Находит интерфейс, через который машина дойдёт до указанного адреса.
 #[cfg(windows)]
-#[allow(unsafe_code, reason = "запрос таблицы маршрутизации через IP Helper")]
 pub fn route_to(destination: IpAddr) -> PlatformResult<DefaultRoute> {
+    route_on(destination, 0)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code, reason = "запрос таблицы маршрутизации через IP Helper")]
+pub(crate) fn route_on(destination: IpAddr, interface: u32) -> PlatformResult<DefaultRoute> {
     use windows::Win32::Foundation::NO_ERROR;
     use windows::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};
     use windows::Win32::Networking::WinSock::SOCKADDR_INET;
@@ -85,11 +113,11 @@ pub fn route_to(destination: IpAddr) -> PlatformResult<DefaultRoute> {
     let mut row = MIB_IPFORWARD_ROW2::default();
     let mut source = SOCKADDR_INET::default();
 
-    // SAFETY: все указатели ведут на локальные структуры; интерфейс не задан — выбирает система.
+    // SAFETY: все указатели ведут на локальные структуры. Ноль оставляет выбор системе.
     let code = unsafe {
         GetBestRoute2(
             None,
-            0,
+            interface,
             None,
             std::ptr::from_ref(&target),
             0,
@@ -207,8 +235,6 @@ mod tests {
 
     #[test]
     fn probe_address_is_documentation_only() {
-        let probe: IpAddr = "192.0.2.1".parse().expect("адрес");
-        assert!(!probe.is_loopback());
-        assert!(!probe.is_unspecified());
+        assert!(matches!(PROBE, IpAddr::V4(ip) if ip.is_documentation()));
     }
 }

@@ -1,5 +1,6 @@
 //! macOS: таблица маршрутизации через `PF_ROUTE`.
 
+pub(crate) mod outside;
 mod pfroute;
 
 use std::net::IpAddr;

@@ -50,7 +50,7 @@ pub fn decide(error: &ProtocolError, attempt: u32) -> Decision {
 
     Decision::Retry {
         delay: backoff(attempt, MIN_DELAY, MAX_DELAY),
-        attempt: attempt + 1,
+        attempt: attempt.saturating_add(1),
     }
 }
 
@@ -122,10 +122,12 @@ mod tests {
     #[test]
     fn huge_attempt_number_does_not_overflow() {
         let error = ProtocolError::Connect("нет сети".to_owned());
-        let Decision::Retry { delay, attempt } = decide(&error, u32::MAX - 1) else {
-            panic!("обязано повторяться");
-        };
-        assert_eq!(delay, MAX_DELAY);
-        assert_eq!(attempt, u32::MAX);
+        for count in [u32::MAX - 1, u32::MAX] {
+            let Decision::Retry { delay, attempt } = decide(&error, count) else {
+                panic!("обязано повторяться");
+            };
+            assert_eq!(delay, MAX_DELAY);
+            assert_eq!(attempt, u32::MAX);
+        }
     }
 }

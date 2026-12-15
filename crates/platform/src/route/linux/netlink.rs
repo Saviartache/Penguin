@@ -125,7 +125,8 @@ fn bytes_of<T: Copy>(value: &T) -> &[u8] {
 pub(super) fn talk(message: Message) -> PlatformResult<Vec<u8>> {
     use std::os::fd::AsRawFd;
 
-    use nix::sys::socket::{AddressFamily, MsgFlags, SockFlag, SockType};
+    use nix::sys::socket::{AddressFamily, MsgFlags, SockFlag, SockType, setsockopt, sockopt};
+    use nix::sys::time::TimeVal;
 
     // Протокол `None` (0) — `NETLINK_ROUTE`.
     let socket = nix::sys::socket::socket(
@@ -135,6 +136,9 @@ pub(super) fn talk(message: Message) -> PlatformResult<Vec<u8>> {
         None,
     )
     .map_err(|err| PlatformError::Route(format!("сокет netlink: {err}")))?;
+    let limit = TimeVal::new(1, 0);
+    setsockopt(&socket, sockopt::ReceiveTimeout, &limit).map_err(std::io::Error::from)?;
+    setsockopt(&socket, sockopt::SendTimeout, &limit).map_err(std::io::Error::from)?;
 
     #[allow(
         clippy::cast_possible_truncation,

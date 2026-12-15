@@ -30,12 +30,16 @@ use crate::tunnel::TunnelSession;
 
 mod connectivity;
 pub(crate) mod health;
+mod network;
+#[cfg(test)]
+mod reconnect_tests;
 mod reload;
 mod rotation;
 #[cfg(test)]
 #[cfg(feature = "vless")]
 mod rotation_tests;
 
+pub use network::NetworkMonitor;
 pub use reload::PreparedReload;
 
 /// Шаг между замерами скорости (шаг графика в окне).
@@ -279,7 +283,7 @@ impl Engine {
             if crate::i2pd::needs_i2pd(profile) {
                 crate::i2pd::warm_up(outbound.as_ref(), &self.events).await;
             }
-            Ok(outbound)
+            Ok((outbound, interface))
         };
         let connected = tokio::select! {
             biased;
@@ -298,8 +302,8 @@ impl Engine {
         if !matches!(connected, Some(Ok(_))) {
             self.i2pd.stop().await;
         }
-        let outbound = match connected {
-            Some(Ok(outbound)) => outbound,
+        let (outbound, interface) = match connected {
+            Some(Ok(connected)) => connected,
             None => {
                 self.dialer.protect_with(0);
                 self.state.disconnected();
@@ -323,7 +327,14 @@ impl Engine {
 
         match started {
             Ok(started) => {
-                self.watch_subscription(profile, started.recovery(), cancel.clone());
+                // За время рукопожатия и запуска адаптера сеть могла смениться.
+                if let Some(current) = started.uplink.interface()
+                    && current != interface
+                {
+                    self.dialer.protect_with(current);
+                    started.recovery().network_restored.notify_one();
+                }
+                self.watch_session(profile, started.recovery(), cancel.clone());
                 *session = Some(started);
                 self.state.connected(profile_id);
                 self.spawn_metrics_ticker(cancel);

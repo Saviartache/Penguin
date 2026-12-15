@@ -25,11 +25,14 @@ use tokio_util::sync::CancellationToken;
 use crate::error::{EngineError, EngineResult};
 use crate::pipeline::Pipeline;
 
+mod uplink;
+
 /// Поднятый тоннель.
 pub struct TunnelSession {
     cancel: CancellationToken,
     pipeline: Arc<Pipeline>,
     routes: RouteGuard,
+    pub(crate) uplink: uplink::Uplink,
     kill_switch: KillSwitch,
     dns_settings: DnsOverrideHandle,
     /// Локальные прокси и насосы стека.
@@ -64,6 +67,7 @@ impl TunnelSession {
             cancel: cancel.clone(),
             pipeline: Arc::clone(&pipeline),
             routes: RouteGuard::new(),
+            uplink: uplink::Uplink::default(),
             kill_switch: KillSwitch::new(),
             dns_settings: DnsOverrideHandle::new(),
             inbounds: Vec::new(),
@@ -83,6 +87,9 @@ impl TunnelSession {
         if !cfg!(test) && penguin_platform::is_elevated() {
             session.start_tunnel(config, &outbound).await?;
         } else {
+            session
+                .uplink
+                .start(None, Vec::new(), penguin_platform::default_route().ok())?;
             tracing::warn!(
                 "нет прав администратора — тоннель не поднимается, работает только прокси"
             );
@@ -169,11 +176,10 @@ impl TunnelSession {
                          завершится — выключите другой VPN-клиент"
                     );
                 }
-                self.routes.pin_outside(&servers, outside)?;
-                self.routes.keep_outside_default(outside)?;
             }
             None => tracing::warn!("путь наружу неизвестен — трафик до сервера уйдёт в тоннель"),
         }
+        self.uplink.start(Some(index), servers.clone(), outside)?;
 
         // Две половины вместо `0.0.0.0/0`: префикс длиннее.
         if config.network.capture_default_route {
@@ -250,6 +256,10 @@ impl TunnelSession {
             "настройки DNS",
         );
         note(self.routes.restore().map_err(Into::into), "маршруты");
+        note(
+            self.uplink.routes.restore().map_err(Into::into),
+            "маршруты до сервера",
+        );
         self.cancel.cancel();
         if let Some(task) = self.stack.take() {
             let result = finish(task)

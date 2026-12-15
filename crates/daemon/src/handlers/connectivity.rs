@@ -4,19 +4,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use penguin_engine::Engine;
+use penguin_engine::engine::NetworkMonitor;
 use penguin_ipc::schema::Event;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
-
-const REGULAR: Duration = Duration::from_secs(10);
-const RETRY: Duration = Duration::from_secs(3);
 
 pub(super) async fn monitor(
     engine: Arc<Engine>,
     events: broadcast::Sender<Event>,
     cancel: CancellationToken,
 ) {
-    let mut misses = 0;
+    let mut network = NetworkMonitor::default();
     let mut delay = Duration::ZERO;
     loop {
         tokio::select! {
@@ -24,20 +22,15 @@ pub(super) async fn monitor(
             () = cancel.cancelled() => return,
             () = tokio::time::sleep(delay) => {}
         }
-        if events.receiver_count() == 0 {
-            misses = 0;
-            delay = RETRY;
-            continue;
-        }
+        let subscribed = events.receiver_count() > 0;
+        let was_offline = network.offline();
         let started = Instant::now();
-        let reachable = tokio::select! {
+        let report = tokio::select! {
             biased;
             () = cancel.cancelled() => return,
-            result = engine.internet_reachable() => result,
+            result = network.check(&engine, subscribed) => result,
         };
-        let was_offline = misses >= 2;
-        let report = observe(&mut misses, reachable);
-        delay = if misses == 0 { REGULAR } else { RETRY };
+        delay = network.delay(subscribed);
         if let Some(offline) = report {
             if was_offline != offline {
                 tracing::info!(
@@ -54,43 +47,9 @@ pub(super) async fn monitor(
     }
 }
 
-fn observe(misses: &mut u8, reachable: Option<bool>) -> Option<bool> {
-    match reachable {
-        Some(true) => {
-            *misses = 0;
-            Some(false)
-        }
-        Some(false) => {
-            *misses = (*misses + 1).min(2);
-            (*misses == 2).then_some(true)
-        }
-        None => {
-            if *misses == 1 {
-                *misses = 0;
-            }
-            None
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_consecutive_failures_count_and_recovery_is_immediate() {
-        let mut misses = 0;
-        assert_eq!(observe(&mut misses, Some(false)), None);
-        assert_eq!(observe(&mut misses, None), None);
-        assert_eq!(observe(&mut misses, Some(false)), None);
-        assert_eq!(observe(&mut misses, Some(true)), Some(false));
-        assert_eq!(observe(&mut misses, Some(false)), None);
-        assert_eq!(observe(&mut misses, Some(false)), Some(true));
-        assert_eq!(observe(&mut misses, None), None);
-        assert_eq!(observe(&mut misses, Some(false)), Some(true));
-        assert_eq!(observe(&mut misses, Some(true)), Some(false));
-        assert_eq!(observe(&mut misses, Some(false)), None);
-    }
 
     #[tokio::test]
     async fn cancellation_stops_the_monitor_without_a_subscriber() {

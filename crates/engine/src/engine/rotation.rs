@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use penguin_config::RootConfig;
@@ -21,12 +22,13 @@ use crate::outbounds::OutboundPool;
 use crate::pipeline::live::LiveFlows;
 use crate::pipeline::recovery::Recovery;
 
+mod reconnect;
+
 const REPLACE_TIMEOUT: Duration = Duration::from_secs(25);
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Session {
     profile: ProfileId,
-    group: String,
+    group: Option<String>,
     pool: Arc<OutboundPool>,
     flows: Arc<LiveFlows>,
     events: EventBus,
@@ -35,18 +37,21 @@ struct Session {
 }
 
 impl Engine {
-    pub(super) fn watch_subscription(
+    pub(super) fn watch_session(
         &self,
         profile: &Profile,
         recovery: &Arc<Recovery>,
         cancel: CancellationToken,
     ) {
-        let Some(group) = profile.subscription.clone() else {
+        if profile.outbound.protocol == OutboundId::DIRECT {
             return;
-        };
+        }
+        recovery
+            .watched
+            .get_or_init(|| (profile.id.clone().into(), cancel.clone()));
         let session = Session {
             profile: profile.id.clone(),
-            group,
+            group: profile.subscription.clone(),
             pool: Arc::clone(&self.outbounds),
             flows: Arc::clone(&self.flows),
             counters: self.metrics.outbound(&profile.id.clone().into()),
@@ -81,19 +86,21 @@ impl Engine {
 
 impl Session {
     async fn run(self, mut changes: watch::Receiver<Arc<RootConfig>>, cancel: CancellationToken) {
-        let mut health = Health::default();
+        let mut monitor = reconnect::Monitor::default();
         let mut updated = None;
         let mut failures = 0_u32;
         loop {
             let config = Arc::clone(&changes.borrow_and_update());
             let profile = config
                 .profile(&self.profile)
-                .filter(|p| p.subscription.as_ref() == Some(&self.group));
-            let policy = config.subscriptions.get(&self.group);
+                .filter(|p| p.is_managed() && p.subscription == self.group);
+            let policy = self
+                .group
+                .as_ref()
+                .and_then(|id| config.subscriptions.get(id));
             let auto = policy.is_some_and(|p| p.auto_update) && profile.is_some();
             if !auto {
                 self.recovery.set_stalled(false);
-                health = Health::default();
             }
             let mut retry = false;
             if let Some(profile) = profile {
@@ -115,8 +122,8 @@ impl Session {
                         updated = stamp;
                         failures = 0;
                         if let Some(old) = old {
-                            self.installed(old, started).await;
-                            health = Health::default();
+                            self.installed(old, started, true);
+                            monitor = reconnect::Monitor::default();
                         }
                     }
                     failure => {
@@ -140,36 +147,37 @@ impl Session {
                         break;
                     }
                     () = sleep(Duration::from_secs(5 * u64::from(failures))), if retry => break,
-                    () = self.check(&mut health), if auto && !retry => {}
+                    () = self.maintain(&mut monitor, auto) => {}
                 }
             }
         }
     }
 
-    async fn installed(&self, old: Arc<dyn Outbound>, started: Instant) {
+    fn installed(&self, old: Arc<dyn Outbound>, started: Instant, rotation: bool) {
         let outbound = old.id();
         let revoked = self.flows.revoke_tunnel(&old);
+        self.recovery.refresh_routes.store(false, Ordering::Release);
+        self.recovery.replaced.notify_waiters();
         self.recovery.set_stalled(false);
         self.events.emit(Event::ProfileChanged { outbound });
-        self.events.emit(Event::log(
-            LogLevel::Info,
-            "новые параметры подписки применены к тоннелю",
-        ));
+        let (stage, message) = if rotation {
+            (
+                "subscription_rotate",
+                "новые параметры подписки применены к тоннелю",
+            )
+        } else {
+            ("reconnect", "соединение с сервером восстановлено")
+        };
+        self.events.emit(Event::log(LogLevel::Info, message));
         tracing::info!(
-            stage = "subscription_rotate",
+            stage,
             success = true,
             count = revoked,
             elapsed_ms = started.elapsed().as_millis() as u64,
             code = "ok",
-            "направление подписки заменено"
+            "направление заменено"
         );
-        if !matches!(timeout(CLOSE_TIMEOUT, old.close()).await, Ok(Ok(()))) {
-            tracing::warn!(
-                stage = "subscription_rotate",
-                code = "close",
-                "ошибка закрытия прежнего направления"
-            );
-        }
+        crate::outbounds::retire(old);
     }
 
     fn failed(&self, started: Instant, attempt: u32) {
@@ -189,15 +197,7 @@ impl Session {
         }
     }
 
-    async fn check(&self, health: &mut Health) {
-        sleep(health.delay()).await;
-        let downloaded = || self.counters.snapshot().downloaded;
-        let Some(outbound) = self.pool.get(&OutboundId::from(self.profile.clone())) else {
-            return;
-        };
-        let started = Instant::now();
-        let answered = health.check(downloaded(), outbound.as_ref()).await;
-        let stalled = health.observe(downloaded(), answered);
+    fn subscription_status(&self, started: Instant, stalled: bool) {
         if self.recovery.stalled() != stalled {
             let (level, message, code) = if stalled {
                 (LogLevel::Warning, "тоннель подписки не отвечает", "timeout")
