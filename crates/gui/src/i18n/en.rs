@@ -223,7 +223,6 @@ pub static STRINGS: Strings = Strings {
         "NO MATCH — GLOBAL MODE",
         "CLICK",
         "2×CLICK",
-        "DRAG",
         "RIGHT CLICK",
     ],
     probe_rule: "Test",

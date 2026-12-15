@@ -261,7 +261,7 @@ fn rule_hint_is_compact_and_uppercase_in_both_languages() {
         let narrow = Labels::measure(view(), 300.0);
         for (symbol, label) in [
             (uikit::font::glyph::PENCIL, hints[3]),
-            (uikit::font::glyph::TRASH, hints[5]),
+            (uikit::font::glyph::TRASH, hints[4]),
         ] {
             let icon = narrow.get(&symbol.to_string());
             let text = narrow.get(label);

@@ -449,8 +449,8 @@ pub struct Strings {
     pub action: &'static str,
     /// Правило выключено — меткой в строке.
     pub rule_off: &'static str,
-    /// Приоритет, общий режим, переключение, правка, перетаскивание и удаление.
-    pub rule_hints: [&'static str; 6],
+    /// Приоритет, общий режим, переключение, правка и удаление.
+    pub rule_hints: [&'static str; 5],
     /// Проверить правило — кнопкой над таблицей.
     pub probe_rule: &'static str,
     /// Проверка правил.

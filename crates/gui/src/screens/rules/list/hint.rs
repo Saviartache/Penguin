@@ -16,14 +16,13 @@ const TOGGLE: char = '\u{f205}';
 
 pub(in crate::screens) fn rule_hint(
     palette: &Palette,
-    labels: [&'static str; 6],
+    labels: [&'static str; 5],
 ) -> Element<'static, Message> {
     let icons = [
         glyph::ARROW_UP,
         glyph::ARROW_RIGHT,
         TOGGLE,
         glyph::PENCIL,
-        glyph::SORT,
         glyph::TRASH,
     ];
     let mark = ink::level(palette, ink::SECONDARY);
