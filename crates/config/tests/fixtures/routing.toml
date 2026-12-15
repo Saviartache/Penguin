@@ -1,0 +1,64 @@
+version = 3
+active_profile = "home"
+
+[app]
+autostart = false
+autoconnect = false
+language = "ru"
+
+[network]
+kill_switch = true
+allow_lan = true
+
+[network.dpi]
+enabled = false
+direct_only = false
+strategy = "multisplit"
+http_case = "preserve"
+split_pos = ["midsld"]
+delay_ms = 0
+ttl = 3
+
+[network.socks]
+listen = "127.0.0.1:1080"
+
+[[profiles]]
+id = "home"
+name = "Домашний"
+
+[profiles.outbound]
+protocol = "hysteria2"
+server = "example.com:443"
+
+[profiles.outbound.bandwidth]
+up = "50 mbps"
+down = "200 mbps"
+
+[routing]
+mode = "tunnel"
+
+[[routing.rules]]
+id = "lan"
+name = "Локальная сеть"
+priority = -100
+action = "direct"
+when = { dest_ip = ["10.0.0.0/8", "192.168.0.0/16", "127.0.0.0/8"] }
+
+[[routing.rules]]
+id = "steam-content"
+name = "Патчи Steam"
+priority = -10
+action = "tunnel"
+when.all = [
+  { process_name = ["steam.exe"] },
+  { domain_suffix = ["steamcontent.com"] },
+]
+
+[[routing.rules]]
+id = "games"
+name = "Игры"
+action = "direct"
+when.any = [
+  { process_path_glob = ["C:/Games/**/*.exe"] },
+  { process_name = ["steam.exe", "cs2.exe"] },
+]

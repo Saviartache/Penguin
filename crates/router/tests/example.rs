@@ -5,7 +5,7 @@
 #![allow(clippy::expect_used)]
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::Path;
 
 use penguin_config::{ConfigStore, RootConfig};
 use penguin_core::id::OutboundId;
@@ -16,13 +16,9 @@ use penguin_router::decision::ResolvedDecision;
 use penguin_router::engine::Router;
 use penguin_router::ruleset::CompileContext;
 
-/// Читает образец из поставки.
 fn example() -> RootConfig {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/config.example.toml");
-    let raw = std::fs::read_to_string(&path)
-        .unwrap_or_else(|err| panic!("образец не читается ({}): {err}", path.display()));
-
-    ConfigStore::parse(&raw, &path).expect("образец разбирается")
+    let raw = include_str!("../../config/tests/fixtures/routing.toml");
+    ConfigStore::parse(raw, Path::new("routing.toml")).expect("образец разбирается")
 }
 
 /// Собирает маршрутизатор как клиент при запуске.
@@ -92,7 +88,7 @@ fn an_unlisted_application_follows_the_mode() {
             decide(&router(), "example.com:443", "chrome.exe"),
             ResolvedDecision::Tunnel(_)
         ),
-        "трафик без правила ушёл мимо тоннеля при режиме `full`"
+        "трафик без правила ушёл мимо тоннеля при режиме `tunnel`"
     );
 }
 

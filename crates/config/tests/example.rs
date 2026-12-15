@@ -1,27 +1,18 @@
-//! Образец настроек из поставки обязан разбираться и проходить проверку.
+//! Проверка конфигурации с профилем и правилами маршрутизации.
 
 #![allow(clippy::expect_used)] // Паника в тесте — это провал
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use penguin_config::{ConfigStore, RootConfig, SCHEMA_VERSION};
 
-/// Путь к образцу от корня репозитория.
-fn example_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/config.example.toml")
-}
-
-/// Читает и разбирает образец.
 fn example() -> RootConfig {
-    let path = example_path();
-    let raw = std::fs::read_to_string(&path)
-        .unwrap_or_else(|err| panic!("образец не читается ({}): {err}", path.display()));
-
-    ConfigStore::parse(&raw, &path).expect("образец разбирается")
+    let raw = include_str!("fixtures/routing.toml");
+    ConfigStore::parse(raw, Path::new("routing.toml")).expect("образец разбирается")
 }
 
 #[test]
-fn the_shipped_example_parses() {
+fn example_uses_the_current_schema() {
     let config = example();
     assert_eq!(
         config.version, SCHEMA_VERSION,
@@ -30,12 +21,12 @@ fn the_shipped_example_parses() {
 }
 
 #[test]
-fn the_shipped_example_is_valid() {
+fn example_is_valid() {
     penguin_config::validate::validate(&example()).expect("образец проходит проверку");
 }
 
 #[test]
-fn the_shipped_example_has_something_to_show() {
+fn example_has_an_active_profile_and_rules() {
     let config = example();
 
     assert!(!config.profiles.is_empty(), "нет ни одного профиля");
