@@ -3662,14 +3662,13 @@ dependencies = [
 name = "penguin-gui"
 version = "1.1.28"
 dependencies = [
- "iced",
  "ipnet",
  "penguin-config",
  "penguin-core",
  "penguin-ipc",
  "penguin-platform",
  "penguin-update",
- "rust-ui-kit",
+ "rust-ui-desktop",
  "serde_json",
  "tokio",
  "tracing",
@@ -4858,6 +4857,14 @@ dependencies = [
  "spki",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "rust-ui-desktop"
+version = "0.39.0"
+dependencies = [
+ "iced",
+ "rust-ui-kit",
 ]
 
 [[package]]

@@ -1,100 +1,15 @@
-use iced::advanced::graphics::text::font_system;
-use iced::advanced::renderer::Headless;
-use iced::advanced::widget::{Id, Operation, Tree};
-use iced::advanced::{Layout, Shell, clipboard, layout, mouse};
-use iced::{Element, Pixels, Rectangle, Renderer, Size};
 use penguin_config::schema::outbound::RawOutbound;
 use penguin_config::schema::profile::Profile;
 use penguin_config::schema::rule::{Condition, Leaf, RuleAction};
 use penguin_config::schema::{SubscriptionRouting, SubscriptionRule};
 use penguin_core::state::TunnelState;
 use serde_json::json;
+use uikit::widgets::terminal::{GLYPH, PANEL_PADDING, ROW_PADDING};
 
 use crate::app::{App, COMPACT, Message, State};
 use crate::screens::{compact, rules, servers, settings};
 
-#[derive(Default)]
-struct Labels(Vec<(String, Rectangle)>);
-
-impl Operation for Labels {
-    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
-        visit(self);
-    }
-
-    fn text(&mut self, _: Option<&Id>, bounds: Rectangle, value: &str) {
-        self.0.push((value.to_owned(), bounds));
-    }
-}
-
-impl Labels {
-    fn measure(view: Element<'_, Message>, width: f32) -> Self {
-        Self::inspect(view, width, None).0
-    }
-
-    fn click(view: Element<'_, Message>, width: f32, label: &str) -> Message {
-        let (_, mut messages) = Self::inspect(view, width, Some(label));
-        assert_eq!(messages.len(), 1, "{label}");
-        messages.remove(0)
-    }
-
-    fn inspect(
-        mut view: Element<'_, Message>,
-        width: f32,
-        click: Option<&str>,
-    ) -> (Self, Vec<Message>) {
-        font_system()
-            .write()
-            .unwrap()
-            .load_font(uikit::font::NERD_FONT_BYTES.into());
-        let renderer = iced::futures::executor::block_on(<Renderer as Headless>::new(
-            crate::ui::FONT,
-            Pixels(16.0),
-            Some("tiny-skia"),
-        ))
-        .unwrap();
-        let mut tree = Tree::new(&view);
-        let limits = layout::Limits::new(Size::ZERO, Size::new(width, 480.0));
-        let node = view.as_widget_mut().layout(&mut tree, &renderer, &limits);
-        let mut labels = Self::default();
-        view.as_widget_mut()
-            .operate(&mut tree, Layout::new(&node), &renderer, &mut labels);
-        let mut messages = Vec::new();
-        if let Some(label) = click {
-            let cursor = mouse::Cursor::Available(labels.get(label).center());
-            for event in [
-                mouse::Event::ButtonPressed(mouse::Button::Left),
-                mouse::Event::ButtonReleased(mouse::Button::Left),
-            ] {
-                view.as_widget_mut().update(
-                    &mut tree,
-                    &iced::Event::Mouse(event),
-                    Layout::new(&node),
-                    cursor,
-                    &renderer,
-                    &mut clipboard::Null,
-                    &mut Shell::new(&mut messages),
-                    &node.bounds(),
-                );
-            }
-        }
-        (labels, messages)
-    }
-
-    fn get(&self, label: &str) -> Rectangle {
-        self.0
-            .iter()
-            .find(|(s, _)| s == label)
-            .unwrap_or_else(|| panic!("нет подписи {label}"))
-            .1
-    }
-
-    fn column(&self, header: &str, values: &[&str]) {
-        let left = self.get(header).x;
-        for value in values {
-            assert!((self.get(value).x - left).abs() < 0.01, "{value}");
-        }
-    }
-}
+type Labels = uikit::testing::Labels<480>;
 
 fn sample() -> State {
     let mut state = State::default();
@@ -278,10 +193,7 @@ fn settings_values_fit_the_current_text_and_share_the_right_edge() {
     state.config.network.dpi.strategy = penguin_core::dpi::DpiStrategy::Disorder;
     for width in [328.0, 600.0, 848.0] {
         let labels = Labels::measure(settings::view(&state), width);
-        let right = width
-            - super::PANEL_PADDING
-            - uikit::scrollbar::SAFE_PADDING
-            - super::ROW_PADDING.right;
+        let right = width - PANEL_PADDING - uikit::scrollbar::SAFE_PADDING - ROW_PADDING.right;
         for value in [
             "[ ВКЛ ]",
             "[ ВЫКЛ ]",
@@ -295,7 +207,7 @@ fn settings_values_fit_the_current_text_and_share_the_right_edge() {
         ] {
             let bounds = labels.get(value);
             assert!((bounds.x + bounds.width - right).abs() < 0.01, "{value}");
-            assert_eq!(bounds.height, super::GLYPH);
+            assert_eq!(bounds.height, GLYPH);
         }
         assert!(labels.get("[ ВКЛ ]").width < labels.get("[ ВЫКЛ ]").width);
         assert!(labels.get("[ 0 ]").width < labels.get("[ ВКЛ ]").width);
@@ -313,7 +225,7 @@ fn a_long_setting_label_wraps_without_squeezing_the_value() {
     let wide = Labels::measure(settings::view(&state), 848.0);
     let value = "[ 2,sld+2,midsld+2,endhost-3 ]";
     let label = narrow.get(crate::i18n::s().dpi_split);
-    assert!(label.height > super::GLYPH);
+    assert!(label.height > GLYPH);
     assert!(label.x + label.width < narrow.get(value).x);
     assert_eq!(narrow.get(value).width, wide.get(value).width);
 }

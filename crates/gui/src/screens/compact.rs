@@ -1,35 +1,38 @@
 //! Окно в покое: консоль и одна кнопка.
 //!
-//! Консоль рисует [`crate::console`]; здесь её строки: конфигурация,
+//! Консоль рисует [`uikit::widgets::console`]; здесь её строки: конфигурация,
 //! заголовок трафика и две скорости с историей текущего подключения.
 
+mod history;
 pub mod menu;
 
 use std::time::Instant;
 
-use iced::widget::text;
-use iced::{Color, Element, color};
 use penguin_config::schema::profile::Profile;
 use penguin_core::id::ProfileId;
 use penguin_core::state::TunnelState;
 use penguin_core::stats::format_bytes;
-use uikit::ThemeType;
+use uikit::Element;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
+use uikit::tokens::graph::band_colors;
 use uikit::tokens::type_scale;
-use uikit::widgets::Button;
+use uikit::widget::text;
+use uikit::widgets::console::{self, Choice, Picker, Reveal};
+use uikit::widgets::{Button, Flag};
 
+use self::history::History;
 use crate::app::message::{HomeMessage, Message};
-use crate::app::state::State;
-use crate::console::{self, Choice, History, Line, Picker, Reveal, Trace};
-use crate::flags::Flag;
+use crate::app::state::{GRAPH_POINTS, State};
 use crate::screens::servers::display_name;
 use crate::screens::tunnel::{describe_button, describe_service_button};
+
+type Trace<'a> = uikit::widgets::Trace<History<'a>, GRAPH_POINTS>;
+type Line<'a> = console::Line<Trace<'a>>;
 
 /// Высота кнопки: единственное действие окна не должно быть легко промахнуть.
 const BUTTON_HEIGHT: f32 = 40.0;
 
-/// Значение, которого нет: дефис, а не тире (см. правило про глифы в [`crate::console`]).
-const NONE: &str = "-";
+const NONE: &str = uikit::widgets::terminal::DASH;
 
 /// Собирает компактный экран.
 pub fn view(state: &State) -> Element<'_, Message> {
@@ -43,13 +46,13 @@ pub fn view(state: &State) -> Element<'_, Message> {
     Flex::col()
         .w(Size::FILL)
         .h(Size::FILL)
-        .push(console::console(
+        .push(console::view(
             &state.palette,
             &lines(state, Instant::now()),
             reveal(state),
             (!state.connection.locks_profile()).then_some(&picker),
         ))
-        .push_auto(button(state))
+        .push_auto(connection_action(state))
         .gap(gap::SM)
         .build()
 }
@@ -75,17 +78,6 @@ fn lines(state: &State, now: Instant) -> Vec<Line<'_>> {
         Some(Trace::new(up, outgoing)),
     ));
     lines
-}
-
-/// Цвета кривых. Средний тон пары совпадает с акцентом темы.
-fn band_colors(theme: ThemeType) -> [Color; 2] {
-    match theme {
-        ThemeType::LightBlue => [color!(0x10155c), color!(0x005359)],
-        ThemeType::LightGreen => [color!(0x002239), color!(0x2e541f)],
-        ThemeType::LightOrange => [color!(0x4a001c), color!(0x654500)],
-        ThemeType::LightPurple => [color!(0x001860), color!(0x792d76)],
-        ThemeType::Dark => [color!(0xb394ff), color!(0xd1f2ff)],
-    }
 }
 
 fn reveal(state: &State) -> Reveal {
@@ -161,7 +153,11 @@ fn choices(state: &State, top: f32) -> Vec<Line<'static>> {
 
 /// Флаг страны сервера профиля, если она известна.
 fn flag(state: &State, profile: &Profile) -> Option<Flag> {
-    state.servers.countries.flag(profile)
+    state
+        .servers
+        .countries
+        .flag(profile)
+        .map(crate::flags::Flag::icon)
 }
 
 /// Последняя задержка профиля или дефис.
@@ -183,7 +179,7 @@ fn pair(label: &str, value: String) -> Line<'static> {
     Line::Pair(label.to_uppercase(), value, None)
 }
 
-fn button(state: &State) -> Element<'_, Message> {
+fn connection_action(state: &State) -> Element<'_, Message> {
     let connection = &state.connection;
     let (label, variant) = if connection.online {
         describe_button(&connection.tunnel)
@@ -217,7 +213,6 @@ fn rate(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use iced::Length;
     use penguin_config::schema::outbound::RawOutbound;
     use penguin_config::schema::profile::Profile;
     use penguin_config::schema::routing::TunnelMode;
@@ -225,6 +220,7 @@ mod tests {
     use penguin_core::id::ProfileId;
     use penguin_core::state::TunnelState;
     use serde_json::json;
+    use uikit::{Color, Length, ThemeType};
 
     use super::*;
 
@@ -499,46 +495,6 @@ mod tests {
             [0.25, 0.5],
             "скорость упала вчетверо от пика"
         );
-    }
-
-    #[test]
-    fn equal_mix_of_bands_has_the_theme_accent_hue() {
-        // Сравниваем тон без влияния яркости и насыщенности.
-        fn hue(color: Color) -> [f32; 3] {
-            let min = color.r.min(color.g).min(color.b);
-            let range = color.r.max(color.g).max(color.b) - min;
-            [color.r, color.g, color.b].map(|channel| (channel - min) / range)
-        }
-
-        for &theme in ThemeType::ALL {
-            let [incoming, outgoing] = band_colors(theme);
-            let mixed = hue(uikit::color::mix(incoming, outgoing, 0.5));
-            let accent = hue(theme.to_iced_theme().palette().primary);
-            for (a, b) in mixed.into_iter().zip(accent) {
-                assert!((a - b).abs() < 0.02, "{theme:?}: {mixed:?} / {accent:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn both_traces_keep_high_contrast_on_every_console() {
-        for &theme in ThemeType::ALL {
-            let (background, _) = uikit::container::log_terminal_tones(theme == ThemeType::Dark);
-            for color in band_colors(theme) {
-                assert_eq!(color.a, 1.0);
-                let contrast = uikit::color::contrast_ratio(color, background);
-                assert!(contrast >= 7.0, "{theme:?}: {contrast:.2}");
-            }
-        }
-    }
-
-    #[test]
-    fn incoming_and_outgoing_have_distinct_lightness_in_every_theme() {
-        for &theme in ThemeType::ALL {
-            let [incoming, outgoing] = band_colors(theme);
-            let contrast = uikit::color::contrast_ratio(incoming, outgoing);
-            assert!(contrast >= 1.8, "{theme:?}: {contrast:.2}");
-        }
     }
 
     #[test]

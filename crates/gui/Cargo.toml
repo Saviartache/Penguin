@@ -19,21 +19,15 @@ penguin-ipc.workspace = true
 penguin-platform.workspace = true
 # Только типы и расписание: в сеть окно не ходит, это делает `penguin update`.
 penguin-update.workspace = true
-# Пакет `rust-ui-kit`, библиотека `uikit`. `tray` на Linux требует libgtk-3-dev.
-uikit = { workspace = true, features = ["tray"] }
-# Без `tiny-skia`: в графе он оставляет прошлый кадр прямоугольниками. `crisp` и
-# `web-colors` меняют рендер, `image` нужна `window::icon::from_file_data`,
-# `tokio` — исполнитель (на пуле `tokio::time` паникует). `advanced` и
-# `thread-pool` приносит кит.
-iced = { workspace = true, features = [
-    "wgpu",
+# На Linux `tray` требует libgtk-3-dev. График в приложении рисуется через WGPU.
+uikit = { workspace = true, features = [
+    "tray",
     "canvas",
     "crisp",
     "web-colors",
     "x11",
     "wayland",
     "tokio",
-    "image",
 ] }
 # `process` и `io-util` — развёртывание сервера: поток строк из `penguin deploy`.
 tokio = { workspace = true, features = [
@@ -51,4 +45,4 @@ ipnet.workspace = true
 
 [dev-dependencies]
 # Раскладка настоящих виджетов без окна и графического адаптера.
-iced = { workspace = true, features = ["tiny-skia"] }
+uikit = { workspace = true, features = ["tiny-skia"] }

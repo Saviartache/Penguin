@@ -6,11 +6,11 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-use iced::Task;
 use penguin_config::schema::app::{Language, LogLevel};
 use penguin_config::schema::dns::DnsMode;
 use penguin_config::schema::network::InboundConfig;
 use penguin_core::dpi::{DpiStrategy, HttpCase};
+use uikit::Task;
 
 use crate::app::App;
 use crate::app::message::{Message, SettingsMessage};

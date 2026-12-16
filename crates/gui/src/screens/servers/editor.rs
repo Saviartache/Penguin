@@ -3,17 +3,16 @@
 //! Поля приносит описание протокола ([`crate::forms::protocol`]). Поле ссылки
 //! есть только у протоколов со ссылками. Подсказки стоят внутри поля, не под ним.
 
-use iced::Element;
-use iced::keyboard::{Modifiers, key::Named};
+use uikit::Element;
+use uikit::keyboard::{Modifiers, key::Named};
 use uikit::layout::{Flex, gap};
 use uikit::tokens::type_scale;
-use uikit::widgets::{Checkbox, Modal, Select, TextInput};
+use uikit::widgets::{Checkbox, Modal, Select, TextInput, controls as ui};
 
 use crate::app::message::{DeployMessage, Message, ServersMessage};
 use crate::app::state::State;
 use crate::forms::protocol::FieldSpec;
 use crate::forms::server::Draft;
-use crate::ui;
 
 /// Ширина окна: подпись и поле в одной строке.
 const WIDTH: f32 = 620.0;

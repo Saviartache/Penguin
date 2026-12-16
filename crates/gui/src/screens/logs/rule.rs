@@ -5,20 +5,18 @@
 //! Группа стоит перед «куда»: у существующей группы действие своё и
 //! показано словом, выбирают его только новой.
 
-use iced::theme::Palette;
-use iced::widget::{Space, text};
-use iced::{Alignment, Element, Length};
 use uikit::layout::{Flex, gap};
+use uikit::text::short_path as shorten;
+use uikit::theme::Palette;
 use uikit::tokens::type_scale;
-use uikit::widgets::{ButtonVariant, Checkbox, Modal, Select};
+use uikit::widget::{Space, text};
+use uikit::widgets::{ButtonVariant, Checkbox, Modal, Select, controls as ui, terminal as table};
+use uikit::{Alignment, Element, Length};
 
 use crate::app::message::{LogsMessage, Message};
 use crate::app::state::State;
 use crate::forms::flow::{FlowRule, widths};
 use crate::forms::rule::Action;
-use crate::screens::rules::editor::shorten;
-use crate::screens::table;
-use crate::ui;
 
 /// Ширина окна — как у окна группы.
 const WIDTH: f32 = 620.0;
@@ -125,7 +123,7 @@ fn field<'a>(
     label: &'a str,
     body: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let label = iced::widget::container(ui::faint(palette, label, type_scale::MICRO))
+    let label = uikit::widget::container(ui::faint(palette, label, type_scale::MICRO))
         .width(Length::Fixed(LABEL_WIDTH));
     Flex::row()
         .push_auto(label)

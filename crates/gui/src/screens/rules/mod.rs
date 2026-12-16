@@ -8,7 +8,7 @@ pub mod mode;
 pub mod probe;
 pub mod values;
 
-use iced::Element;
+use uikit::Element;
 
 use crate::app::message::Message;
 use crate::app::state::State;

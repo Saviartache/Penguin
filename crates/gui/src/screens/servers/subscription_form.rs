@@ -1,38 +1,40 @@
 //! Настройки одного источника. Новый ключ вводится только при добавлении.
 
-use iced::widget::{Grid, text};
-use iced::{Element, Length};
 use penguin_config::schema::{SubscriptionSettings as Settings, SubscriptionSort as Sort};
+use uikit::Element;
 use uikit::layout::{Flex, gap};
-use uikit::tokens::type_scale;
-use uikit::widgets::{Checkbox, Select, TextInput};
+use uikit::widgets::form::fluid;
+use uikit::widgets::settings::field;
+use uikit::widgets::terminal::field_group;
+use uikit::widgets::{Checkbox, Select, TextInput, controls as ui};
 
 use crate::app::message::{Message, ServersMessage};
 use crate::app::state::State;
 use crate::forms::subscription::{Draft, Source};
-use crate::screens::table;
-use crate::ui;
 
 mod interval;
 mod user_agent;
 use interval::Interval;
 
+const COLUMN_MIN: f32 = 540.0;
+
 pub(super) fn form<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     let t = crate::i18n::s();
     let s = &draft.settings;
     let https = draft.source() == Source::Https;
-    let schedule = section(state, t.updates, schedule(s, https));
+    let palette = &state.palette;
+    let schedule = field_group(palette, t.updates, schedule(s, https));
     let middle = if https {
-        grid()
+        fluid(COLUMN_MIN)
             .push(schedule)
-            .push(section(state, t.subscription_device, device(s)))
+            .push(field_group(palette, t.subscription_device, device(s)))
             .into()
     } else {
         schedule
     };
-    let bottom = grid()
-        .push(section(state, t.startup, startup(s)))
-        .push(section(state, t.subscription_view, display(s)));
+    let bottom = fluid(COLUMN_MIN)
+        .push(field_group(palette, t.startup, startup(s)))
+        .push(field_group(palette, t.subscription_view, display(s)));
     let mut form = Flex::col()
         .gap(gap::XL)
         .push_auto(source(draft, false))
@@ -41,16 +43,9 @@ pub(super) fn form<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Messag
         let rules = toggle(s, t.subscription_use_rules, s.use_routing, |next, value| {
             next.use_routing = value;
         });
-        form = form.push_auto(section(state, t.subscription_routing, rules));
+        form = form.push_auto(field_group(palette, t.subscription_routing, rules));
     }
     form.push_auto(bottom).build()
-}
-
-fn grid<'a>() -> Grid<'a, Message> {
-    Grid::new()
-        .fluid(540)
-        .height(Length::Shrink)
-        .spacing(gap::XL)
 }
 
 pub(super) fn source(draft: &Draft, locked: bool) -> Element<'_, Message> {
@@ -69,27 +64,10 @@ pub(super) fn source(draft: &Draft, locked: bool) -> Element<'_, Message> {
         input =
             input.on_input(|value| Message::Servers(ServersMessage::SubscriptionKeyChanged(value)));
     }
-    grid().push(field(t.link, input)).push(name).into()
-}
-
-fn field<'a>(label: &'a str, input: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    Flex::col()
-        .push_auto(text(label).size(type_scale::LEAD))
-        .push_auto(input)
-        .gap(gap::SM)
-        .build()
-}
-
-fn section<'a>(state: &State, title: &str, body: Element<'a, Message>) -> Element<'a, Message> {
-    let head = Flex::row()
-        .push_auto(table::glyphs(title.to_owned(), state.palette.primary))
-        .push(table::divider(&state.palette))
-        .gap(gap::SM);
-    Flex::col()
-        .push_auto(head)
-        .push_auto(body)
-        .gap(gap::MD)
-        .build()
+    fluid(COLUMN_MIN)
+        .push(field(t.link, input))
+        .push(name)
+        .into()
 }
 
 fn startup(s: &Settings) -> Element<'_, Message> {
@@ -169,7 +147,7 @@ fn schedule(s: &Settings, https: bool) -> Element<'_, Message> {
     if https {
         toggles.push_auto(interval).build()
     } else {
-        grid().push(toggles).push(interval).into()
+        fluid(COLUMN_MIN).push(toggles).push(interval).into()
     }
 }
 

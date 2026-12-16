@@ -9,10 +9,10 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Instant;
 
-use iced::futures::channel::mpsc::Sender;
-use iced::futures::{SinkExt, Stream};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
+use uikit::futures::channel::mpsc::Sender;
+use uikit::futures::{SinkExt, Stream};
 
 use crate::app::message::{DeployMessage, Message, ServersMessage};
 use crate::forms::deploy::Failure;
@@ -22,7 +22,7 @@ const ARGS: [&str; 3] = ["deploy", "pingwin", "--json"];
 
 /// Разворачивает сервер; последним приходит [`DeployMessage::Finished`].
 pub(crate) fn run(request: String) -> impl Stream<Item = Message> {
-    iced::stream::channel(16, async move |mut output: Sender<Message>| {
+    uikit::stream::channel(16, async move |mut output: Sender<Message>| {
         let started = Instant::now();
         let result = match std::env::current_exe() {
             Ok(executable) => drive(&executable, &ARGS, &request, &mut output).await,
@@ -93,8 +93,8 @@ async fn forward(stdout: ChildStdout, output: &mut Sender<Message>) -> std::io::
 
 #[cfg(all(test, unix))]
 mod tests {
-    use iced::futures::StreamExt;
-    use iced::futures::channel::mpsc;
+    use uikit::futures::StreamExt;
+    use uikit::futures::channel::mpsc;
 
     use super::*;
     use crate::forms::deploy::Event;

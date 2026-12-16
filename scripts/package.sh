@@ -349,6 +349,8 @@ case "$REQUEST" in
         ;;
 esac
 
+bash vendor/rust-ui-kit/scripts/check-consumer.sh
+
 BUILT=()
 MISSING=()
 for SYSTEM in "${SYSTEMS[@]}"; do

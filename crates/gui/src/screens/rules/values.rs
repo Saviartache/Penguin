@@ -5,19 +5,17 @@
 //! разделам само — порт, вписанный среди адресов, уходит в порты; непонятое
 //! остаётся в поле, чтобы его поправили.
 
-use iced::theme::Palette;
-use iced::widget::text;
-use iced::{Alignment, Element};
 use uikit::layout::{Flex, gap};
+use uikit::theme::Palette;
 use uikit::tokens::type_scale;
-use uikit::widgets::{ButtonVariant, TextInput};
+use uikit::widget::text;
+use uikit::widgets::{ButtonVariant, TextInput, controls as ui, terminal as table};
+use uikit::{Alignment, Element};
 
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
 use crate::forms::punycode::to_unicode;
 use crate::forms::rule::{Draft, HostKind, Section, host_kind};
-use crate::screens::table;
-use crate::ui;
 
 /// Ширина кнопки «убрать» — как у кнопок строки таблицы групп.
 const REMOVE_WIDTH: f32 = 30.0;

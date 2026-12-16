@@ -37,7 +37,7 @@ pub struct State {
     /// Выбранная тема окна и графика трафика.
     pub(crate) theme: ThemeType,
     /// Готовая палитра для отрисовки экранов.
-    pub palette: iced::theme::Palette,
+    pub palette: uikit::theme::Palette,
     /// Запись темы окна ещё не завершена.
     pub(crate) saving_theme: bool,
     /// Что приходит от демона.
@@ -189,7 +189,7 @@ pub struct Connection {
     /// Когда окно получило длительность текущего подключения от службы.
     pub(super) uptime_received_at: Option<Instant>,
     /// Целевая локация обновляется, пока прежний тоннель ещё может работать.
-    pub reload: Option<(ProfileId, iced::task::Handle)>,
+    pub reload: Option<(ProfileId, uikit::task::Handle)>,
     /// Автоподключение этого запуска уже сработало.
     pub autoconnected: bool,
     /// Номер последней непрочитанной ошибки в журнале.
@@ -471,7 +471,7 @@ pub struct ServersState {
     /// Окно развёртывания сервера Pingwin поверх редактора; `None` — закрыто.
     pub deploy: Option<crate::forms::deploy::Deploy>,
     /// Идущее развёртывание; сброс обрывает поток и убивает процесс.
-    pub deploy_task: Option<iced::task::Handle>,
+    pub deploy_task: Option<uikit::task::Handle>,
 }
 
 impl State {

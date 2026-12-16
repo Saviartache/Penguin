@@ -1,11 +1,11 @@
 //! Личные правила сохраняют исходные индексы при поиске и перемещении группы.
 
-use iced::Element;
+use uikit::Element;
+use uikit::widgets::terminal::{self as table, grid, group};
 
 use super::{found, row};
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
-use crate::screens::table::{self, grid, group};
 
 pub(super) fn append<'a>(state: &'a State, pinned: bool, rows: &mut Vec<Element<'a, Message>>) {
     let rules = &state.config.routing.rules;
@@ -33,7 +33,7 @@ pub(super) fn append<'a>(state: &'a State, pinned: bool, rows: &mut Vec<Element<
     let query = split.search.trim();
     if query.is_empty() {
         let fold = Some((collapsed, Message::SplitTunnel(toggle)));
-        let line = group::heading(state, title, "", indices.len(), fold);
+        let line = group::heading(state.palette.primary, title, "", indices.len(), fold);
         rows.push(if pinned {
             group::band(line)
         } else {
@@ -52,7 +52,7 @@ pub(super) fn append<'a>(state: &'a State, pinned: bool, rows: &mut Vec<Element<
         }
     }
     if !query.is_empty() && rows.len() > start {
-        let line = group::heading(state, title, "", rows.len() - start, None);
+        let line = group::heading(state.palette.primary, title, "", rows.len() - start, None);
         rows.insert(start, group::band(line));
     }
 }

@@ -1,6 +1,6 @@
 //! Вкладка правил: действия над группами и таблица в порядке проверки.
 //!
-//! Та же таблица ([`crate::screens::table`]), что у серверов: значения сравнивают
+//! Та же таблица ([`uikit::widgets::terminal`]), что у серверов: значения сравнивают
 //! между строками. Главный столбец — что группа заберёт, описывается тем же
 //! кодом, что и в проверке ([`super::describe`]). Порядок на экране — порядок
 //! проверки: первая подошедшая группа забирает соединение.
@@ -9,26 +9,38 @@
 //! Выключенная группа приглушена и помечена словом: вычёркивания нет в шрифте,
 //! а спрятанную группу ищут и не находят.
 
-use iced::widget::text::IntoFragment;
-use iced::widget::{Id, mouse_area};
-use iced::{Alignment, Color, Element};
 use penguin_config::schema::rule::RuleConfig;
+use uikit::font::glyph;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
 use uikit::tokens::ink;
+use uikit::widget::Id;
+use uikit::widget::text::IntoFragment;
+use uikit::widgets::controls as ui;
+use uikit::widgets::terminal::{self as table, BUTTON_HEIGHT, ROW_GAP, glyphs, grid};
 use uikit::widgets::{ButtonVariant, Draggable};
+use uikit::{Alignment, Color, Element};
 
 use crate::app::TAB_GAP;
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::{ScrollEdge, State};
 use crate::screens::rules::describe::{condition_values, describe_action, describe_condition};
-use crate::screens::table::{self, BUTTON_HEIGHT, ROW_GAP, glyphs, grid};
-use crate::ui;
 
-mod hint;
 mod manual;
 mod providers;
 
-pub(in crate::screens) use hint::rule_hint;
+pub(in crate::screens) fn rule_hint(
+    palette: &uikit::theme::Palette,
+    labels: [&'static str; 5],
+) -> Element<'static, Message> {
+    let icons = [
+        glyph::ARROW_UP,
+        glyph::ARROW_RIGHT,
+        glyph::TOGGLE,
+        glyph::PENCIL,
+        glyph::TRASH,
+    ];
+    table::hints(palette, icons.into_iter().zip(labels))
+}
 
 /// Оставляем место и для имени профиля после подписи маршрута.
 const ACTION_WIDTH: f32 = 160.0;
@@ -115,15 +127,12 @@ fn edge<'a>(
     content: Element<'a, Message>,
     side: ScrollEdge,
 ) -> Element<'a, Message> {
-    if state.split_tunnel.dragging.is_none() {
-        return content;
-    }
-    mouse_area(content)
-        .on_enter(Message::SplitTunnel(SplitTunnelMessage::EdgeHovered(Some(
-            side,
-        ))))
-        .on_exit(Message::SplitTunnel(SplitTunnelMessage::EdgeHovered(None)))
-        .into()
+    ui::drag_edge(
+        content,
+        state.split_tunnel.dragging.is_some(),
+        Message::SplitTunnel(SplitTunnelMessage::EdgeHovered(Some(side))),
+        Message::SplitTunnel(SplitTunnelMessage::EdgeHovered(None)),
+    )
 }
 
 /// Шапка таблицы с тем же отступом, что у строки.
@@ -139,7 +148,7 @@ fn head(state: &State) -> Element<'_, Message> {
         dim,
         dim,
     );
-    grid::heading(titles, 1, dim)
+    grid::heading(titles, strings.table_actions, 1, dim)
 }
 
 fn visible_rows(state: &State) -> Vec<Element<'_, Message>> {
@@ -225,8 +234,8 @@ fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, 
         )));
     }
 
-    let body = mouse_area(zone.build())
-        .on_right_press(Message::SplitTunnel(SplitTunnelMessage::RuleRemoved(index)));
+    let remove = Message::SplitTunnel(SplitTunnelMessage::RuleRemoved(index));
+    let body = ui::context_action(zone, Some(remove));
     let t = crate::i18n::s();
     let label = if rule.pinned {
         t.unpin_rule
@@ -238,7 +247,7 @@ fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, 
         id: rule.id.clone(),
         pinned: !rule.pinned,
     });
-    iced::widget::row![body, grid::command(label, Some(pin))]
+    uikit::widget::row![body, grid::command(label, Some(pin))]
         .align_y(Alignment::Center)
         .into()
 }
@@ -265,9 +274,9 @@ fn columns<'a>(
 
 #[cfg(test)]
 mod tests {
-    use iced::Length;
     use penguin_config::schema::rule::RuleAction;
     use serde_json::json;
+    use uikit::Length;
 
     use super::*;
 
@@ -352,7 +361,7 @@ mod tests {
             },
         ] {
             let described = describe_action(&action);
-            let placed = grid::field(&described, Color::WHITE, ACTION_WIDTH);
+            let placed = grid::field::<Message>(&described, Color::WHITE, ACTION_WIDTH);
             assert_eq!(
                 placed.as_widget().size().width,
                 Length::Fixed(ACTION_WIDTH),

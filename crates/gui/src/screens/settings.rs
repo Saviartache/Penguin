@@ -13,27 +13,21 @@
 use std::fmt::Display;
 use std::net::SocketAddr;
 
-use iced::widget::text::{IntoFragment, LineHeight, Wrapping};
-use iced::widget::{mouse_area, text};
-use iced::{Alignment, Color, Element, Length};
 use penguin_config::schema::network::InboundConfig;
+use uikit::Element;
 use uikit::layout::{Flex, Sizable, Size, gap};
-use uikit::tokens::ink;
+use uikit::widget::text::IntoFragment;
+use uikit::widgets::terminal::{self as table, Setting, section};
 
 use crate::app::message::{Message, SettingsMessage, UpdateMessage};
 use crate::app::state::{State, UpdateStatus};
 use crate::app::update::settings::{HTTP_LISTEN, SOCKS_LISTEN};
 use crate::forms::step::Step;
-use crate::screens::table::{self, CELL, ROW_GAP, glyphs};
 
 mod dpi;
 
 /// Собирает экран.
 pub fn view(state: &State) -> Element<'_, Message> {
-    panel(state)
-}
-
-fn panel(state: &State) -> Element<'_, Message> {
     let strings = crate::i18n::s();
     let config = &state.config;
 
@@ -65,10 +59,10 @@ fn panel(state: &State) -> Element<'_, Message> {
         config.app.dock_icon,
         SettingsMessage::DockIcon,
     ));
-    let startup = section(state, strings.startup, startup_rows);
+    let startup = section(&state.palette, strings.startup, startup_rows);
 
     let network = section(
-        state,
+        &state.palette,
         strings.network,
         vec![
             switch(
@@ -99,7 +93,7 @@ fn panel(state: &State) -> Element<'_, Message> {
     );
 
     let dns = section(
-        state,
+        &state.palette,
         strings.dns,
         vec![
             switch(
@@ -118,7 +112,7 @@ fn panel(state: &State) -> Element<'_, Message> {
     );
 
     let proxy = section(
-        state,
+        &state.palette,
         strings.local_proxy,
         vec![
             switch(
@@ -145,7 +139,7 @@ fn panel(state: &State) -> Element<'_, Message> {
     );
 
     let log = section(
-        state,
+        &state.palette,
         strings.log,
         vec![switch(
             state,
@@ -156,7 +150,7 @@ fn panel(state: &State) -> Element<'_, Message> {
     );
 
     let updates = section(
-        state,
+        &state.palette,
         strings.updates,
         vec![
             switch(
@@ -188,34 +182,6 @@ fn panel(state: &State) -> Element<'_, Message> {
 /// Журнал подробен: любой уровень от `debug` — «включено».
 fn verbose(state: &State) -> bool {
     state.config.app.log_level >= penguin_config::schema::app::LogLevel::Debug
-}
-
-/// Заголовок раздела с чертой до края и строки под ним.
-fn section<'a>(
-    state: &'a State,
-    title: &'a str,
-    rows: Vec<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    let palette = &state.palette;
-
-    // Пробел после заголовка: вплотную черта читается подчёркиванием.
-    let head = Flex::row()
-        .w(Size::FILL)
-        .push_auto(glyphs(
-            format!("{title} "),
-            ink::level(palette, ink::SECONDARY),
-        ))
-        .push(table::divider(palette))
-        .gap(gap::NONE)
-        .align(Alignment::Center)
-        .build();
-
-    Flex::col()
-        .w(Size::FILL)
-        .push_auto(head)
-        .extend(rows)
-        .gap(ROW_GAP)
-        .build()
 }
 
 /// Строка переключателя: подпись слева, значение у правого края.
@@ -267,52 +233,13 @@ fn row<'a>(
     next: SettingsMessage,
     previous: SettingsMessage,
 ) -> Element<'a, Message> {
-    let palette = &state.palette;
-
-    // Включённое ярче: «что сейчас работает» видно боковым зрением.
-    let (label_ink, value_ink) = if bright {
-        (palette.text, palette.text)
-    } else {
-        (
-            ink::level(palette, ink::SECONDARY),
-            ink::level(palette, ink::TERTIARY),
-        )
-    };
-
-    let value = bracketed(current, value_ink);
-    let value = if matches!(next, SettingsMessage::DpiTtl(_)) {
-        mouse_area(value).on_scroll(dpi::scroll_ttl).into()
-    } else {
-        value
-    };
-    let line = line(label, label_ink, value);
-    let button = table::selectable(line, bright, Some(Message::Settings(next)));
-    mouse_area(button)
+    let mut setting = Setting::new(&state.palette, label, current, bright);
+    if matches!(next, SettingsMessage::DpiTtl(_)) {
+        setting = setting.on_scroll(dpi::scroll_ttl);
+    }
+    setting
+        .on_press_maybe(Some(Message::Settings(next)))
         .on_right_press(Message::Settings(previous))
-        .into()
-}
-
-fn bracketed<'a>(current: impl Display, color: Color) -> Element<'a, Message> {
-    glyphs(format!("[ {current} ]"), color)
-}
-
-/// Сначала отводим место значению целиком, подпись занимает оставшуюся ширину.
-fn line<'a>(
-    label: impl IntoFragment<'a>,
-    color: Color,
-    value: Element<'a, Message>,
-) -> Element<'a, Message> {
-    let label = text(label)
-        .size(table::GLYPH)
-        .line_height(LineHeight::Relative(1.0))
-        .color(color)
-        .width(Length::Fill)
-        .wrapping(Wrapping::WordOrGlyph);
-    Flex::row()
-        .push(label)
-        .push_auto(value)
-        .gap(CELL)
-        .align(Alignment::Center)
         .build()
 }
 
@@ -329,18 +256,10 @@ fn update_row(state: &State) -> Element<'_, Message> {
     let status = &state.updates.status;
     let (label, message) = update_action(status);
 
-    let tone = match status {
-        UpdateStatus::Available(_) => palette.text,
-        _ => ink::level(palette, ink::SECONDARY),
-    };
-    let value_tone = if message.is_some() {
-        palette.text
-    } else {
-        ink::level(palette, ink::TERTIARY)
-    };
-
-    let line = line(version_line(status), tone, bracketed(label, value_tone));
-    table::selectable(line, message.is_some(), message.map(Message::Update))
+    Setting::new(palette, version_line(status), label, message.is_some())
+        .bright_label(matches!(status, UpdateStatus::Available(_)))
+        .on_press_maybe(message.map(Message::Update))
+        .build()
 }
 
 /// Что сделает нажатие на строку; пока занято — ничего.
@@ -370,6 +289,8 @@ pub(crate) fn version_line(status: &UpdateStatus) -> String {
 
 #[cfg(test)]
 mod tests {
+    use uikit::Length;
+
     use super::*;
     use crate::app::update::settings::DNS_MODES;
 

@@ -1,16 +1,17 @@
 //! Обход DPI — те же строки-переключатели, что у языка и DNS.
 
-use iced::Element;
-use iced::mouse::ScrollDelta;
 use penguin_core::dpi::{DpiStrategy, HttpCase};
+use uikit::Element;
+use uikit::mouse::ScrollDelta;
+use uikit::widgets::terminal::section;
 
-use super::{choice, section, switch};
+use super::{choice, switch};
 use crate::app::message::{Message, SettingsMessage};
 use crate::app::state::State;
 use crate::forms::dpi::{split_index, split_labels};
 
 pub(super) fn view(state: &State) -> Element<'_, Message> {
-    section(state, crate::i18n::s().dpi, rows(state))
+    section(&state.palette, crate::i18n::s().dpi, rows(state))
 }
 
 fn rows(state: &State) -> Vec<Element<'_, Message>> {
@@ -98,8 +99,8 @@ fn case_label(case: HttpCase) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use iced::Length;
     use penguin_core::state::TunnelState;
+    use uikit::Length;
 
     use super::*;
 

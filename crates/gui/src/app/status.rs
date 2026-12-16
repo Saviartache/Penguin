@@ -1,39 +1,25 @@
 //! Общий индикатор окна. Постоянные подписки и анимация не считаются работой.
 
-use iced::widget::{Space, button};
-use iced::{Color, Element};
 use penguin_core::state::TunnelState;
-use uikit::tokens::traffic;
-use uikit::window::TRAFFIC_LIGHT_SIZE;
-use uikit::window::style::TrafficLight;
+use uikit::window::Indicator;
 
+use super::State;
 use super::state::UpdateStatus;
-use super::{Message, Screen, State};
-
-const OFFLINE: Color = Color::from_rgb(0.69, 0.32, 0.87);
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Status {
-    Ready,
-    Busy,
-    Error,
-    NoInternet,
-}
 
 impl State {
-    pub(super) fn status(&self) -> Status {
+    pub(super) fn status(&self) -> Indicator {
         let connection = &self.connection;
         if connection.online && connection.internet_offline {
-            Status::NoInternet
+            Indicator::Offline
         } else if self.busy() {
-            Status::Busy
+            Indicator::Busy
         } else if !connection.online
             || matches!(connection.tunnel, TunnelState::Failed { .. })
             || connection.unread_error.is_some()
         {
-            Status::Error
+            Indicator::Failed
         } else {
-            Status::Ready
+            Indicator::Ready
         }
     }
 
@@ -61,36 +47,28 @@ impl State {
     }
 }
 
-pub(super) fn indicator(state: &State) -> Element<'static, Message> {
-    let light = match state.status() {
-        Status::Ready => TrafficLight::maximize(),
-        Status::Busy => TrafficLight::minimize(),
-        Status::Error => TrafficLight::close(),
-        Status::NoInternet => TrafficLight::new(OFFLINE, traffic::hover(OFFLINE)),
-    };
-    button(Space::new())
-        .width(TRAFFIC_LIGHT_SIZE)
-        .height(TRAFFIC_LIGHT_SIZE)
-        .padding(0)
-        .style(move |theme, status| light.style(theme, status))
-        .on_press(Message::Screen(Screen::Logs))
-        .into()
-}
-
 #[cfg(test)]
 mod tests {
+    use penguin_core::state::TunnelState;
     use penguin_ipc::schema::LogLevel;
+    use uikit::window::Indicator as Status;
 
-    use super::*;
-    use crate::app::App;
     use crate::app::message::{HomeMessage, ServersMessage, ServiceOutcome, UpdateMessage};
+    use crate::app::{App, Message, Screen};
 
     #[test]
     fn outage_keeps_the_indicator_button_without_a_tooltip() {
         let mut app = App::online_for_test();
-        let button = indicator(app.state()).as_widget().tag();
+        let tag = |app: &App| {
+            app.state()
+                .status()
+                .button(Some(Message::Screen(Screen::Logs)))
+                .as_widget()
+                .tag()
+        };
+        let button = tag(&app);
         app.state_mut().connection.internet_offline = true;
-        assert_eq!(indicator(app.state()).as_widget().tag(), button);
+        assert_eq!(tag(&app), button);
     }
 
     #[test]
@@ -108,15 +86,15 @@ mod tests {
         app.state_mut().connection.set_tunnel(TunnelState::Failed {
             reason: "сервер не ответил".into(),
         });
-        assert_eq!(app.state().status(), Status::Error);
+        assert_eq!(app.state().status(), Status::Failed);
         let _ = app.update(report(true));
-        assert_eq!(app.state().status(), Status::NoInternet);
+        assert_eq!(app.state().status(), Status::Offline);
         app.state_mut().servers.subscription_busy = true;
-        assert_eq!(app.state().status(), Status::NoInternet);
+        assert_eq!(app.state().status(), Status::Offline);
         let _ = app.update(report(false));
         assert_eq!(app.state().status(), Status::Busy);
         app.state_mut().servers.subscription_busy = false;
-        assert_eq!(app.state().status(), Status::Error);
+        assert_eq!(app.state().status(), Status::Failed);
     }
 
     #[test]
@@ -133,9 +111,9 @@ mod tests {
         let _ = app.update(event);
         assert_eq!(app.state().connection.log.len(), 1);
         let _ = app.update(Message::Screen(Screen::Logs));
-        assert_eq!(app.state().status(), Status::NoInternet);
+        assert_eq!(app.state().status(), Status::Offline);
         let _ = app.update(Message::Ipc(IpcMessage::Disconnected("IPC".into())));
-        assert_eq!(app.state().status(), Status::Error);
+        assert_eq!(app.state().status(), Status::Failed);
         assert!(!app.state().connection.internet_offline);
     }
 
@@ -146,9 +124,9 @@ mod tests {
         let _ = app.update(Message::Home(HomeMessage::ServiceChecked(
             ServiceOutcome::Failed("offline".into()),
         )));
-        assert_eq!(app.state().status(), Status::Error);
+        assert_eq!(app.state().status(), Status::Failed);
         let _ = app.update(Message::Screen(Screen::Logs));
-        assert_eq!(app.state().status(), Status::Error);
+        assert_eq!(app.state().status(), Status::Failed);
         let _ = app.update(Message::Home(HomeMessage::ToggleConnection));
         let _ = app.update(Message::Home(HomeMessage::ServiceChecked(
             ServiceOutcome::Ready,
@@ -172,7 +150,7 @@ mod tests {
         app.state_mut()
             .connection
             .push_log(LogLevel::Info, "ok".into());
-        assert_eq!(app.state().status(), Status::Error);
+        assert_eq!(app.state().status(), Status::Failed);
         let _ = app.update(Message::Screen(Screen::Logs));
         assert_eq!(app.state().status(), Status::Ready);
         assert_eq!(app.state().connection.log[0].level, LogLevel::Error);
@@ -196,7 +174,7 @@ mod tests {
         let _ = app.update(Message::ThemeToggle);
         assert_eq!(app.state().status(), Status::Busy);
         let _ = app.update(Message::ThemeSaved(uikit::ThemeType::Dark.next(), false));
-        assert_eq!(app.state().status(), Status::Error);
+        assert_eq!(app.state().status(), Status::Failed);
         let _ = app.update(Message::ThemeToggle);
         assert_eq!(app.state().status(), Status::Busy);
         let _ = app.update(Message::ThemeSaved(

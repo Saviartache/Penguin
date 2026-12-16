@@ -6,9 +6,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use iced::Task;
 use penguin_ipc::schema::LogLevel;
 use penguin_update::CheckReport;
+use uikit::Task;
 
 use crate::app::App;
 use crate::app::message::{Message, UpdateMessage, WindowMessage};

@@ -2,9 +2,9 @@
 //!
 //! Узкое, чтобы помещаться и в компактное окно: показывается поверх любого вида.
 
-use iced::Element;
-use iced::widget::text;
+use uikit::Element;
 use uikit::tokens::type_scale;
+use uikit::widget::text;
 use uikit::widgets::Modal;
 
 use crate::app::message::{Message, UpdateMessage};

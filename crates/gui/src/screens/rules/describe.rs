@@ -1,6 +1,6 @@
 //! Описание условий и действий правила словами.
 //!
-//! Только знаки, которые есть в ZedMono (см. [`crate::console`]): стрелка —
+//! Только знаки, которые есть в ZedMono (см. [`uikit::widgets::console`]): стрелка —
 //! `->`, не `→`.
 
 use penguin_config::schema::rule::{Condition, Leaf, RuleAction};

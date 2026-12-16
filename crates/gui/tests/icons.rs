@@ -1,6 +1,6 @@
 //! Форматы ресурсов окна, системного лотка и пакетов для трёх платформ.
 
-use iced::window::icon;
+use uikit::window::icon;
 
 fn assert_penguin(rgba: &[u8], width: u32, mark: usize) {
     let pixels = rgba.as_chunks::<4>().0;

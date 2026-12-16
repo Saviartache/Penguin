@@ -1,8 +1,8 @@
 //! Запросы к службе и сохранение настроек.
 
-use iced::Task;
 use penguin_core::id::ProfileId;
 use penguin_ipc::schema::{Request, Response};
+use uikit::Task;
 
 use super::{profiles, rules};
 use crate::app::message::{IpcMessage, Message};

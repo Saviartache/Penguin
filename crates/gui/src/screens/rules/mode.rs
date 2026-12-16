@@ -1,16 +1,16 @@
 //! Маршрут для трафика без совпадений, справа от вкладок.
 
-use iced::widget::{container, row, text};
-use iced::{Alignment, Element, Length};
 use penguin_config::schema::routing::TunnelMode;
 use uikit::layout::gap;
 use uikit::tokens::ink;
+use uikit::widget::{container, row, text};
 use uikit::widgets::Select;
+use uikit::widgets::terminal::{BUTTON_HEIGHT, GLYPH};
+use uikit::{Alignment, Element, Length};
 
 use crate::app::Screen;
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
-use crate::screens::table::{BUTTON_HEIGHT, GLYPH};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Route(TunnelMode);

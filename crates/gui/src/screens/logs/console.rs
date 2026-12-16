@@ -7,7 +7,7 @@
 //! Записи нажимаются: левая кнопка копирует, правая открывает правило. Что
 //! делают кнопки, сказано плашкой в углу — догадываться не нужно.
 
-use iced::Element;
+use uikit::Element;
 use uikit::widgets::LogTerminal;
 use uikit::widgets::log_terminal::{Status, StatusCorner};
 
@@ -62,8 +62,8 @@ mod tests {
     #[test]
     fn the_tab_fills_the_window() {
         let size = view(&State::default()).as_widget().size();
-        assert_eq!(size.width, iced::Length::Fill);
-        assert_eq!(size.height, iced::Length::Fill);
+        assert_eq!(size.width, uikit::Length::Fill);
+        assert_eq!(size.height, uikit::Length::Fill);
     }
 
     #[test]

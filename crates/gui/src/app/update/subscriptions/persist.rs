@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use iced::Task;
 use penguin_config::RootConfig;
 use penguin_config::schema::rule::RuleAction;
+use uikit::Task;
 
 use super::{App, Change, LogLevel, Message, ServersMessage, State, actions, failed};
 use crate::app::update::{release, service};

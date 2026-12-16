@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use penguin_config::schema::SubscriptionSort;
 use penguin_config::schema::profile::Profile;
+use uikit::widgets::terminal as table;
 
 use crate::app::state::State;
 use crate::app::subscription_list::SubscriptionList;
-use crate::screens::table;
-use crate::screens::table::group::title;
+use crate::screens::group::title;
 
 pub(super) type Pings<'a> = HashMap<&'a str, Option<u32>>;
 

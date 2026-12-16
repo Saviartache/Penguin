@@ -1,8 +1,8 @@
 //! Профили и подписки на серверы.
 
-use iced::Task;
 use penguin_core::id::ProfileId;
 use penguin_ipc::schema::{LogLevel, Request};
+use uikit::Task;
 
 use crate::app::App;
 use crate::app::countries::Countries;

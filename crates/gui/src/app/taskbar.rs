@@ -1,7 +1,7 @@
 //! Тема панели Windows может отличаться от темы приложений.
 
-use iced::futures::channel::mpsc;
-use iced::{Task, window};
+use uikit::futures::channel::mpsc;
+use uikit::{Task, window};
 
 use super::message::{Message, WindowMessage};
 use super::placement;

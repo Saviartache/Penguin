@@ -2,6 +2,7 @@
 
 use crate::app::state::{Connection, GRAPH_POINTS};
 use penguin_core::stats::Throughput;
+use uikit::widgets::TraceData;
 
 /// Мелкие пакеты не должны заполнять график целиком.
 const MIN_SCALE: u64 = 64 * 1024;
@@ -60,6 +61,12 @@ impl<'a> History<'a> {
             };
             (rate as f32 / self.scale).sqrt()
         })
+    }
+}
+
+impl TraceData for History<'_> {
+    fn levels(&self) -> impl DoubleEndedIterator<Item = f32> {
+        (*self).levels()
     }
 }
 

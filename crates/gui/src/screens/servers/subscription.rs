@@ -1,19 +1,18 @@
 //! Настройки и подтверждение удаления подписки из обеих таблиц.
 
-use iced::widget::{container, scrollable, text};
-use iced::{Element, Length};
 use uikit::layout::{Flex, gap};
 use uikit::scrollbar;
 use uikit::tokens::type_scale;
-use uikit::widgets::Modal;
+use uikit::widget::{container, scrollable, text};
 use uikit::widgets::modal::Tone;
+use uikit::widgets::{Modal, controls as ui};
+use uikit::{Element, Length};
 
 use super::subscription_form;
 use crate::app::message::{Message, ServersMessage as Action};
 use crate::app::state::State;
 use crate::forms::subscription::Draft;
-use crate::screens::table::group;
-use crate::ui;
+use crate::screens::group;
 
 pub(in crate::screens) fn dialog(state: &State) -> Option<Element<'_, Message>> {
     if !state.servers.subscription_dialog_on(state.screen) {
@@ -49,11 +48,7 @@ fn editor<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     let form = container(subscription_form::form(state, draft))
         .padding(scrollbar::safe(0.0))
         .width(Length::Fill);
-    let scroll = scrollable(form)
-        .direction(scrollbar::vertical())
-        .style(scrollbar::style())
-        .width(Length::Fill)
-        .height(Length::Shrink);
+    let scroll = scrollable(form).width(Length::Fill).height(Length::Shrink);
     Modal::new(container(scroll).max_height(350))
         .title(title)
         .max_width(740.0)

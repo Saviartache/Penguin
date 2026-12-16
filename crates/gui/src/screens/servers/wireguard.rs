@@ -1,7 +1,7 @@
 //! Добавление отдельного профиля WireGuard вручную или из файла `.conf`.
 
-use iced::Element;
-use iced::widget::Space;
+use uikit::Element;
+use uikit::widget::Space;
 use uikit::widgets::Modal;
 
 use crate::app::message::{Message, ServersMessage};

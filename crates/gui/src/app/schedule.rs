@@ -31,7 +31,7 @@ pub(crate) struct Schedule {
     pub connect: Option<String>,
     attempted: BTreeMap<String, Attempt>,
     pub serial: u64,
-    pub running: Option<iced::task::Handle>,
+    pub running: Option<uikit::task::Handle>,
     pub target: Option<String>,
     pub pending: Option<Change>,
     pub forgetting: bool,

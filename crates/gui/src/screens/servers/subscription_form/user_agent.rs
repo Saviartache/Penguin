@@ -1,7 +1,7 @@
 //! Прежние явные значения сохраняются, пока пользователь не выберет новый профиль.
 
-use iced::Element;
 use penguin_config::schema::SubscriptionUserAgent as Agent;
+use uikit::Element;
 
 use super::{Message, Select, Settings, changed};
 

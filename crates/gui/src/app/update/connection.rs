@@ -1,10 +1,10 @@
 //! Подключение, отключение, смена профиля.
 
-use iced::Task;
 use penguin_config::schema::rule::RuleConfig;
 use penguin_core::id::ProfileId;
 use penguin_core::state::TunnelState;
 use penguin_ipc::schema::{Event, LogLevel, Request, Response};
+use uikit::Task;
 
 use crate::app::App;
 use crate::app::message::{HomeMessage, IpcMessage, Message};

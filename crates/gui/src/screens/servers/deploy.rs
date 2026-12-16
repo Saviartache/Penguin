@@ -1,16 +1,15 @@
 //! Окно развёртывания Pingwin. Во время работы поля заблокированы,
 //! прервать развёртывание можно только «Отменой».
 
-use iced::Element;
+use uikit::Element;
 use uikit::layout::{Flex, gap};
 use uikit::tokens::type_scale;
-use uikit::widgets::{Modal, TextInput};
+use uikit::widgets::{Modal, TextInput, controls as ui};
 
 use crate::app::message::{DeployMessage, Message, ServersMessage};
 use crate::app::state::State;
 use crate::forms::deploy::{Deploy, Field};
 use crate::i18n::Strings;
-use crate::ui;
 
 /// Ширина окна — как у формы профиля.
 const WIDTH: f32 = 620.0;

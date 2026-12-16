@@ -1,6 +1,6 @@
 //! Границы монитора для анимации окна.
 
-use iced::{Task, window};
+use uikit::{Task, window};
 
 use super::message::Message;
 
@@ -27,7 +27,7 @@ pub(super) fn refresh(id: window::Id) -> Task<Message> {
 
 #[cfg(windows)]
 pub(super) fn hwnd(window: &dyn window::Window) -> Option<isize> {
-    use iced::window::raw_window_handle::RawWindowHandle;
+    use uikit::window::raw_window_handle::RawWindowHandle;
 
     let handle = match window.window_handle() {
         Ok(handle) => handle,
@@ -43,9 +43,9 @@ pub(super) fn hwnd(window: &dyn window::Window) -> Option<isize> {
 }
 
 #[cfg(windows)]
-fn work_area(window: &dyn window::Window, scale: f32) -> Option<iced::Rectangle> {
+fn work_area(window: &dyn window::Window, scale: f32) -> Option<uikit::Rectangle> {
     match penguin_platform::window::work_area(hwnd(window)?) {
-        Ok((x, y, width, height)) => Some(iced::Rectangle {
+        Ok((x, y, width, height)) => Some(uikit::Rectangle {
             x: x as f32 / scale,
             y: y as f32 / scale,
             width: width as f32 / scale,

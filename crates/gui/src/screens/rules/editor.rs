@@ -9,19 +9,20 @@
 //! но это только запущенное, поэтому есть выбор файла; выбранное встаёт в список
 //! первой строкой.
 
-use iced::Element;
-use iced::theme::Palette;
 use penguin_core::network::Network;
 use penguin_ipc::schema::AppInfo;
+use uikit::Element;
 use uikit::layout::{Flex, gap};
+use uikit::text::short_path as shorten;
+use uikit::theme::Palette;
 use uikit::tokens::type_scale;
+use uikit::widgets::controls as ui;
 use uikit::widgets::{Button, ButtonVariant, Checkbox, Modal, TextInput};
 
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
 use crate::forms::rule::{Action, Draft, Section};
 use crate::screens::rules::values;
-use crate::ui;
 
 /// Ширина окна — как у окна профиля.
 const WIDTH: f32 = 620.0;
@@ -56,7 +57,7 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
                 .build(),
         )
         .gap(gap::MD)
-        .align(iced::Alignment::Center);
+        .align(uikit::Alignment::Center);
     if draft.index.is_none() {
         name = name.push_auto(
             Checkbox::new(strings.pin_rule, draft.pinned)
@@ -113,7 +114,7 @@ fn tabs<'a>(draft: &Draft, open: Section) -> Element<'a, Message> {
             ButtonVariant::Secondary
         };
         // Подпись собирается здесь же, а `ui::button` берёт её взаймы.
-        let label = iced::widget::text(tab_label(draft, section)).size(type_scale::BODY);
+        let label = uikit::widget::text(tab_label(draft, section)).size(type_scale::BODY);
         row = row.push_auto(Button::new(label).variant(variant).hug().on_press(
             Message::SplitTunnel(SplitTunnelMessage::DraftSectionSelected(section)),
         ));
@@ -194,7 +195,7 @@ fn apps<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
         )
         .push_auto(pick)
         .gap(gap::SM)
-        .align(iced::Alignment::Center)
+        .align(uikit::Alignment::Center)
         .build();
 
     // Выбранное файлом собирается на каждой отрисовке: отдельного списка нет,
@@ -242,7 +243,7 @@ fn row<'a>(palette: &Palette, app: &AppInfo, checked: bool) -> Element<'a, Messa
             type_scale::MICRO,
         ))
         .gap(gap::SM)
-        .align(iced::Alignment::Center)
+        .align(uikit::Alignment::Center)
         .build()
 }
 
@@ -259,22 +260,6 @@ pub fn picked_apps(running: &[AppInfo], chosen: &[String]) -> Vec<AppInfo> {
             instances: 0,
         })
         .collect()
-}
-
-/// Выбрасывает середину пути, оставляя начало и конец; по знакам, не по байтам.
-pub fn shorten(path: &str, width: usize) -> String {
-    let count = path.chars().count();
-    if count <= width {
-        return path.to_owned();
-    }
-
-    // Хвост длиннее головы: имя файла опознаётся сразу.
-    let tail = width.saturating_sub(4) * 2 / 3;
-    let head = width.saturating_sub(tail + 1);
-
-    let start: String = path.chars().take(head).collect();
-    let end: String = path.chars().skip(count - tail).collect();
-    format!("{start}…{end}")
 }
 
 /// Подпись приложения; число копий — только если их больше одной.

@@ -2,10 +2,10 @@
 
 use std::time::Instant;
 
-use iced::Task;
 use penguin_config::schema::SubscriptionSettings;
 use penguin_core::id::ProfileId;
 use penguin_core::state::TunnelState;
+use uikit::Task;
 
 use super::{App, Message, Refresh, State, now, update_with};
 

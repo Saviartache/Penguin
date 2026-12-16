@@ -10,9 +10,9 @@ mod tests;
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use iced::Task;
 use penguin_config::schema::{SubscriptionBatch, SubscriptionSettings};
 use penguin_ipc::schema::LogLevel;
+use uikit::Task;
 
 use super::{commands, connection, profiles};
 use crate::app::message::{Message, ServersMessage};

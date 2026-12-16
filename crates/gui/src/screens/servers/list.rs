@@ -3,14 +3,14 @@
 //! Выбор — щелчок по строке. Флаг страны занимает ту же ячейку, что и
 //! переключатель группы, даже когда страна неизвестна.
 
-use iced::widget::text::IntoFragment;
-use iced::widget::{container, mouse_area, responsive};
-use iced::{Alignment, Color, Element};
 use penguin_config::schema::profile::Profile;
 use penguin_core::id::ProfileId;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
 use uikit::tokens::ink;
-use uikit::widgets::ButtonVariant;
+use uikit::widget::text::IntoFragment;
+use uikit::widgets::terminal::{self as table, BUTTON_HEIGHT, DASH, ROW_GAP, grid};
+use uikit::widgets::{ButtonVariant, Flag, controls as ui};
+use uikit::{Alignment, Color, Element};
 
 use super::groups::{self, Pings};
 use crate::app::TAB_GAP;
@@ -18,8 +18,7 @@ use crate::app::message::{Message, ServersMessage};
 use crate::app::state::State;
 use crate::app::subscription_list::SubscriptionList;
 use crate::flags;
-use crate::screens::table::{self, BUTTON_HEIGHT, DASH, ROW_GAP, glyphs, grid};
-use crate::ui;
+use crate::screens::group;
 
 const PROTOCOL_WIDTH: f32 = 64.0;
 const DETAIL_WIDTH: f32 = 96.0;
@@ -92,7 +91,7 @@ fn head(state: &State) -> Element<'_, Message> {
         (strings.protocol, strings.server_details, dim),
         (strings.latency, dim),
     );
-    grid::heading(titles, 2, dim)
+    grid::heading(titles, strings.table_actions, 2, dim)
 }
 
 fn rows(state: &State) -> Element<'_, Message> {
@@ -111,7 +110,7 @@ fn rows(state: &State) -> Element<'_, Message> {
     for (id, profiles) in shown {
         if let Some(id) = id {
             let source = SubscriptionList::Servers;
-            list = list.push_auto(table::group::header(
+            list = list.push_auto(group::header(
                 state,
                 source,
                 id,
@@ -153,20 +152,14 @@ fn row<'a>(
     let t = crate::i18n::s();
     let edit = (!hidden).then(|| Message::Servers(ServersMessage::EditorOpened(id.clone())));
     let ping = Message::Servers(ServersMessage::ProbeOne(id.clone()));
-    let line = iced::widget::row![
+    let line = uikit::widget::row![
         select,
         grid::command(t.edit, edit),
         grid::command(t.ping, Some(ping))
     ]
     .align_y(Alignment::Center);
-    if hidden {
-        return line.into();
-    }
-
-    // ПКМ удаляет сразу, минуя редактор.
-    mouse_area(line)
-        .on_right_press(Message::Servers(ServersMessage::Removed(id)))
-        .into()
+    let remove = (!hidden).then_some(Message::Servers(ServersMessage::Removed(id)));
+    ui::context_action(line, remove)
 }
 
 fn profile_cells<'a>(
@@ -231,28 +224,17 @@ fn columns<'a>(
     (protocol, detail, protocol_ink): (&'a str, &'a str, Color),
     (latency, latency_ink): (impl IntoFragment<'a>, Color),
 ) -> Element<'a, Message> {
-    // В узком окне протокол и детали сжимаются вместе с адресом.
-    let endpoint = responsive(move |size| {
-        let available = (size.width - 2.0 * gap::SM).max(0.0);
-        let protocol_width = (available / 3.0).min(PROTOCOL_WIDTH);
-        let rest = available - protocol_width;
-        let detail_width = (rest / 2.0).min(DETAIL_WIDTH);
-        iced::widget::row![
-            grid::field(server, server_ink, rest - detail_width),
-            grid::field(protocol, protocol_ink, protocol_width),
-            grid::field(detail, protocol_ink, detail_width),
-        ]
-        .spacing(gap::SM)
-        .clip(true)
-        .into()
-    })
-    .height(grid::HEIGHT);
-    let rtt = container(glyphs(latency, latency_ink))
-        .align_right(LATENCY_WIDTH)
-        .clip(true);
-    grid::start(flags::slot(flag), grid::name(name, name_ink))
+    let endpoint = grid::fields(
+        (server, server_ink),
+        [
+            (protocol, protocol_ink, PROTOCOL_WIDTH),
+            (detail, protocol_ink, DETAIL_WIDTH),
+        ],
+    );
+    let mark = Flag::slot(flag.map(flags::Flag::icon));
+    grid::start(mark, grid::name(name, name_ink))
         .push(endpoint)
-        .push(rtt)
+        .push(grid::end(latency, latency_ink, LATENCY_WIDTH))
         .into()
 }
 
@@ -266,9 +248,9 @@ fn latency(id: &ProfileId, pings: &Pings<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use iced::Length;
     use penguin_config::schema::outbound::RawOutbound;
     use serde_json::json;
+    use uikit::Length;
 
     use super::*;
 

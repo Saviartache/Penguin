@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
-use iced::Subscription;
-use iced::futures::stream;
 use penguin_ipc::client::{ANSWER_TIMEOUT, EventStream};
 use penguin_ipc::{IpcError, IpcResult};
+use uikit::Subscription;
+use uikit::futures::stream;
 
 use crate::app::message::{IpcMessage, Message};
 

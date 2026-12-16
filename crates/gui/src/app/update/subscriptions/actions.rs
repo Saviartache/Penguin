@@ -1,7 +1,7 @@
 //! Действия при первом снимке службы. Если обновление нужно, ждём его записи.
 
-use iced::Task;
 use penguin_core::state::TunnelState;
+use uikit::Task;
 
 use super::{App, Message, commands, connection, now, profiles, tick};
 

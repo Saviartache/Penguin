@@ -1,6 +1,6 @@
 //! Разбор сообщений по областям; работа — в файлах рядом.
 
-use iced::{Task, window};
+use uikit::{Task, window};
 
 use super::{connection, logs, profiles, release, rules, service, settings};
 use crate::app::message::{
@@ -88,7 +88,7 @@ fn handle_window(app: &mut App, message: WindowMessage) -> Task<Message> {
         #[cfg(windows)]
         WindowMessage::MoveSettled(x, y) => {
             let morph = app.morph_mut();
-            if morph.settled() && morph.origin() == Some(iced::Point::new(x as f32, y as f32)) {
+            if morph.settled() && morph.origin() == Some(uikit::Point::new(x as f32, y as f32)) {
                 return app.refresh_work_area();
             }
             Task::none()

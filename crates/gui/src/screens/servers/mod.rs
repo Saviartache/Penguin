@@ -16,8 +16,8 @@ pub mod wireguard;
 pub(super) use groups::display_name;
 pub(super) use subscription::dialog as subscription_dialog;
 
-use iced::Element;
 use penguin_config::schema::profile::Profile;
+use uikit::Element;
 
 use crate::app::message::Message;
 use crate::app::state::State;

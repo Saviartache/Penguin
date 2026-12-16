@@ -1,6 +1,6 @@
 //! Порядок групп сохраняется отдельно от черновика личных правил и общего режима.
 
-use iced::Task;
+use uikit::Task;
 
 use crate::app::update::save;
 use crate::app::{App, Message};

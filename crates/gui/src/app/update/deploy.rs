@@ -1,7 +1,7 @@
 //! Развёртывание сервера Pingwin из редактора нового профиля.
 
-use iced::Task;
 use penguin_ipc::schema::LogLevel;
+use uikit::Task;
 
 use crate::app::App;
 use crate::app::message::{DeployMessage, Message};

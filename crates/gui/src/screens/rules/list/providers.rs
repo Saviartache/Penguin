@@ -1,15 +1,16 @@
 //! Только подписи категорий. Содержимое баз остаётся сжатым до сборки маршрутов.
 
-use iced::Element;
 use penguin_config::schema::SubscriptionRule;
 use penguin_config::schema::routing::TunnelMode;
+use uikit::Element;
 use uikit::tokens::ink;
+use uikit::widgets::terminal::{self as table, grid};
 
 use super::{columns, describe_action};
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
 use crate::app::subscription_list::SubscriptionList;
-use crate::screens::table::{self, grid, group};
+use crate::screens::group;
 
 pub(super) fn append<'a>(
     state: &'a State,
@@ -88,7 +89,7 @@ fn rule_row<'a>(
         color,
         color,
     );
-    iced::widget::row![
+    uikit::widget::row![
         table::selectable(line, rule.enabled, toggle),
         grid::command(t.pin_rule, None)
     ]

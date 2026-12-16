@@ -1,7 +1,7 @@
 //! Изменение настроек и удаление группы.
 
-use iced::Task;
 use penguin_ipc::schema::LogLevel;
+use uikit::Task;
 
 use super::{App, Change, Message, Refresh, commands, exists, failed, persist, start};
 use crate::forms::subscription::{Draft, Source};

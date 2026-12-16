@@ -5,15 +5,15 @@
 //! порядку). Поля переживают закрытие: одно соединение проверяют по несколько
 //! раз, правя правила.
 
-use iced::widget::text;
-use iced::{Alignment, Element};
 use uikit::layout::{Flex, gap, grow};
 use uikit::tokens::{ink, type_scale};
+use uikit::widget::text;
+use uikit::widgets::controls as ui;
 use uikit::widgets::{Modal, TextInput};
+use uikit::{Alignment, Element};
 
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
-use crate::ui;
 
 /// Ширина окна — как у окна нового правила.
 const WIDTH: f32 = 620.0;

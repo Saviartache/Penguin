@@ -4,7 +4,7 @@
 pub mod console;
 pub mod rule;
 
-use iced::Element;
+use uikit::Element;
 
 use crate::app::message::Message;
 use crate::app::state::State;

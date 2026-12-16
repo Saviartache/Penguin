@@ -3,8 +3,8 @@
 //! Правило из журнала сохраняется сразу: его добавляют, глядя на соединение,
 //! и ждут, что следующее такое пойдёт уже по-новому.
 
-use iced::{Task, mouse};
 use penguin_ipc::schema::LogLevel;
+use uikit::{Task, mouse};
 
 use crate::app::App;
 use crate::app::message::{LogsMessage, Message};
@@ -52,7 +52,7 @@ fn pressed(app: &mut App, index: usize, button: mouse::Button) -> Task<Message> 
         return Task::none();
     }
 
-    iced::clipboard::write(copy_text(line, &state.connection.lines[index]).to_owned())
+    uikit::clipboard::write(copy_text(line, &state.connection.lines[index]).to_owned())
 }
 
 fn copy_text<'a>(line: &'a crate::app::state::LogLine, text: &'a str) -> &'a str {

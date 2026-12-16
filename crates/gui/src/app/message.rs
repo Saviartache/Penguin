@@ -86,7 +86,7 @@ pub enum UpdateMessage {
 #[derive(Debug, Clone)]
 pub enum LogsMessage {
     /// Нажата запись: номер и кнопка мыши.
-    LinePressed(usize, iced::mouse::Button),
+    LinePressed(usize, uikit::mouse::Button),
     /// Ловить адрес.
     CatchHost(bool),
     /// Ширина адреса — номер варианта.
@@ -142,11 +142,11 @@ impl Screen {
 pub enum WindowMessage {
     /// Окно открыто: настоящий идентификатор (в `iced 0.14` приходит только
     /// событием), положение и размер для `Morph`.
-    Opened(iced::window::Id, Option<iced::Point>, iced::Size),
+    Opened(uikit::window::Id, Option<uikit::Point>, uikit::Size),
     /// Начато перетаскивание за шапку.
     DragStarted,
     /// Курсор сдвинулся.
-    CursorMoved(iced::Point),
+    CursorMoved(uikit::Point),
     /// Свернуть в лоток, без лотка — на панель задач; тоннель не трогается.
     Minimize,
     /// Достать окно из лотка.
@@ -172,7 +172,7 @@ pub enum WindowMessage {
     MoveSettled(i32, i32),
     /// Рабочая область монитора в логических координатах.
     #[cfg(windows)]
-    WorkArea(Option<iced::Rectangle>),
+    WorkArea(Option<uikit::Rectangle>),
 }
 
 /// Связь с демоном.

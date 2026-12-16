@@ -4,16 +4,13 @@
 //! Протоколов много, выбирают глазами: разделы по транспорту, в каждом — сетка.
 //! WireGuard ведёт не в форму, а в окно выбора способа ([`super::wireguard`]).
 
-use iced::widget::button;
-use iced::{Element, Length};
-use uikit::layout::{Flex, Grid, Sizable, Size, gap};
-use uikit::tokens::type_scale;
-use uikit::widgets::Modal;
+use uikit::Element;
+use uikit::layout::{Flex, Sizable, Size, gap};
+use uikit::widgets::{Modal, controls as ui};
 
 use crate::app::message::{Message, ServersMessage};
 use crate::app::state::State;
-use crate::forms::protocol::{self, Group, ProtocolSpec};
-use crate::ui;
+use crate::forms::protocol::{self, Group};
 
 /// Ширина окна — как у формы, без прыжка размера.
 const WIDTH: f32 = 620.0;
@@ -38,39 +35,20 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .max_width(WIDTH)
         .on_close(Message::Servers(ServersMessage::PickerClosed))
         .on_backdrop(Message::Servers(ServersMessage::PickerClosed))
-        .build()
         .into()
 }
 
 fn section<'a>(state: &'a State, group: &'static Group) -> Element<'a, Message> {
-    let grid = Grid::new(COLUMNS)
-        .extend(group.protocols.iter().map(|spec| row(state, spec)))
-        .gap(gap::XS);
-
-    Flex::col()
-        .w(Size::FILL)
-        .push_auto(ui::faint(
-            &state.palette,
-            (group.title)(crate::i18n::s()),
-            type_scale::MICRO,
-        ))
-        .push_auto(grid)
-        .gap(gap::XS)
-        .build()
-}
-
-fn row<'a>(state: &'a State, spec: &'static ProtocolSpec) -> Element<'a, Message> {
-    let label = iced::widget::text(spec.label)
-        .size(type_scale::LEAD)
-        .color(state.palette.text)
-        .width(Length::Fill);
-
-    button(label)
-        .width(Length::Fill)
-        .padding(gap::SM)
-        .style(uikit::button::ghost)
-        .on_press(Message::Servers(ServersMessage::ProtocolChosen(spec.id)))
-        .into()
+    let choices = group.protocols.iter().map(|spec| {
+        let action = Message::Servers(ServersMessage::ProtocolChosen(spec.id));
+        (spec.label, action)
+    });
+    ui::choice_grid(
+        &state.palette,
+        (group.title)(crate::i18n::s()),
+        COLUMNS,
+        choices,
+    )
 }
 
 #[cfg(test)]

@@ -7,12 +7,13 @@
 
 use std::time::{Duration, Instant};
 
-use iced::widget::{column, container, row};
-use iced::{Element, Length, Point, Size, Subscription, Task, Theme, window};
-use uikit::ThemeType;
 use uikit::layout::gap;
+use uikit::widget::{column, container};
 use uikit::widgets::Tabs;
-use uikit::window::{Anchor, Frame, Morph, WindowChrome, frame};
+use uikit::window::{Anchor, Bar, Morph, View, WindowChrome, frame};
+use uikit::{
+    Element, Event, Length, Point, Size, Subscription, Task, Theme, ThemeType, mouse, window,
+};
 
 use super::{Message, Screen, State, message, placement, state, update};
 use crate::screens;
@@ -100,21 +101,16 @@ impl App {
     }
 
     /// Собирает окно.
-    pub fn view(&self) -> Element<'_, Message> {
-        let header = uikit::window::header(self.window, TITLE)
-            .on_close(Message::Window(message::WindowMessage::Close))
-            .on_minimize(Message::Window(message::WindowMessage::Minimize))
-            .without_maximize()
-            .rounded(frame::RADIUS)
-            .extra(
-                row![
-                    uikit::window::dot_button(Message::PanelToggled),
-                    uikit::window::theme_switch(Message::ThemeToggle),
-                    super::status::indicator(&self.state),
-                ]
-                .spacing(gap::SM),
-            )
-            .build();
+    pub fn view(&self) -> View<'_, Message> {
+        let bar = Bar::new(
+            TITLE,
+            Message::Window(message::WindowMessage::Close),
+            Message::Window(message::WindowMessage::Minimize),
+            Message::ThemeToggle,
+        )
+        .action(Message::PanelToggled)
+        .indicator(self.state.status(), Some(Message::Screen(Screen::Logs)))
+        .on_drag(Message::Window(message::WindowMessage::DragStarted));
 
         // Предложение обновиться — поверх любого вида, компактного тоже.
         let body = container(if let Some(dialog) = screens::update::view(&self.state) {
@@ -127,11 +123,7 @@ impl App {
         .width(Length::Fill)
         .height(Length::Fill);
 
-        let root = column![header, body]
-            .width(Length::Fill)
-            .height(Length::Fill);
-
-        Frame::new(root).into()
+        View::new(bar, body)
     }
 
     /// Тема окна.
@@ -142,29 +134,24 @@ impl App {
     /// Подписки окна.
     pub fn subscription(&self) -> Subscription<Message> {
         let mut streams = vec![
-            iced::event::listen_with(|event, status, window_id| match event {
-                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(
-                    Message::Window(message::WindowMessage::CursorMoved(position)),
-                ),
-                // Нажатие, взятое виджетом, окну не достаётся.
-                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
-                    iced::mouse::Button::Left,
-                )) if status == iced::event::Status::Ignored => {
-                    Some(Message::Window(message::WindowMessage::DragStarted))
+            uikit::event::listen_with(|event, _, window_id| match event {
+                Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::Window(
+                    message::WindowMessage::CursorMoved(position),
+                )),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                | Event::Window(window::Event::Unfocused) => {
+                    Some(Message::Window(message::WindowMessage::DragStopped))
                 }
-                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                    iced::mouse::Button::Left,
-                )) => Some(Message::Window(message::WindowMessage::DragStopped)),
-                iced::Event::Window(iced::window::Event::Opened { position, size }) => Some(
-                    Message::Window(message::WindowMessage::Opened(window_id, position, size)),
-                ),
-                iced::Event::Window(iced::window::Event::CloseRequested) => {
+                Event::Window(window::Event::Opened { position, size }) => Some(Message::Window(
+                    message::WindowMessage::Opened(window_id, position, size),
+                )),
+                Event::Window(window::Event::CloseRequested) => {
                     Some(Message::Window(message::WindowMessage::Close))
                 }
-                iced::Event::Window(iced::window::Event::Moved(point)) => Some(Message::Window(
+                Event::Window(window::Event::Moved(point)) => Some(Message::Window(
                     message::WindowMessage::Moved(point.x as i32, point.y as i32),
                 )),
-                iced::Event::Window(iced::window::Event::Rescaled(_)) => {
+                Event::Window(window::Event::Rescaled(_)) => {
                     Some(Message::Window(message::WindowMessage::WorkAreaRequested))
                 }
                 _ => None,
@@ -187,7 +174,7 @@ impl App {
         }
         if self.state.connection.online && !self.state.config.subscriptions.is_empty() {
             streams.push(
-                iced::time::every(Duration::from_secs(60))
+                uikit::time::every(Duration::from_secs(60))
                     .map(|_| Message::Servers(message::ServersMessage::SubscriptionTick)),
             );
         }
@@ -195,14 +182,14 @@ impl App {
         let split = &self.state.split_tunnel;
         if split.dragging.is_some() && split.edge.is_some() {
             streams.push(
-                iced::time::every(update::rules::AUTO_SCROLL_TICK)
+                uikit::time::every(update::rules::AUTO_SCROLL_TICK)
                     .map(|_| Message::SplitTunnel(message::SplitTunnelMessage::AutoScroll)),
             );
         }
 
         // Таймер кадров — только пока что-то движется.
         if !self.morph.settled() || self.state.boot.typing() {
-            streams.push(iced::time::every(FRAME).map(Message::Frame));
+            streams.push(uikit::time::every(FRAME).map(Message::Frame));
         }
 
         Subscription::batch(streams)
@@ -388,9 +375,9 @@ impl App {
                 .on_select(|index| Message::Screen(Screen::from_index(index)))
                 .build()
                 .extend(screens::rules::mode::view(&self.state))
-                .align_y(iced::Alignment::Center),
+                .align_y(uikit::Alignment::Center),
         )
-        .padding(iced::Padding {
+        .padding(uikit::Padding {
             top: gap::MD,
             right: PAGE_PADDING,
             bottom: TAB_GAP,
@@ -401,7 +388,7 @@ impl App {
         let page = container(screens::view(&self.state))
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding(iced::Padding {
+            .padding(uikit::Padding {
                 top: 0.0,
                 right: PAGE_PADDING,
                 bottom: PAGE_PADDING,

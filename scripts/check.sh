@@ -23,6 +23,7 @@ run() {
 }
 
 run "fmt"    cargo fmt --all -- --check
+run "ui-kit" bash vendor/rust-ui-kit/scripts/check-consumer.sh
 run "clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
 run "build"  cargo build --locked --workspace
 run "test"   cargo test --locked --workspace
