@@ -7,21 +7,30 @@ fn assert_penguin(rgba: &[u8], width: u32, mark: usize) {
     let w = width as usize;
     let at = |v: usize| ((w - mark) * 128 + mark * v) / 256;
     let pixel = |x, y| pixels[at(y) * w + at(x)];
-    assert_eq!(pixel(187, 52), [255; 4], "белый глаз вверху справа {w}px");
-    for (x, y) in [(132, 74), (117, 161)] {
+    for eye in [99, 157] {
+        assert_eq!(pixel(eye, 55), [255; 4], "белый глаз {eye} {w}px");
+    }
+    for (x, y) in [(128, 74), (40, 146), (216, 146)] {
         let [red, _, blue, alpha] = pixel(x, y);
         assert!(
             blue > 155 && red < 100 && alpha == 255,
-            "спина и ласта {w}px"
+            "клюв и ласты {w}px"
         );
     }
-    assert_eq!(pixel(70, 42), pixels[0], "просвет над спиной {w}px");
-    for (x, y) in [(151, 173), (170, 159)] {
-        let [red, _, blue, alpha] = pixel(x, y);
+    let [red, green, blue, alpha] = pixel(128, 130);
+    assert!(
+        red > 100 && green > 210 && blue > 235 && alpha == 255,
+        "грудка {w}px"
+    );
+    for x in [94, 162] {
+        let [red, _, blue, alpha] = pixel(x, 236);
         // На 16 px лапка занимает лишь часть пикселя.
         assert!(blue > 155 && red < 135 && alpha >= 192, "лапка {x} {w}px");
     }
-    assert_eq!(pixel(218, 198), pixels[0], "просвет под клювом {w}px");
+    for x in [40, 216] {
+        assert_eq!(pixel(x, 42), pixels[0], "просвет у головы {x} {w}px");
+        assert_eq!(pixel(x, 224), pixels[0], "просвет под ластой {x} {w}px");
+    }
 }
 
 #[test]
@@ -75,25 +84,28 @@ fn macos_masks_its_own_corners_and_linux_preserves_alpha() {
 }
 
 #[test]
-fn tray_template_preserves_the_belly_flipper_feet_and_eye() {
+fn tray_template_preserves_the_front_facing_penguin() {
     let png = include_bytes!("../../../assets/tray.png");
     let (rgba, size) = icon::from_file_data(png, None).expect("tray").into_raw();
     assert_eq!((size.width, size.height), (64, 64));
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
     let alpha = |x: usize, y: usize| rgba[(y * 64 + x) * 4 + 3];
-    for (x, y) in [(39, 15), (29, 41), (45, 29), (40, 35), (39, 42), (45, 38)] {
-        assert_eq!(alpha(x, y), 255, "знак ({x}, {y})");
+    for (x, y) in [(31, 8), (31, 22), (9, 36), (16, 43), (24, 57)] {
+        assert_eq!(alpha(x, y), 255, "знак слева ({x}, {y})");
+        assert_eq!(alpha(63 - x, y), 255, "знак справа ({x}, {y})");
     }
     for (x, y) in [
         (0, 0),
-        (19, 16),
-        (46, 14),
-        (39, 28),
-        (43, 41),
-        (55, 49),
-        (63, 63),
+        (12, 12),
+        (25, 15),
+        (25, 24),
+        (31, 37),
+        (11, 51),
+        (31, 59),
+        (0, 63),
     ] {
-        assert_eq!(alpha(x, y), 0, "просвет ({x}, {y})");
+        assert_eq!(alpha(x, y), 0, "просвет слева ({x}, {y})");
+        assert_eq!(alpha(63 - x, y), 0, "просвет справа ({x}, {y})");
     }
 }
 

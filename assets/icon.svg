@@ -17,27 +17,30 @@
       <stop offset=".53" stop-color="#7eeaff"/>
       <stop offset="1" stop-color="#1aa8fa"/>
     </linearGradient>
-    <linearGradient id="flipper" x1=".18" y1="0" x2=".89" y2=".94">
+    <linearGradient id="flipper" x1=".87" y1="0" x2=".08" y2="1">
       <stop stop-color="#69fffc"/>
       <stop offset=".4" stop-color="#00b6ff"/>
       <stop offset="1" stop-color="#3033f4"/>
     </linearGradient>
   </defs>
   <!-- Для macOS знак занимает 832 px по центру непрозрачного холста #f6f7fb. -->
-  <path fill="url(#deep)" d="M159 149C159 161 168 166 180 170
-    Q176 164 180 162Q180 158 188 158Q176 154 166 143Z"/>
-  <path fill="url(#flipper)" d="M139 160C139 174 145 181 154 188
-    Q153 181 158 179Q161 174 169 175Q158 165 145 157Z"/>
-  <path fill="url(#deep)" d="M11 202C35 187 47 161 59 122C77 64 108 23 162 23
-    C187 23 207 35 218 55L251 58L218 83C210 112 194 134 167 151
-    C134 172 76 189 11 202Z"/>
-  <path fill="url(#polar)" d="M11 202C35 187 47 161 59 122C77 64 108 23 162 23
-    C179 23 194 29 205 39C158 22 121 57 99 104C79 147 50 183 11 202Z"/>
-  <path fill="url(#ice)" d="M11 202C72 182 128 136 153 94C168 70 187 64 218 83
-    C207 129 163 162 96 183Q49 197 11 202Z"/>
-  <path fill="url(#flipper)" d="M148 103C148 158 130 207 61 244
-    C84 206 91 171 100 140C107 119 119 106 148 103Z"/>
-  <path fill="#045ac8" d="M218 55L251 58L203 72Z"/>
-  <!-- Для ICO и малых кадров macOS глаз по центру пикселя, радиус не меньше 0,8 px. -->
-  <circle cx="187" cy="52" r="6.2" fill="#fff"/>
+  <path id="foot" fill="url(#polar)" d="M94 207C90 222 72 226 62 244
+    Q77 239 86 249Q99 241 115 248L112 215Z"/>
+  <use href="#foot" transform="translate(256 0) scale(-1 1)"/>
+  <path fill="url(#deep)" d="M128 8C96 8 76 29 64 62C54 90 38 107 26 130
+    L30 152L46 171C54 208 87 230 128 230C169 230 202 208 210 171
+    L226 152L230 130C218 107 202 90 192 62C180 29 160 8 128 8Z"/>
+  <path fill="url(#polar)" d="M64 62C76 29 96 8 128 8C149 8 165 17 177 33
+    C148 13 89 25 64 62Z"/>
+  <path fill="url(#ice)" d="M128 85C118 76 111 71 97 71C70 71 56 115 56 152
+    C56 198 88 230 128 230C168 230 200 198 200 152C200 115 186 71 159 71
+    C145 71 138 76 128 85Z"/>
+  <path id="wing" fill="url(#flipper)" d="M71 89C60 109 38 107 26 130
+    C14 153 9 182 6 216C37 182 94 151 71 89Z"/>
+  <use href="#wing" transform="translate(256 0) scale(-1 1)"/>
+  <path fill="#045ac8" d="M104 70L128 65L152 70L128 94Z"/>
+  <path fill="#008aff" d="M104 70L128 65V94Z"/>
+  <!-- Для ICO и малых кадров macOS глаза по центрам пикселей, радиус не меньше 0,8 px. -->
+  <circle cx="99" cy="55" r="6.2" fill="#fff"/>
+  <circle cx="157" cy="55" r="6.2" fill="#fff"/>
 </svg>
