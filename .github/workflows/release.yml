@@ -114,11 +114,24 @@ jobs:
           case "${{ matrix.system }}" in
             # В Git Bash нет ни `zip`, ни `tar` с zip; 7-Zip на машине есть.
             windows) 7z a -tzip "../$name.zip" ./* > /dev/null ;;
-            # `-y`: ссылка `penguin` внутрь связки должна остаться ссылкой, а
-            # не копией исполняемого файла.
-            macos) zip -qry "../$name.zip" . ;;
+            macos)
+              archive="../$name.zip"
+              ditto -c -k --norsrc "$PWD" "$archive"
+              echo "MACOS_ARCHIVE=dist/$name.zip" >> "$GITHUB_ENV"
+              ;;
             linux) tar -czf "../$name.tar.gz" . ;;
           esac
+
+      - name: проверка подписи распакованного приложения
+        if: matrix.system == 'macos'
+        run: |
+          bundle="$RUNNER_TEMP/extracted"
+          ditto -x -k "$MACOS_ARCHIVE" "$bundle"
+          app="$bundle/Penguin.app"
+          binary="$app/Contents/MacOS/penguin"
+          [[ -x "$binary" && -L "$bundle/penguin" && "$bundle/penguin" -ef "$binary" ]]
+          [[ "$(lipo -archs "$binary")" == "$(uname -m)" ]]
+          codesign --verify --strict -R '=identifier "Saviartache.Penguin"' "$app"
 
       - uses: actions/upload-artifact@v7
         with:

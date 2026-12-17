@@ -224,7 +224,7 @@ bundle_app() {
     local app="$dist/Penguin.app" version
 
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" || return 1
-    cp "target/$triple/release/penguin" "$app/Contents/MacOS/" || return 1
+    install -m 755 "target/$triple/release/penguin" "$app/Contents/MacOS/penguin" || return 1
 
     # Номер спрашивается у самой программы: так номер в свойствах связки и
     # номер, который печатает `--version`, не разъедутся.
@@ -254,6 +254,11 @@ bundle_app() {
 </dict>
 </plist>
 PLIST
+
+    # Подпись компоновщика не охватывает Info.plist и ресурсы приложения.
+    plutil -lint "$app/Contents/Info.plist" || return 1
+    codesign --force --sign - "$app" || return 1
+    codesign --verify --strict "$app" || return 1
 
     # Ссылка для терминала: `./penguin doctor` короче и привычнее, чем путь
     # внутрь связки. Файл тот же самый — роль он выбирает по аргументам.

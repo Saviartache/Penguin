@@ -9,7 +9,7 @@ use crate::release::Available;
 use crate::replace::replace_executable;
 use crate::target::Target;
 
-/// Проверяет архив по `SHA256SUMS`, достаёт исполняемый файл и кладёт его на место `executable`.
+/// Проверяет архив по `SHA256SUMS` и заменяет приложение macOS целиком или отдельный файл.
 ///
 /// Любой отказ до подмены оставляет прежний файл нетронутым.
 pub fn install_archive(
@@ -20,6 +20,11 @@ pub fn install_archive(
     executable: &Path,
 ) -> UpdateResult<()> {
     checksum::verify(archive, sums, &available.archive_name)?;
+    #[cfg(target_os = "macos")]
+    if let Some(app) = crate::bundle::root(executable) {
+        return crate::bundle::install(app, archive, target);
+    }
+
     let new = extract_member(target.format, archive, target.member)?;
     replace_executable(executable, &new)
 }
