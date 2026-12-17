@@ -84,28 +84,48 @@ fn macos_masks_its_own_corners_and_linux_preserves_alpha() {
 }
 
 #[test]
-fn tray_template_preserves_the_front_facing_penguin() {
+fn tray_template_keeps_the_waving_penguin_inside_the_menu_bar_margins() {
     let png = include_bytes!("../../../assets/tray.png");
     let (rgba, size) = icon::from_file_data(png, None).expect("tray").into_raw();
     assert_eq!((size.width, size.height), (64, 64));
-    assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
-    let alpha = |x: usize, y: usize| rgba[(y * 64 + x) * 4 + 3];
-    for (x, y) in [(31, 8), (31, 22), (9, 36), (16, 43), (24, 57)] {
-        assert_eq!(alpha(x, y), 255, "знак слева ({x}, {y})");
-        assert_eq!(alpha(63 - x, y), 255, "знак справа ({x}, {y})");
+    let pixels = rgba.as_chunks::<4>().0;
+    // macOS показывает весь холст в 18 pt. Оставляем самому знаку 13,5 pt.
+    for (i, pixel) in pixels.iter().enumerate() {
+        assert_eq!(pixel[..3], [0, 0, 0]);
+        if pixel[3] != 0 {
+            let (x, y) = (i % 64, i / 64);
+            assert!(
+                (8..56).contains(&x) && (8..56).contains(&y),
+                "поля ({x}, {y})"
+            );
+        }
+    }
+    let alpha = |x: usize, y: usize| pixels[y * 64 + x][3];
+    for (x, y) in [
+        (29, 10),
+        (23, 27),
+        (37, 25),
+        (30, 31),
+        (10, 40),
+        (52, 26),
+        (16, 36),
+        (47, 39),
+        (23, 53),
+        (41, 53),
+    ] {
+        assert_eq!(alpha(x, y), 255, "знак ({x}, {y})");
     }
     for (x, y) in [
-        (0, 0),
-        (12, 12),
-        (25, 15),
-        (25, 24),
-        (31, 37),
-        (11, 51),
-        (31, 59),
-        (0, 63),
+        (20, 21),
+        (36, 20),
+        (29, 27),
+        (31, 39),
+        (31, 54),
+        (13, 45),
+        (50, 42),
+        (49, 20),
     ] {
-        assert_eq!(alpha(x, y), 0, "просвет слева ({x}, {y})");
-        assert_eq!(alpha(63 - x, y), 0, "просвет справа ({x}, {y})");
+        assert_eq!(alpha(x, y), 0, "просвет ({x}, {y})");
     }
 }
 

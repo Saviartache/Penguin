@@ -1,21 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 256 256">
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <title>Penguin</title>
   <defs>
-    <g id="penguin" transform="translate(8 8) scale(.9375)">
-      <path fill-rule="evenodd" d="M128 8C96 8 76 29 64 62
-        C44 117 9 115 6 216Q33 192 46 161Q49 196 81 218
-        Q65 228 59 245Q75 239 86 249Q99 242 115 248L115 230
-        Q128 232 141 230L141 248Q157 242 170 249Q181 239 197 245
-        Q191 228 175 218Q207 196 210 161Q223 192 250 216
-        C247 115 212 117 192 62C180 29 160 8 128 8Z
-        M128 101C114 84 108 77 96 77C75 77 66 117 66 149
-        C66 184 92 211 128 211C164 211 190 184 190 149
-        C190 117 181 77 160 77C148 77 142 84 128 101Z
-        M87 53a12 12 0 1 0 24 0a12 12 0 1 0-24 0Z
-        M145 53a12 12 0 1 0 24 0a12 12 0 1 0-24 0Z"/>
+    <g id="penguin">
+      <path fill-rule="evenodd" d="M29 8C18 8 12 17 13 27
+        C13.5 31 8 34 8 41C8 45 12 44 15 39
+        Q15 46 21 50C14 56 24 58 30 53H34C40 58 50 56 43 50
+        Q50 45 49 35C58 29 57 16 53 20Q50 25 47 26C47 15 40 8 29 8Z
+        M29 19C22 14 16 20 17 28C17.5 32 20 32 19 37
+        C18 44 24 48 32 48C40 48 46 44 45 36
+        C44 31 43 31 43 25C43 17 35 13 29 19Z"/>
+      <circle cx="23" cy="27" r="2.7"/>
+      <circle cx="37" cy="25" r="2.7"/>
+      <path d="M27.5 30Q30 28 33.5 29Q35 30 32 33Q31 34 30 33.5Q26 31.5 27.5 30Z"/>
     </g>
   </defs>
   <!-- Для tray-linux.png включить тонкую кромку на случай отдельной темы панели. -->
-  <use href="#penguin" display="none" stroke="white" stroke-opacity=".75" stroke-width="12" stroke-linejoin="round"/>
+  <use href="#penguin" display="none" stroke="white" stroke-opacity=".75" stroke-width="3" stroke-linejoin="round"/>
   <use href="#penguin"/>
 </svg>
