@@ -7,29 +7,35 @@ fn assert_penguin(rgba: &[u8], width: u32, mark: usize) {
     let w = width as usize;
     let at = |v: usize| ((w - mark) * 128 + mark * v) / 256;
     let pixel = |x, y| pixels[at(y) * w + at(x)];
-    for eye in [99, 157] {
-        assert_eq!(pixel(eye, 55), [255; 4], "белый глаз {eye} {w}px");
+    for (x, y) in [(83, 103), (153, 93)] {
+        let [red, green, blue, alpha] = pixel(x, y);
+        assert!(
+            red < 50 && green < 80 && blue > 110 && alpha == 255,
+            "глаз {x} {w}px"
+        );
+        if mark >= 64 {
+            assert_eq!(pixel(x - 4, y - 5), [255; 4], "блик {x} {w}px");
+        }
     }
-    for (x, y) in [(128, 74), (40, 146), (216, 146)] {
+    for (x, y) in [(123, 123), (31, 151), (223, 98)] {
         let [red, _, blue, alpha] = pixel(x, y);
         assert!(
             blue > 155 && red < 100 && alpha == 255,
-            "клюв и ласты {w}px"
+            "клюв и ласты ({x}, {y}) {w}px"
         );
     }
-    let [red, green, blue, alpha] = pixel(128, 130);
+    let [red, green, blue, alpha] = pixel(128, 160);
     assert!(
         red > 100 && green > 210 && blue > 235 && alpha == 255,
         "грудка {w}px"
     );
-    for x in [94, 162] {
-        let [red, _, blue, alpha] = pixel(x, 236);
+    for x in [90, 166] {
+        let [red, _, blue, alpha] = pixel(x, 233);
         // На 16 px лапка занимает лишь часть пикселя.
         assert!(blue > 155 && red < 135 && alpha >= 192, "лапка {x} {w}px");
     }
-    for x in [40, 216] {
-        assert_eq!(pixel(x, 42), pixels[0], "просвет у головы {x} {w}px");
-        assert_eq!(pixel(x, 224), pixels[0], "просвет под ластой {x} {w}px");
+    for (x, y) in [(24, 82), (224, 40), (24, 216), (232, 175)] {
+        assert_eq!(pixel(x, y), pixels[0], "просвет ({x}, {y}) {w}px");
     }
 }
 
