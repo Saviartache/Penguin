@@ -6,10 +6,8 @@
 //! раз, правя правила.
 
 use uikit::layout::{Flex, gap, grow};
-use uikit::tokens::{ink, type_scale};
-use uikit::widget::text;
-use uikit::widgets::controls as ui;
-use uikit::widgets::{Modal, TextInput};
+use uikit::widgets::terminal::{DecisionStep, decision};
+use uikit::widgets::{EmptyState, Label, Modal, TextInput};
 use uikit::{Alignment, Element};
 
 use crate::app::message::{Message, SplitTunnelMessage};
@@ -27,19 +25,15 @@ pub fn view(state: &State) -> Element<'_, Message> {
 
     let form = Flex::row()
         .push_sized(
-            TextInput::new(crate::i18n::s().destination, &probe.probe_destination)
-                .on_input(|value| {
-                    Message::SplitTunnel(SplitTunnelMessage::ProbeDestinationChanged(value))
-                })
-                .build(),
+            TextInput::new(crate::i18n::s().destination, &probe.probe_destination).on_input(
+                |value| Message::SplitTunnel(SplitTunnelMessage::ProbeDestinationChanged(value)),
+            ),
             grow(3),
         )
         .push_sized(
-            TextInput::new(crate::i18n::s().process, &probe.probe_process)
-                .on_input(|value| {
-                    Message::SplitTunnel(SplitTunnelMessage::ProbeProcessChanged(value))
-                })
-                .build(),
+            TextInput::new(crate::i18n::s().process, &probe.probe_process).on_input(|value| {
+                Message::SplitTunnel(SplitTunnelMessage::ProbeProcessChanged(value))
+            }),
             grow(2),
         )
         .gap(gap::SM)
@@ -48,22 +42,21 @@ pub fn view(state: &State) -> Element<'_, Message> {
 
     let mut content = Flex::col().push_auto(form);
     if let Some(notice) = saved_notice(state) {
-        content = content.push_auto(text(notice).size(type_scale::BODY));
+        content = content.push_auto(Label::new(notice));
     }
     let content = content.push_auto(result(state)).gap(gap::MD).build();
 
     let mut modal = Modal::new(content)
         .title(crate::i18n::s().rule_probe)
         .max_width(WIDTH)
-        .on_close(Message::SplitTunnel(SplitTunnelMessage::ProbeClosed))
-        .on_backdrop(Message::SplitTunnel(SplitTunnelMessage::ProbeClosed));
+        .on_dismiss(Message::SplitTunnel(SplitTunnelMessage::ProbeClosed));
 
     // Пустой адрес — не запрос.
     if !probe.probe_destination.trim().is_empty() {
         modal = modal.on_enter(Message::SplitTunnel(SplitTunnelMessage::ProbeRequested));
     }
 
-    modal.build().into()
+    modal.into()
 }
 
 fn saved_notice(state: &State) -> Option<&'static str> {
@@ -72,47 +65,20 @@ fn saved_notice(state: &State) -> Option<&'static str> {
 
 /// Ответ проверки; до первой проверки — строка о том, чего ждут.
 fn result(state: &State) -> Element<'_, Message> {
-    let palette = &state.palette;
     let Some(explanation) = state.split_tunnel.probe_result.as_ref() else {
-        return ui::empty(palette, crate::i18n::s().probe_hint);
+        return EmptyState::message(crate::i18n::s().probe_hint)
+            .compact()
+            .into();
     };
 
-    let verdict =
-        text(format!("{} — {}", explanation.decision, explanation.reason)).size(type_scale::LEAD);
-
-    let rows = explanation
-        .rules
-        .iter()
-        .map(|rule| {
-            // Три состояния: «сработало» и «сработало бы, не будь предыдущего».
-            let (mark, level) = match (rule.decisive, rule.matched) {
-                (true, _) => (">", ink::SECONDARY),
-                (false, true) => ("·", ink::TERTIARY),
-                (false, false) => (" ", ink::TERTIARY),
-            };
-            let color = ink::level(palette, level);
-
-            Flex::row()
-                .push_auto(text(mark).size(type_scale::BODY).color(color))
-                .push(
-                    text(format!("{}  ({})", rule.name, rule.condition))
-                        .size(type_scale::BODY)
-                        .color(color),
-                )
-                .gap(gap::SM)
-                .align(Alignment::Start)
-                .build()
-        })
-        .collect::<Vec<Element<'_, Message>>>();
-
-    Flex::col()
-        .push_auto(verdict)
-        .push_auto(ui::scroll_box(
-            Flex::col().extend(rows).gap(gap::XS).build(),
-            TRACE_HEIGHT,
-        ))
-        .gap(gap::SM)
-        .build()
+    let verdict = format!("{} — {}", explanation.decision, explanation.reason);
+    let steps = explanation.rules.iter().map(|rule| DecisionStep {
+        name: &rule.name,
+        condition: &rule.condition,
+        matched: rule.matched,
+        decisive: rule.decisive,
+    });
+    decision(verdict, steps, TRACE_HEIGHT)
 }
 
 #[cfg(test)]

@@ -5,20 +5,14 @@
 //! разделам само — порт, вписанный среди адресов, уходит в порты; непонятое
 //! остаётся в поле, чтобы его поправили.
 
-use uikit::layout::{Flex, gap};
-use uikit::theme::Palette;
-use uikit::tokens::type_scale;
-use uikit::widget::text;
-use uikit::widgets::{ButtonVariant, TextInput, controls as ui, terminal as table};
-use uikit::{Alignment, Element};
+use uikit::layout::gap;
+use uikit::widgets::{Button, Choice, ChoiceList, TextInput, form};
+use uikit::{Element, Sizable};
 
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
 use crate::forms::punycode::to_unicode;
 use crate::forms::rule::{Draft, HostKind, Section, host_kind};
-
-/// Ширина кнопки «убрать» — как у кнопок строки таблицы групп.
-const REMOVE_WIDTH: f32 = 30.0;
 
 /// Собирает раздел; `height` — высота списка, общая с разделом приложений.
 pub fn view<'a>(
@@ -34,76 +28,43 @@ pub fn view<'a>(
         Section::Ports => strings.ports_hint,
         Section::Apps | Section::Hosts => strings.hosts_hint,
     };
-    let mut add = ui::button(ButtonVariant::Secondary, strings.add);
-    if !entry.trim().is_empty() {
-        add = add.on_press(Message::SplitTunnel(
-            SplitTunnelMessage::DraftEntrySubmitted,
-        ));
-    }
-    let field = Flex::row()
-        .push(
-            TextInput::new(hint, entry)
-                .on_input(|value| {
-                    Message::SplitTunnel(SplitTunnelMessage::DraftEntryChanged(value))
-                })
-                .on_submit(Message::SplitTunnel(
-                    SplitTunnelMessage::DraftEntrySubmitted,
-                ))
-                .build(),
-        )
-        .push_auto(add)
-        .gap(gap::SM)
-        .align(Alignment::Center)
-        .build();
+    let input = TextInput::new(hint, entry)
+        .on_input(|value| Message::SplitTunnel(SplitTunnelMessage::DraftEntryChanged(value)));
+    let submit = (!entry.trim().is_empty()).then_some(Message::SplitTunnel(
+        SplitTunnelMessage::DraftEntrySubmitted,
+    ));
+    let field = form::submit(input, Button::secondary(strings.add), submit);
 
     let values = draft.values(section);
-    let shown = matching(values, entry);
-    let list: Element<'a, Message> = if values.is_empty() {
-        ui::empty(&state.palette, strings.values_empty)
-    } else if shown.is_empty() {
-        ui::empty(&state.palette, strings.values_not_found)
+    let reason = if values.is_empty() {
+        strings.values_empty
     } else {
-        let rows = shown
-            .into_iter()
-            .map(|value| row(&state.palette, value))
-            .collect::<Vec<_>>();
-        ui::scroll_box(Flex::col().extend(rows).gap(gap::XS).build(), height)
+        strings.values_not_found
     };
-
-    Flex::col()
-        .push_auto(field)
-        .push_auto(list)
-        .gap(gap::SM)
-        .build()
+    let rows = matching(values, entry).into_iter().map(|value| {
+        let (shown, kind) = describe(value);
+        let remove = SplitTunnelMessage::DraftValueRemoved(value.clone());
+        Choice::removable(shown, kind, Message::SplitTunnel(remove))
+    });
+    ChoiceList::new(rows)
+        .empty_message(reason)
+        .spacing(gap::XS)
+        .h(height)
+        .filtered(field)
 }
 
-/// Строка значения с кнопкой «убрать».
-fn row<'a>(palette: &Palette, value: &'a str) -> Element<'a, Message> {
+fn describe(value: &str) -> (String, Option<&'static str>) {
     // Пометка вида (`=`, `*…*`, `.`) — для ввода; в списке вид сказан словами,
     // а имя `xn--…` — кириллицей, как его вписали.
     let strings = crate::i18n::s();
-    let (shown, kind) = match host_kind(value) {
+    match host_kind(value) {
         Some((HostKind::Exact, name)) => (to_unicode(name), Some(strings.host_exact)),
         Some((HostKind::Keyword, word)) => (word.to_owned(), Some(strings.host_keyword)),
         Some((HostKind::Zone, zone)) => (format!(".{}", to_unicode(zone)), Some(strings.host_zone)),
         Some((HostKind::Country, code)) => (code.to_owned(), Some(strings.host_country)),
         Some((HostKind::Suffix, name)) => (to_unicode(name), None),
         _ => (value.to_owned(), None),
-    };
-
-    let mut line = Flex::row().push_auto(text(shown).size(type_scale::BODY));
-    if let Some(kind) = kind {
-        line = line.push_auto(ui::faint(palette, kind, type_scale::MICRO));
     }
-    line.push(ui::spring())
-        .push_auto(table::action(
-            "×",
-            REMOVE_WIDTH,
-            Message::SplitTunnel(SplitTunnelMessage::DraftValueRemoved(value.to_owned())),
-        ))
-        .gap(gap::SM)
-        .align(Alignment::Center)
-        .build()
 }
 
 /// Значения, в которых встречается набранное; пустое поле — все.

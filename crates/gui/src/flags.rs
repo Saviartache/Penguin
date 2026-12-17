@@ -9,7 +9,7 @@
 use std::sync::LazyLock;
 
 use uikit::Rectangle;
-use uikit::widget::image;
+use uikit::widgets::image;
 
 /// Коды в порядке плиток спрайта: слева направо, сверху вниз.
 const CODES: [&str; 256] = [

@@ -3,8 +3,7 @@
 use penguin_config::schema::SubscriptionRule;
 use penguin_config::schema::routing::TunnelMode;
 use uikit::Element;
-use uikit::tokens::ink;
-use uikit::widgets::terminal::{self as table, grid};
+use uikit::widgets::terminal::{self as table, grid::Emphasis};
 
 use super::{columns, describe_action};
 use crate::app::message::{Message, SplitTunnelMessage};
@@ -75,24 +74,20 @@ fn rule_row<'a>(
             enabled: !rule.enabled,
         })
     });
-    let dim = ink::level(&state.palette, ink::TERTIARY);
-    let color = if rule.enabled {
-        state.palette.text
+    let emphasis = if rule.enabled {
+        Emphasis::Active
     } else {
-        dim
+        Emphasis::Disabled
     };
-    let line = columns(
+    columns(
+        &state.palette,
+        emphasis,
         kind,
         name,
         describe_action(&rule.action),
-        rule.enabled,
-        color,
-        color,
-    );
-    uikit::widget::row![
-        table::selectable(line, rule.enabled, toggle),
-        grid::command(t.pin_rule, None)
-    ]
+    )
+    .selectable(rule.enabled, toggle)
+    .actions([(t.pin_rule, None)])
     .into()
 }
 

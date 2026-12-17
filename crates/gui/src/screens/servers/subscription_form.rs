@@ -3,10 +3,9 @@
 use penguin_config::schema::{SubscriptionSettings as Settings, SubscriptionSort as Sort};
 use uikit::Element;
 use uikit::layout::{Flex, gap};
-use uikit::widgets::form::fluid;
-use uikit::widgets::settings::field;
+use uikit::widgets::form::{self, fluid};
 use uikit::widgets::terminal::field_group;
-use uikit::widgets::{Checkbox, Select, TextInput, controls as ui};
+use uikit::widgets::{Checkbox, Select, TextInput};
 
 use crate::app::message::{Message, ServersMessage};
 use crate::app::state::State;
@@ -55,7 +54,7 @@ pub(super) fn source(draft: &Draft, locked: bool) -> Element<'_, Message> {
     if !locked {
         name = name.on_input(move |title| changed(s, |next| next.title = title));
     }
-    let name = field(t.rule_name, name);
+    let name = form::stacked(t.rule_name, name);
     if draft.id.is_some() {
         return name;
     }
@@ -65,7 +64,7 @@ pub(super) fn source(draft: &Draft, locked: bool) -> Element<'_, Message> {
             input.on_input(|value| Message::Servers(ServersMessage::SubscriptionKeyChanged(value)));
     }
     fluid(COLUMN_MIN)
-        .push(field(t.link, input))
+        .push(form::stacked(t.link, input))
         .push(name)
         .into()
 }
@@ -126,10 +125,10 @@ fn device(s: &Settings) -> Element<'_, Message> {
     });
     Flex::col()
         .gap(gap::MD)
-        .push_auto(ui::form_row("User-Agent", user_agent::picker(s)))
+        .push_auto(form::proportional("User-Agent", user_agent::picker(s)))
         .push_auto(hwid)
         .push_auto(cookie)
-        .push_auto(ui::form_row(t.subscription_seconds, timeout))
+        .push_auto(form::proportional(t.subscription_seconds, timeout))
         .build()
 }
 
@@ -143,7 +142,7 @@ fn schedule(s: &Settings, https: bool) -> Element<'_, Message> {
     if !s.auto_update {
         return toggles.build();
     }
-    let interval = ui::form_row(t.subscription_hours, Interval::picker(s, https));
+    let interval = form::proportional(t.subscription_hours, Interval::picker(s, https));
     if https {
         toggles.push_auto(interval).build()
     } else {
@@ -152,25 +151,13 @@ fn schedule(s: &Settings, https: bool) -> Element<'_, Message> {
 }
 
 fn order(s: &Settings) -> Element<'_, Message> {
-    let choices = [Sort::Original, Sort::Ping, Sort::Name].map(Order);
-    let select = Select::new(choices, Some(Order(s.sort)), move |Order(value)| {
+    let choices = [Sort::Original, Sort::Ping, Sort::Name]
+        .into_iter()
+        .zip(crate::i18n::s().subscription_orders);
+    let select = Select::keyed(choices, Some(s.sort), move |value| {
         changed(s, |next| next.sort = value)
     });
-    ui::form_row(crate::i18n::s().subscription_sort, select)
-}
-
-#[derive(Clone, PartialEq)]
-struct Order(Sort);
-
-impl std::fmt::Display for Order {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let labels = crate::i18n::s().subscription_orders;
-        f.write_str(match self.0 {
-            Sort::Original => labels[0],
-            Sort::Ping => labels[1],
-            Sort::Name => labels[2],
-        })
-    }
+    form::proportional(crate::i18n::s().subscription_sort, select)
 }
 
 fn toggle<'a>(

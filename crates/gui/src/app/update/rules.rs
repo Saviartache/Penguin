@@ -10,7 +10,7 @@ use penguin_config::import::{Imported, parse_surge};
 use penguin_config::schema::rule::RuleConfig;
 use penguin_ipc::schema::{LogLevel, Request};
 use uikit::Task;
-use uikit::widget::scrollable::AbsoluteOffset;
+use uikit::widgets::scrollable::AbsoluteOffset;
 
 use crate::app::App;
 use crate::app::message::{FileFailure, Message, SplitTunnelMessage};
@@ -529,7 +529,7 @@ fn auto_scroll(split: &SplitTunnelState) -> Task<Message> {
         ScrollEdge::Top => -SCROLL_STEP,
         ScrollEdge::Bottom => SCROLL_STEP,
     };
-    uikit::widget::operation::scroll_by(list::SCROLL, AbsoluteOffset { x: 0.0, y: step })
+    uikit::widgets::operation::scroll_by(list::SCROLL, AbsoluteOffset { x: 0.0, y: step })
 }
 
 /// Взятое правило встаёт на место строки под курсором и едет дальше с ним.

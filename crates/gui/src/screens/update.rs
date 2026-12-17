@@ -3,9 +3,7 @@
 //! Узкое, чтобы помещаться и в компактное окно: показывается поверх любого вида.
 
 use uikit::Element;
-use uikit::tokens::type_scale;
-use uikit::widget::text;
-use uikit::widgets::Modal;
+use uikit::widgets::{Label, Modal};
 
 use crate::app::message::{Message, UpdateMessage};
 use crate::app::state::{State, UpdateStatus};
@@ -20,14 +18,13 @@ pub fn view(state: &State) -> Option<Element<'_, Message>> {
     if !state.updates.dialog || !matches!(status, UpdateStatus::Available(_)) {
         return None;
     }
-    let content = text(version_line(status)).size(type_scale::BODY);
+    let content = Label::new(version_line(status));
 
     let modal = Modal::new(content)
         .title(crate::i18n::s().update_title)
         .max_width(WIDTH)
         .on_enter(Message::Update(UpdateMessage::Install))
-        .on_close(Message::Update(UpdateMessage::Dismissed))
-        .on_backdrop(Message::Update(UpdateMessage::Dismissed));
+        .on_dismiss(Message::Update(UpdateMessage::Dismissed));
 
     Some(modal.into())
 }

@@ -1,12 +1,9 @@
 //! Настройки и подтверждение удаления подписки из обеих таблиц.
 
-use uikit::layout::{Flex, gap};
-use uikit::scrollbar;
+use uikit::Element;
+use uikit::layout::gap;
 use uikit::tokens::type_scale;
-use uikit::widget::{container, scrollable, text};
-use uikit::widgets::modal::Tone;
-use uikit::widgets::{Modal, controls as ui};
-use uikit::{Element, Length};
+use uikit::widgets::{Label, Modal, ScrollList, badge::Tone, column};
 
 use super::subscription_form;
 use crate::app::message::{Message, ServersMessage as Action};
@@ -45,37 +42,28 @@ fn editor<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
             .on_close(close)
             .into();
     }
-    let form = container(subscription_form::form(state, draft))
-        .padding(scrollbar::safe(0.0))
-        .width(Length::Fill);
-    let scroll = scrollable(form).width(Length::Fill).height(Length::Shrink);
-    Modal::new(container(scroll).max_height(350))
+    let form = ScrollList::new(column![subscription_form::form(state, draft)]).limited(350);
+    Modal::new(form)
         .title(title)
         .max_width(740.0)
-        .on_close(close.clone())
         .on_enter(Message::Servers(Action::SubscriptionSubmit))
-        .on_backdrop(close)
+        .on_dismiss(close)
         .into()
 }
 
 fn confirm<'a>(state: &'a State, id: &str) -> Element<'a, Message> {
     let strings = crate::i18n::s();
     let cancel = Message::Servers(Action::SubscriptionConfirm(None));
-    let body = Flex::col()
-        .push_auto(text(group::title(state, id).to_owned()).size(type_scale::LEAD))
-        .push_auto(ui::muted(
-            &state.palette,
-            strings.subscription_confirm,
-            type_scale::BODY,
-        ))
-        .gap(gap::SM);
-    let mut modal = Modal::new(body.build())
-        .title(strings.remove)
-        .tone(Tone::Danger);
+    let body = column![
+        Label::lead(group::title(state, id).to_owned()),
+        Label::muted(strings.subscription_confirm).size(type_scale::BODY),
+    ]
+    .spacing(gap::SM);
+    let mut modal = Modal::new(body).title(strings.remove).tone(Tone::Danger);
     if state.connection.online && !state.servers.subscription_busy {
         modal = modal.on_enter(Message::Servers(Action::SubscriptionRemove(id.into())));
     }
-    modal.on_close(cancel.clone()).on_backdrop(cancel).into()
+    modal.on_dismiss(cancel).into()
 }
 
 #[cfg(test)]

@@ -1,8 +1,7 @@
 //! Добавление отдельного профиля WireGuard вручную или из файла `.conf`.
 
 use uikit::Element;
-use uikit::widget::Space;
-use uikit::widgets::Modal;
+use uikit::widgets::{Modal, Space};
 
 use crate::app::message::{Message, ServersMessage};
 use crate::app::state::State;
@@ -20,8 +19,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
             strings.wireguard_manual,
             Message::Servers(ServersMessage::WireguardManual),
         )
-        .on_close(Message::Servers(ServersMessage::WireguardClosed))
-        .on_backdrop(Message::Servers(ServersMessage::WireguardClosed));
+        .on_dismiss(Message::Servers(ServersMessage::WireguardClosed));
     if !state.servers.importing_conf {
         modal = modal.frame_action(
             strings.wireguard_from_conf,

@@ -5,12 +5,12 @@
 
 use penguin_config::schema::profile::Profile;
 use penguin_core::id::ProfileId;
-use uikit::layout::{Flex, Sizable, Size, gap, px};
-use uikit::tokens::ink;
-use uikit::widget::text::IntoFragment;
-use uikit::widgets::terminal::{self as table, BUTTON_HEIGHT, DASH, ROW_GAP, grid};
-use uikit::widgets::{ButtonVariant, Flag, controls as ui};
-use uikit::{Alignment, Color, Element};
+use uikit::Element;
+use uikit::layout::{Flex, Sizable, Size};
+use uikit::text::IntoFragment;
+use uikit::widgets::Flag;
+use uikit::widgets::terminal::grid::{Emphasis, Entry};
+use uikit::widgets::terminal::{self as table, DASH, ROW_GAP, Toolbar};
 
 use super::groups::{self, Pings};
 use crate::app::TAB_GAP;
@@ -26,45 +26,21 @@ const LATENCY_WIDTH: f32 = 72.0;
 
 /// Собирает вкладку: кнопки и панель под ними; прокручивается список внутри панели.
 pub fn view(state: &State) -> Element<'_, Message> {
-    Flex::col()
-        .w(Size::FILL)
-        .h(Size::FILL)
-        .push_auto(toolbar(state))
-        .push(panel(state))
-        .gap(TAB_GAP)
-        .build()
-}
-
-fn toolbar(state: &State) -> Element<'_, Message> {
     let strings = crate::i18n::s();
-    // Во время прогона та же кнопка его останавливает.
-    let probe = if state.servers.probe.is_running() {
-        ui::button(ButtonVariant::Secondary, strings.probe_stop)
-            .on_press(Message::Servers(ServersMessage::ProbeStopped))
+    let (label, probe) = if state.servers.probe.is_running() {
+        (strings.probe_stop, ServersMessage::ProbeStopped)
     } else {
-        ui::button(ButtonVariant::Secondary, strings.probe)
-            .on_press(Message::Servers(ServersMessage::Probe))
-    }
-    .h(px(BUTTON_HEIGHT));
-
-    let mut add =
-        ui::button(ButtonVariant::Secondary, strings.subscription_add).h(px(BUTTON_HEIGHT));
-    if !state.servers.subscription_locked() {
-        add = add.on_press(Message::Servers(ServersMessage::SubscriptionOpen(None)));
-    }
-
-    Flex::row()
-        .push_auto(
-            ui::button(ButtonVariant::Primary, crate::i18n::s().add_server)
-                .h(px(BUTTON_HEIGHT))
-                .on_press(Message::Servers(ServersMessage::PickerOpened)),
-        )
-        .push_auto(add)
-        .push_auto(probe)
-        .push(ui::spring())
-        .gap(gap::SM)
-        .align(Alignment::Center)
-        .build()
+        (strings.probe, ServersMessage::Probe)
+    };
+    let add = (!state.servers.subscription_locked())
+        .then_some(Message::Servers(ServersMessage::SubscriptionOpen(None)));
+    Toolbar::new(
+        strings.add_server,
+        Message::Servers(ServersMessage::PickerOpened),
+    )
+    .action(strings.subscription_add, add)
+    .action(label, Message::Servers(probe))
+    .panel(panel(state), TAB_GAP)
 }
 
 fn panel(state: &State) -> Element<'_, Message> {
@@ -82,16 +58,15 @@ fn panel(state: &State) -> Element<'_, Message> {
 /// Шапка с тем же отступом и местом под действие, что у строки.
 fn head(state: &State) -> Element<'_, Message> {
     let strings = crate::i18n::s();
-    let dim = ink::level(&state.palette, ink::SECONDARY);
-
-    let titles = columns(
-        None,
-        (strings.profile, dim),
-        (strings.server, dim),
-        (strings.protocol, strings.server_details, dim),
-        (strings.latency, dim),
-    );
-    grid::heading(titles, strings.table_actions, 2, dim)
+    columns(
+        &state.palette,
+        Emphasis::Heading,
+        (None, strings.profile),
+        strings.server,
+        (strings.protocol, strings.server_details),
+        strings.latency,
+    )
+    .heading(strings.table_actions, 2)
 }
 
 fn rows(state: &State) -> Element<'_, Message> {
@@ -141,25 +116,17 @@ fn row<'a>(
 ) -> Element<'a, Message> {
     let id = profile.id.to_string();
     let selected = active == Some(&profile.id);
-    let cells = profile_cells(state, profile, selected, hidden, pings);
-    let select = table::selectable(
-        cells,
-        selected,
-        (!selected && !state.connection.locks_profile())
-            .then(|| Message::Servers(ServersMessage::Select(id.clone()))),
-    );
-
+    let select = (!selected && !state.connection.locks_profile())
+        .then(|| Message::Servers(ServersMessage::Select(id.clone())));
     let t = crate::i18n::s();
     let edit = (!hidden).then(|| Message::Servers(ServersMessage::EditorOpened(id.clone())));
     let ping = Message::Servers(ServersMessage::ProbeOne(id.clone()));
-    let line = uikit::widget::row![
-        select,
-        grid::command(t.edit, edit),
-        grid::command(t.ping, Some(ping))
-    ]
-    .align_y(Alignment::Center);
     let remove = (!hidden).then_some(Message::Servers(ServersMessage::Removed(id)));
-    ui::context_action(line, remove)
+    profile_cells(state, profile, selected, hidden, pings)
+        .selectable(selected, select)
+        .actions([(t.edit, edit), (t.ping, Some(ping))])
+        .context(remove)
+        .into()
 }
 
 fn profile_cells<'a>(
@@ -168,19 +135,12 @@ fn profile_cells<'a>(
     selected: bool,
     hidden: bool,
     pings: &Pings<'_>,
-) -> Element<'a, Message> {
-    let palette = &state.palette;
-
-    // Выбранный ярче: «какой сейчас» должно находиться боковым зрением.
-    let (name_ink, server_ink) = if selected {
-        (palette.text, ink::level(palette, ink::SECONDARY))
+) -> Entry<'a, Message> {
+    let emphasis = if selected {
+        Emphasis::Active
     } else {
-        (
-            ink::level(palette, ink::SECONDARY),
-            ink::level(palette, ink::TERTIARY),
-        )
+        Emphasis::Normal
     };
-    let protocol_ink = ink::level(palette, ink::TERTIARY);
     let detail = if profile.is_managed() {
         note(profile)
     } else {
@@ -193,14 +153,15 @@ fn profile_cells<'a>(
     };
 
     columns(
-        state.servers.countries.flag(profile),
-        (groups::display_name(profile), name_ink),
-        (server.unwrap_or(DASH), server_ink),
-        (&profile.outbound.protocol, detail, protocol_ink),
+        &state.palette,
+        emphasis,
         (
-            latency(&profile.id, pings),
-            ink::level(palette, ink::SECONDARY),
+            state.servers.countries.flag(profile),
+            groups::display_name(profile),
         ),
+        server.unwrap_or(DASH),
+        (&profile.outbound.protocol, detail),
+        latency(&profile.id, pings),
     )
 }
 
@@ -218,24 +179,17 @@ fn note(profile: &Profile) -> &'static str {
 
 /// Ряд ячеек — общий для шапки и строк, чтобы столбцы не разъезжались.
 fn columns<'a>(
-    flag: Option<flags::Flag>,
-    (name, name_ink): (&'a str, Color),
-    (server, server_ink): (&'a str, Color),
-    (protocol, detail, protocol_ink): (&'a str, &'a str, Color),
-    (latency, latency_ink): (impl IntoFragment<'a>, Color),
-) -> Element<'a, Message> {
-    let endpoint = grid::fields(
-        (server, server_ink),
-        [
-            (protocol, protocol_ink, PROTOCOL_WIDTH),
-            (detail, protocol_ink, DETAIL_WIDTH),
-        ],
-    );
+    palette: &uikit::theme::Palette,
+    emphasis: Emphasis,
+    (flag, name): (Option<flags::Flag>, &'a str),
+    server: &'a str,
+    (protocol, detail): (&'a str, &'a str),
+    latency: impl IntoFragment<'a>,
+) -> Entry<'a, Message> {
     let mark = Flag::slot(flag.map(flags::Flag::icon));
-    grid::start(mark, grid::name(name, name_ink))
-        .push(endpoint)
-        .push(grid::end(latency, latency_ink, LATENCY_WIDTH))
-        .into()
+    Entry::new(palette, emphasis, mark, name)
+        .details(server, [(protocol, PROTOCOL_WIDTH), (detail, DETAIL_WIDTH)])
+        .end(latency, LATENCY_WIDTH)
 }
 
 fn latency(id: &ProfileId, pings: &Pings<'_>) -> String {
@@ -251,6 +205,7 @@ mod tests {
     use penguin_config::schema::outbound::RawOutbound;
     use serde_json::json;
     use uikit::Length;
+    use uikit::widgets::terminal::grid;
 
     use super::*;
 

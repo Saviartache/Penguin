@@ -26,6 +26,10 @@ impl Action {
     /// Все действия в порядке показа.
     pub const ALL: [Self; 3] = [Self::Tunnel, Self::Direct, Self::Block];
 
+    pub fn choices() -> [(Self, &'static str); 3] {
+        Self::ALL.map(|action| (action, action.label()))
+    }
+
     /// Подпись на текущем языке.
     pub fn label(self) -> &'static str {
         match self {

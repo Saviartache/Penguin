@@ -16,7 +16,7 @@ use std::net::SocketAddr;
 use penguin_config::schema::network::InboundConfig;
 use uikit::Element;
 use uikit::layout::{Flex, Sizable, Size, gap};
-use uikit::widget::text::IntoFragment;
+use uikit::text::IntoFragment;
 use uikit::widgets::terminal::{self as table, Setting, section};
 
 use crate::app::message::{Message, SettingsMessage, UpdateMessage};
@@ -240,7 +240,7 @@ fn row<'a>(
     setting
         .on_press_maybe(Some(Message::Settings(next)))
         .on_right_press(Message::Settings(previous))
-        .build()
+        .into()
 }
 
 /// «SOCKS5-прокси для приложений на 127.0.0.1:1080»: адрес — заданный в файле
@@ -259,7 +259,7 @@ fn update_row(state: &State) -> Element<'_, Message> {
     Setting::new(palette, version_line(status), label, message.is_some())
         .bright_label(matches!(status, UpdateStatus::Available(_)))
         .on_press_maybe(message.map(Message::Update))
-        .build()
+        .into()
 }
 
 /// Что сделает нажатие на строку; пока занято — ничего.

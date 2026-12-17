@@ -28,7 +28,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
     if !state.connection.lines.is_empty() {
         console = console.status(Status::info(strings.log_hint).at(StatusCorner::TopRight));
     }
-    console.build()
+    console.into()
 }
 
 #[cfg(test)]

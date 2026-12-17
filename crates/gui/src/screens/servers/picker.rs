@@ -9,7 +9,6 @@ use uikit::layout::{Flex, Sizable, Size, gap};
 use uikit::widgets::{Modal, controls as ui};
 
 use crate::app::message::{Message, ServersMessage};
-use crate::app::state::State;
 use crate::forms::protocol::{self, Group};
 
 /// Ширина окна — как у формы, без прыжка размера.
@@ -22,10 +21,10 @@ const HEIGHT: f32 = 380.0;
 const COLUMNS: usize = 3;
 
 /// Собирает окно выбора протокола.
-pub fn view(state: &State) -> Element<'_, Message> {
+pub fn view() -> Element<'static, Message> {
     let list = Flex::col()
         .w(Size::FILL)
-        .extend(protocol::GROUPS.iter().map(|group| section(state, group)))
+        .extend(protocol::GROUPS.iter().map(section))
         .gap(gap::MD)
         .build();
 
@@ -33,22 +32,16 @@ pub fn view(state: &State) -> Element<'_, Message> {
     Modal::new(ui::scroll_box(list, HEIGHT))
         .title(crate::i18n::s().choose_protocol)
         .max_width(WIDTH)
-        .on_close(Message::Servers(ServersMessage::PickerClosed))
-        .on_backdrop(Message::Servers(ServersMessage::PickerClosed))
+        .on_dismiss(Message::Servers(ServersMessage::PickerClosed))
         .into()
 }
 
-fn section<'a>(state: &'a State, group: &'static Group) -> Element<'a, Message> {
+fn section(group: &'static Group) -> Element<'static, Message> {
     let choices = group.protocols.iter().map(|spec| {
         let action = Message::Servers(ServersMessage::ProtocolChosen(spec.id));
         (spec.label, action)
     });
-    ui::choice_grid(
-        &state.palette,
-        (group.title)(crate::i18n::s()),
-        COLUMNS,
-        choices,
-    )
+    ui::choice_grid((group.title)(crate::i18n::s()), COLUMNS, choices)
 }
 
 #[cfg(test)]
@@ -57,8 +50,7 @@ mod tests {
 
     #[test]
     fn renders_every_protocol_in_the_catalog() {
-        let state = State::default();
-        let _ = view(&state);
+        let _ = view();
         assert!(protocol::ALL.len() >= 4);
     }
 

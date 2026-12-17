@@ -7,11 +7,11 @@
 
 use uikit::layout::{Flex, gap};
 use uikit::text::short_path as shorten;
-use uikit::theme::Palette;
 use uikit::tokens::type_scale;
-use uikit::widget::{Space, text};
-use uikit::widgets::{ButtonVariant, Checkbox, Modal, Select, controls as ui, terminal as table};
-use uikit::{Alignment, Element, Length};
+use uikit::widgets::{
+    ButtonGroup, Checkbox, Label, Modal, Select, action_row, form, terminal as table,
+};
+use uikit::{Alignment, Element};
 
 use crate::app::message::{LogsMessage, Message};
 use crate::app::state::State;
@@ -27,9 +27,6 @@ const LABEL_WIDTH: f32 = 120.0;
 /// Наибольшая длина пути приложения в знаках.
 const PATH_WIDTH: usize = 56;
 
-/// Отступ пути под именем приложения: флажок кита (16) и зазор до подписи (8).
-const CHECK_INDENT: f32 = 24.0;
-
 /// Собирает окно.
 pub fn view<'a>(state: &'a State, window: &'a FlowRule) -> Element<'a, Message> {
     let strings = crate::i18n::s();
@@ -37,20 +34,31 @@ pub fn view<'a>(state: &'a State, window: &'a FlowRule) -> Element<'a, Message> 
     let rules = &state.config.routing.rules;
     let groups = window.groups(rules);
 
-    let action = match window
+    let action: Element<'_, Message> = match window
         .target
         .and_then(|target| groups.iter().find(|(at, _, _)| *at == target))
     {
         // У существующей группы действие своё.
-        Some((_, _, action)) => ui::muted(palette, action.label(), type_scale::BODY),
-        None => actions(window.action),
+        Some((_, _, action)) => Label::muted(action.label()).size(type_scale::BODY).into(),
+        None => ButtonGroup::choices(Action::choices(), window.action, |action| {
+            Message::Logs(LogsMessage::ActionSelected(action))
+        })
+        .into(),
     };
 
     let grid = Flex::col()
-        .push_auto(field(palette, strings.catch_address, address(window)))
-        .push_auto(field(palette, strings.catch_app, app(palette, window)))
-        .push_auto(field(palette, strings.into_group, target(window, &groups)))
-        .push_auto(field(palette, strings.action, action))
+        .push_auto(form::labeled(
+            strings.catch_address,
+            LABEL_WIDTH,
+            address(window),
+        ))
+        .push_auto(form::labeled(strings.catch_app, LABEL_WIDTH, app(window)))
+        .push_auto(form::labeled(
+            strings.into_group,
+            LABEL_WIDTH,
+            target(window, &groups),
+        ))
+        .push_auto(form::labeled(strings.action, LABEL_WIDTH, action))
         .gap(gap::SM)
         .build();
 
@@ -60,14 +68,13 @@ pub fn view<'a>(state: &'a State, window: &'a FlowRule) -> Element<'a, Message> 
         .push_auto(grid)
         .gap(gap::MD);
     if state.dirty {
-        form = form.push_auto(text(strings.save_all_rules).size(type_scale::BODY));
+        form = form.push_auto(Label::new(strings.save_all_rules));
     }
 
     let mut modal = Modal::new(form.build())
         .title(strings.flow_rule)
         .max_width(WIDTH)
-        .on_close(Message::Logs(LogsMessage::RuleClosed))
-        .on_backdrop(Message::Logs(LogsMessage::RuleClosed));
+        .on_dismiss(Message::Logs(LogsMessage::RuleClosed));
     if !window.is_empty() {
         modal = modal.on_enter(Message::Logs(LogsMessage::RuleSaved));
     }
@@ -83,23 +90,19 @@ fn connection<'a>(state: &'a State, window: &'a FlowRule) -> Element<'a, Message
 
     // Без стрелки: её нет в шрифте, и запасной знак налезал на адрес.
     let route = Flex::row()
-        .push_auto(text(who).size(type_scale::BODY))
-        .push_auto(ui::muted(&state.palette, &flow.target, type_scale::BODY))
+        .push_auto(Label::new(who))
+        .push_auto(Label::muted(&flow.target).size(type_scale::BODY))
         .gap(gap::LG)
         .align(Alignment::Center)
         .build();
 
     Flex::col()
         .push_auto(route)
-        .push_auto(ui::faint(
-            &state.palette,
-            format!(
-                "{} {} · {reason}",
-                strings.decided_now,
-                flow.action().label()
-            ),
-            type_scale::MICRO,
-        ))
+        .push_auto(Label::caption(format!(
+            "{} {} · {reason}",
+            strings.decided_now,
+            flow.action().label()
+        )))
         .gap(gap::XS)
         .build()
 }
@@ -117,21 +120,6 @@ fn decision_label<'a>(state: &'a State, id: Option<&'a str>) -> &'a str {
     id
 }
 
-/// Строка сетки: подпись в колонке слева, выбор справа.
-fn field<'a>(
-    palette: &Palette,
-    label: &'a str,
-    body: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    let label = uikit::widget::container(ui::faint(palette, label, type_scale::MICRO))
-        .width(Length::Fixed(LABEL_WIDTH));
-    Flex::row()
-        .push_auto(label)
-        .push(body)
-        .align(Alignment::Center)
-        .build()
-}
-
 /// Адрес: флажок с самим адресом; у домена — ещё выбор ширины.
 fn address(window: &FlowRule) -> Element<'_, Message> {
     let options = widths(window.flow.host());
@@ -143,27 +131,15 @@ fn address(window: &FlowRule) -> Element<'_, Message> {
         return check(window.flow.host().to_owned()).into();
     }
 
-    let chosen = options[window.width.min(options.len() - 1)].clone();
-    let all = options.clone();
-    let width = Select::new(options, Some(chosen), move |picked: String| {
-        let at = all
-            .iter()
-            .position(|option| *option == picked)
-            .unwrap_or_default();
+    let chosen = window.width.min(options.len().saturating_sub(1));
+    let width = Select::keyed(options.into_iter().enumerate(), Some(chosen), |at| {
         Message::Logs(LogsMessage::WidthSelected(at))
-    })
-    .view();
-
-    Flex::row()
-        .push_auto(check(String::new()))
-        .push(width)
-        .gap(gap::SM)
-        .align(Alignment::Center)
-        .build()
+    });
+    action_row![check(String::new()), width].into()
 }
 
 /// Приложение: флажок с именем, путь — под ним, с отступом флажка.
-fn app<'a>(palette: &Palette, window: &'a FlowRule) -> Element<'a, Message> {
+fn app(window: &FlowRule) -> Element<'_, Message> {
     let name = window
         .flow
         .process
@@ -182,82 +158,27 @@ fn app<'a>(palette: &Palette, window: &'a FlowRule) -> Element<'a, Message> {
         ),
     };
 
-    Flex::col()
-        .push_auto(check)
-        .push_auto(
-            Flex::row()
-                .push_auto(Space::new().width(Length::Fixed(CHECK_INDENT)))
-                .push_auto(ui::faint(palette, path, type_scale::MICRO))
-                .build(),
-        )
-        .gap(gap::XS)
-        .build()
-}
-
-/// Пункт списка групп: номер в наборе (`None` — новая) и подпись.
-#[derive(Debug, Clone, PartialEq)]
-struct Choice {
-    target: Option<usize>,
-    label: String,
-}
-
-impl std::fmt::Display for Choice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
-    }
+    check.description(path)
 }
 
 /// Новая группа или одна из тех, что добавленное расширит.
 fn target<'a>(window: &FlowRule, groups: &[(usize, &str, Action)]) -> Element<'a, Message> {
     let strings = crate::i18n::s();
-    let fresh = Choice {
-        target: None,
-        label: strings.new_group.to_owned(),
-    };
-    let choices: Vec<Choice> = std::iter::once(fresh)
-        .chain(groups.iter().map(|(index, name, action)| Choice {
-            target: Some(*index),
-            label: format!("{name} · {}", action.label()),
-        }))
-        .collect();
-    let chosen = choices
-        .iter()
-        .find(|choice| choice.target == window.target)
-        .cloned();
-
-    let selector = Select::new(choices, chosen, |picked: Choice| {
-        Message::Logs(LogsMessage::TargetSelected(picked.target))
-    })
-    .view();
+    let fresh = (None, strings.new_group.to_owned());
+    let choices = std::iter::once(fresh).chain(
+        groups
+            .iter()
+            .map(|(index, name, action)| (Some(*index), format!("{name} · {}", action.label()))),
+    );
+    let selector = Select::keyed(choices, Some(window.target), |target| {
+        Message::Logs(LogsMessage::TargetSelected(target))
+    });
     if window.target.is_some() {
-        return selector;
+        return selector.into();
     }
-    Flex::row()
-        .push(selector)
-        .push_auto(
-            Checkbox::new(strings.pin_rule, window.pinned)
-                .on_toggle(|on| Message::Logs(LogsMessage::PinNewRule(on))),
-        )
-        .align(Alignment::Center)
-        .gap(gap::SM)
-        .build()
-}
-
-/// Куда отправить: три кнопки, выбранная — акцентом.
-fn actions<'a>(current: Action) -> Element<'a, Message> {
-    let mut row = Flex::row();
-    for action in Action::ALL {
-        let variant = if action == current {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Secondary
-        };
-        row = row.push_auto(
-            ui::button(variant, action.label())
-                .on_press(Message::Logs(LogsMessage::ActionSelected(action))),
-        );
-    }
-    row.gap(gap::SM).build()
+    let pin = Checkbox::new(strings.pin_rule, window.pinned)
+        .on_toggle(|on| Message::Logs(LogsMessage::PinNewRule(on)));
+    action_row![selector, pin].into()
 }
 
 #[cfg(test)]

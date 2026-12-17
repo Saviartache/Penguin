@@ -11,7 +11,7 @@ use crate::app::message::{HomeMessage, IpcMessage, Message};
 use crate::app::update::profiles::probe_current;
 use crate::app::update::request;
 use crate::forms::flow::Flow;
-use crate::screens::compact::menu;
+use crate::screens::compact::ProfileMenu;
 
 /// Разбирает всё, что пришло от демона.
 pub fn handle(app: &mut App, message: IpcMessage) -> Task<Message> {
@@ -274,7 +274,7 @@ pub fn handle_home(app: &mut App, message: HomeMessage) -> Task<Message> {
                 let active = state
                     .selected_profile()
                     .and_then(|active| profiles.iter().position(|profile| profile.id == active.id));
-                menu::opened_at(active, profiles.len())
+                ProfileMenu::opened_at(active, profiles.len())
             });
             app.state_mut().profile_menu = top;
             Task::none()
@@ -282,7 +282,9 @@ pub fn handle_home(app: &mut App, message: HomeMessage) -> Task<Message> {
         HomeMessage::ProfileScrolled(rows) => {
             let len = app.state().config.profiles.len();
             let state = app.state_mut();
-            state.profile_menu = state.profile_menu.map(|top| menu::scrolled(top, rows, len));
+            state.profile_menu = state
+                .profile_menu
+                .map(|top| ProfileMenu::scrolled(top, rows, len));
             Task::none()
         }
         HomeMessage::ProfileChosen(at) => {

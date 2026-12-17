@@ -29,14 +29,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
     }
     // Порядок — порядок шагов: выбор протокола, способ WireGuard, потом форма.
     if state.servers.picker {
-        return picker::view(state);
+        return picker::view();
     }
     if state.servers.wireguard {
         return wireguard::view(state);
     }
     // Развёртывание открывается из редактора и в него же возвращает.
     if let Some(deploy) = state.servers.deploy.as_ref() {
-        return deploy::view(state, deploy);
+        return deploy::view(deploy);
     }
     if let Some(draft) = state.servers.editor.as_ref() {
         return editor::view(state, draft);

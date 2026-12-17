@@ -11,13 +11,12 @@
 
 use penguin_core::network::Network;
 use penguin_ipc::schema::AppInfo;
-use uikit::Element;
 use uikit::layout::{Flex, gap};
 use uikit::text::short_path as shorten;
-use uikit::theme::Palette;
-use uikit::tokens::type_scale;
-use uikit::widgets::controls as ui;
-use uikit::widgets::{Button, ButtonVariant, Checkbox, Modal, TextInput};
+use uikit::widgets::{
+    Button, ButtonGroup, Checkbox, ChoiceList, Modal, TextInput, action_row, form,
+};
+use uikit::{Element, Sizable};
 
 use crate::app::message::{Message, SplitTunnelMessage};
 use crate::app::state::State;
@@ -37,39 +36,29 @@ const PATH_WIDTH: usize = 52;
 /// Собирает модальное окно группы.
 pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     let strings = crate::i18n::s();
-    let palette = &state.palette;
     let open = state.split_tunnel.section;
 
     let body = match open {
         Section::Apps => apps(state, draft),
         Section::Hosts | Section::Ports => values::view(state, draft, open, LIST_HEIGHT),
     };
-    let catches = Flex::col()
-        .push_auto(tabs(draft, open))
-        .push_auto(body)
-        .gap(gap::SM)
-        .build();
-
-    let mut name = Flex::row()
-        .push(
-            TextInput::new(strings.rule_name, &draft.name)
-                .on_input(|value| Message::SplitTunnel(SplitTunnelMessage::DraftNameChanged(value)))
-                .build(),
-        )
-        .gap(gap::MD)
-        .align(uikit::Alignment::Center);
-    if draft.index.is_none() {
-        name = name.push_auto(
-            Checkbox::new(strings.pin_rule, draft.pinned)
-                .on_toggle(|on| Message::SplitTunnel(SplitTunnelMessage::PinNewRule(on))),
-        );
-    }
+    let tabs = ButtonGroup::choices(
+        Section::ALL.map(|section| (section, tab_label(draft, section))),
+        open,
+        |section| Message::SplitTunnel(SplitTunnelMessage::DraftSectionSelected(section)),
+    );
+    let name = TextInput::new(strings.rule_name, &draft.name)
+        .on_input(|value| Message::SplitTunnel(SplitTunnelMessage::DraftNameChanged(value)));
+    let pin = draft.index.is_none().then(|| {
+        Checkbox::new(strings.pin_rule, draft.pinned)
+            .on_toggle(|on| Message::SplitTunnel(SplitTunnelMessage::PinNewRule(on)))
+    });
 
     let form = Flex::col()
-        .push_auto(name.build())
-        .push_auto(catches)
-        .push_auto(section(palette, strings.traffic, traffic(draft)))
-        .push_auto(section(palette, strings.action, actions(draft)))
+        .push_auto(action_row![name, pin])
+        .push_auto(Flex::col().push_auto(tabs).push_auto(body).gap(gap::SM))
+        .push_auto(form::stacked(strings.traffic, traffic(draft)))
+        .push_auto(form::stacked(strings.action, actions(draft)))
         .gap(gap::MD)
         .build();
 
@@ -82,44 +71,12 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     let mut modal = Modal::new(form)
         .title(title)
         .max_width(WIDTH)
-        .on_close(Message::SplitTunnel(SplitTunnelMessage::EditorClosed))
-        .on_backdrop(Message::SplitTunnel(SplitTunnelMessage::EditorClosed));
+        .on_dismiss(Message::SplitTunnel(SplitTunnelMessage::EditorClosed));
     // Без условий группа совпала бы со всем подряд.
     if !draft.is_empty() {
         modal = modal.on_enter(Message::SplitTunnel(SplitTunnelMessage::DraftSaved));
     }
     modal.into()
-}
-
-/// Подпись раздела над его полем.
-fn section<'a>(
-    palette: &Palette,
-    title: &'a str,
-    body: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    Flex::col()
-        .push_auto(ui::faint(palette, title, type_scale::MICRO))
-        .push_auto(body)
-        .gap(gap::XS)
-        .build()
-}
-
-/// Вкладки разделов: открытый — акцентом, на каждой — сколько в нём значений.
-fn tabs<'a>(draft: &Draft, open: Section) -> Element<'a, Message> {
-    let mut row = Flex::row();
-    for section in Section::ALL {
-        let variant = if section == open {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Secondary
-        };
-        // Подпись собирается здесь же, а `ui::button` берёт её взаймы.
-        let label = uikit::widget::text(tab_label(draft, section)).size(type_scale::BODY);
-        row = row.push_auto(Button::new(label).variant(variant).hug().on_press(
-            Message::SplitTunnel(SplitTunnelMessage::DraftSectionSelected(section)),
-        ));
-    }
-    row.gap(gap::SM).build()
 }
 
 /// Подпись вкладки: имя раздела и число значений, пустой — «любые».
@@ -143,60 +100,29 @@ fn traffic<'a>(draft: &Draft) -> Element<'a, Message> {
         (Some(Network::Tcp), "TCP"),
         (Some(Network::Udp), "UDP"),
     ];
-    let mut row = Flex::row();
-    for (network, label) in choices {
-        let variant = if network == draft.network {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Secondary
-        };
-        row = row.push_auto(ui::button(variant, label).on_press(Message::SplitTunnel(
-            SplitTunnelMessage::DraftNetworkSelected(network),
-        )));
-    }
-    row.gap(gap::SM).build()
+    ButtonGroup::choices(choices, draft.network, |network| {
+        Message::SplitTunnel(SplitTunnelMessage::DraftNetworkSelected(network))
+    })
+    .into()
 }
 
 /// Куда отправить: три кнопки, выбранная — акцентом.
 fn actions<'a>(draft: &Draft) -> Element<'a, Message> {
-    let mut row = Flex::row();
-    for action in Action::ALL {
-        let variant = if action == draft.action {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Secondary
-        };
-        row = row.push_auto(
-            ui::button(variant, action.label()).on_press(Message::SplitTunnel(
-                SplitTunnelMessage::DraftActionSelected(action),
-            )),
-        );
-    }
-
-    row.gap(gap::SM).build()
+    ButtonGroup::choices(Action::choices(), draft.action, |action| {
+        Message::SplitTunnel(SplitTunnelMessage::DraftActionSelected(action))
+    })
+    .into()
 }
 
 /// Список приложений с отметками и кнопкой выбора файла.
 fn apps<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
-    let palette = &state.palette;
     let split = &state.split_tunnel;
-
-    // Пока системное окно открыто, второе такое же не нужно.
-    let mut pick = ui::button(ButtonVariant::Secondary, crate::i18n::s().pick_app);
-    if !split.picking {
-        pick = pick.on_press(Message::SplitTunnel(SplitTunnelMessage::AppPickRequested));
-    }
-
-    let search = Flex::row()
-        .push(
-            TextInput::new(crate::i18n::s().app_search, &split.app_search)
-                .on_input(|value| Message::SplitTunnel(SplitTunnelMessage::AppSearchChanged(value)))
-                .build(),
-        )
-        .push_auto(pick)
-        .gap(gap::SM)
-        .align(uikit::Alignment::Center)
-        .build();
+    let strings = crate::i18n::s();
+    let pick = Button::secondary(strings.pick_app).on_press_maybe(
+        (!split.picking).then_some(Message::SplitTunnel(SplitTunnelMessage::AppPickRequested)),
+    );
+    let query = TextInput::new(strings.app_search, &split.app_search)
+        .on_input(|value| Message::SplitTunnel(SplitTunnelMessage::AppSearchChanged(value)));
 
     // Выбранное файлом собирается на каждой отрисовке: отдельного списка нет,
     // список — само правило.
@@ -204,47 +130,24 @@ fn apps<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     let mut shown = filter(&picked, &split.app_search);
     shown.extend(filter(&split.running_apps, &split.app_search));
 
-    let list: Element<'_, Message> = if shown.is_empty() {
-        // Две причины, и действия от человека разные.
-        let reason = if split.running_apps.is_empty() {
-            crate::i18n::s().no_apps
-        } else {
-            crate::i18n::s().nothing_found
-        };
-        ui::empty(palette, reason)
+    let reason = if split.running_apps.is_empty() {
+        strings.no_apps
     } else {
-        let rows = shown
-            .into_iter()
-            .map(|app| row(palette, app, draft.has_process(&app.path)))
-            .collect::<Vec<_>>();
-
-        ui::scroll_box(Flex::col().extend(rows).gap(gap::XS).build(), LIST_HEIGHT)
+        strings.nothing_found
     };
-
-    Flex::col()
-        .push_auto(search)
-        .push_auto(list)
-        .gap(gap::SM)
-        .build()
-}
-
-/// Строка списка; ничего не заимствует у приложения, список пересобирается.
-fn row<'a>(palette: &Palette, app: &AppInfo, checked: bool) -> Element<'a, Message> {
-    let path = app.path.clone();
-
-    Flex::row()
-        .push_auto(Checkbox::new(label(app), checked).on_toggle(move |value| {
-            Message::SplitTunnel(SplitTunnelMessage::AppToggled(path.clone(), value))
-        }))
-        .push(ui::spring())
-        .push_auto(ui::faint(
-            palette,
-            shorten(&app.path, PATH_WIDTH),
-            type_scale::MICRO,
-        ))
-        .gap(gap::SM)
-        .align(uikit::Alignment::Center)
-        .build()
+    let rows = shown.into_iter().map(|app| {
+        let path = app.path.clone();
+        Checkbox::new(label(app), draft.has_process(&app.path))
+            .on_toggle(move |value| {
+                Message::SplitTunnel(SplitTunnelMessage::AppToggled(path.clone(), value))
+            })
+            .aside(shorten(&app.path, PATH_WIDTH))
+    });
+    ChoiceList::new(rows)
+        .empty_message(reason)
+        .spacing(gap::XS)
+        .h(LIST_HEIGHT)
+        .filtered(action_row![query, pick])
 }
 
 /// Отмеченные приложения, которых нет среди запущенных: стоят первыми и снимаются

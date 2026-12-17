@@ -8,8 +8,7 @@
 use std::time::{Duration, Instant};
 
 use uikit::layout::gap;
-use uikit::widget::{column, container};
-use uikit::widgets::Tabs;
+use uikit::widgets::{Tabs, column, container, row};
 use uikit::window::{Anchor, Bar, Morph, View, WindowChrome, frame};
 use uikit::{
     Element, Event, Length, Point, Size, Subscription, Task, Theme, ThemeType, mouse, window,
@@ -369,11 +368,12 @@ impl App {
     }
 
     fn expanded(&self) -> Element<'_, Message> {
+        let screens = Tabs::new(crate::i18n::s().screens, self.state.screen.index())
+            .spacing(TAB_GAP)
+            .on_select(|index| Message::Screen(Screen::from_index(index)));
         let tabs = container(
-            Tabs::new(crate::i18n::s().screens, self.state.screen.index())
+            row![screens]
                 .spacing(TAB_GAP)
-                .on_select(|index| Message::Screen(Screen::from_index(index)))
-                .build()
                 .extend(screens::rules::mode::view(&self.state))
                 .align_y(uikit::Alignment::Center),
         )

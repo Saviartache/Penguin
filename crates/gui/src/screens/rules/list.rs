@@ -10,15 +10,14 @@
 //! а спрятанную группу ищут и не находят.
 
 use penguin_config::schema::rule::RuleConfig;
+use uikit::Element;
 use uikit::font::glyph;
-use uikit::layout::{Flex, Sizable, Size, gap, px};
-use uikit::tokens::ink;
-use uikit::widget::Id;
-use uikit::widget::text::IntoFragment;
+use uikit::layout::{Flex, Sizable, Size};
+use uikit::text::IntoFragment;
+use uikit::widgets::Id;
 use uikit::widgets::controls as ui;
-use uikit::widgets::terminal::{self as table, BUTTON_HEIGHT, ROW_GAP, glyphs, grid};
-use uikit::widgets::{ButtonVariant, Draggable};
-use uikit::{Alignment, Color, Element};
+use uikit::widgets::terminal::grid::{Emphasis, Entry};
+use uikit::widgets::terminal::{self as table, ROW_GAP, Toolbar};
 
 use crate::app::TAB_GAP;
 use crate::app::message::{Message, SplitTunnelMessage};
@@ -50,59 +49,16 @@ pub const SCROLL: Id = Id::new("rules");
 
 /// Собирает вкладку целиком.
 pub fn view(state: &State) -> Element<'_, Message> {
-    Flex::col()
-        .w(Size::FILL)
-        .h(Size::FILL)
-        .push_auto(toolbar(state))
-        .push(panel(state))
-        .gap(TAB_GAP)
-        .build()
-}
-
-/// Кнопки над таблицей. «Сохранить» — только при несохранённых правках, у
-/// правого края и акцентом: постоянно видимая, она перестаёт что-либо значить.
-fn toolbar(state: &State) -> Element<'_, Message> {
-    let mut row = Flex::row()
-        .push_auto(
-            ui::button(ButtonVariant::Primary, crate::i18n::s().add_rule)
-                .h(px(BUTTON_HEIGHT))
-                .on_press(Message::SplitTunnel(SplitTunnelMessage::EditorOpened(None))),
-        )
-        .push_auto(
-            ui::button(ButtonVariant::Secondary, crate::i18n::s().probe_rule)
-                .h(px(BUTTON_HEIGHT))
-                .on_press(Message::SplitTunnel(SplitTunnelMessage::ProbeOpened)),
-        );
-
-    // Пока системное окно открыто, второе такое же не нужно.
-    for (label, message) in [
-        (
-            crate::i18n::s().import_rules,
-            SplitTunnelMessage::ImportRequested,
-        ),
-        (
-            crate::i18n::s().export_rules,
-            SplitTunnelMessage::ExportRequested,
-        ),
-    ] {
-        let mut button = ui::button(ButtonVariant::Secondary, label).h(px(BUTTON_HEIGHT));
-        if !state.split_tunnel.picking {
-            button = button.on_press(Message::SplitTunnel(message));
-        }
-        row = row.push_auto(button);
-    }
-
-    row = row.push(ui::spring());
-
-    if state.dirty {
-        row = row.push_auto(
-            ui::button(ButtonVariant::Primary, crate::i18n::s().save)
-                .h(px(BUTTON_HEIGHT))
-                .on_press(Message::SplitTunnel(SplitTunnelMessage::Save)),
-        );
-    }
-
-    row.gap(gap::SM).align(Alignment::Center).build()
+    use SplitTunnelMessage as Action;
+    let t = crate::i18n::s();
+    let picker = |action| (!state.split_tunnel.picking).then_some(Message::SplitTunnel(action));
+    let save = state.dirty.then_some(Message::SplitTunnel(Action::Save));
+    Toolbar::new(t.add_rule, Message::SplitTunnel(Action::EditorOpened(None)))
+        .action(t.probe_rule, Message::SplitTunnel(Action::ProbeOpened))
+        .action(t.import_rules, picker(Action::ImportRequested))
+        .action(t.export_rules, picker(Action::ExportRequested))
+        .commit(t.save, save)
+        .panel(panel(state), TAB_GAP)
 }
 
 fn panel(state: &State) -> Element<'_, Message> {
@@ -138,17 +94,14 @@ fn edge<'a>(
 /// Шапка таблицы с тем же отступом, что у строки.
 fn head(state: &State) -> Element<'_, Message> {
     let strings = crate::i18n::s();
-    let dim = ink::level(&state.palette, ink::SECONDARY);
-
-    let titles = columns(
+    columns(
+        &state.palette,
+        Emphasis::Heading,
         strings.rule,
         strings.condition,
         strings.action,
-        true,
-        dim,
-        dim,
-    );
-    grid::heading(titles, strings.table_actions, 1, dim)
+    )
+    .heading(strings.table_actions, 1)
 }
 
 fn visible_rows(state: &State) -> Vec<Element<'_, Message>> {
@@ -191,13 +144,11 @@ pub fn found(rule: &RuleConfig, query: &str) -> bool {
     table::matches(query, &fields)
 }
 
-fn rule_cells<'a>(state: &State, rule: &'a RuleConfig) -> Element<'a, Message> {
-    let palette = &state.palette;
-    let (name_ink, detail_ink) = if rule.enabled {
-        (palette.text, ink::level(palette, ink::SECONDARY))
+fn rule_cells<'a>(state: &State, rule: &'a RuleConfig) -> Entry<'a, Message> {
+    let emphasis = if rule.enabled {
+        Emphasis::Active
     } else {
-        let faint = ink::level(palette, ink::TERTIARY);
-        (faint, faint)
+        Emphasis::Disabled
     };
 
     let name = if rule.name.trim().is_empty() {
@@ -206,36 +157,22 @@ fn rule_cells<'a>(state: &State, rule: &'a RuleConfig) -> Element<'a, Message> {
         rule.name.as_str()
     };
     columns(
+        &state.palette,
+        emphasis,
         name,
         describe_condition(&rule.when),
         describe_action(&rule.action),
-        rule.enabled,
-        name_ink,
-        detail_ink,
     )
 }
 
 /// Закрепление стоит за пределами области перетаскивания и удаления.
 fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, Message> {
-    // Без `on_press`: нажатие ловит зона перетаскивания вокруг, кнопка его съела бы.
-    // Волна помечает включённое и взятое.
+    use SplitTunnelMessage as Action;
     let held = state.split_tunnel.dragging == Some(index);
-    let line = table::selectable(rule_cells(state, rule), rule.enabled || held, None);
-
-    // Без взятого правила проход курсора не шумит.
-    let mut zone = Draggable::new(line)
-        .on_pick(Message::SplitTunnel(SplitTunnelMessage::RuleGrabbed(index)))
-        .on_drop(Message::SplitTunnel(SplitTunnelMessage::RuleReleased(
-            index,
-        )));
-    if state.split_tunnel.dragging.is_some() {
-        zone = zone.on_over(Message::SplitTunnel(SplitTunnelMessage::RuleDraggedOver(
-            index,
-        )));
-    }
-
-    let remove = Message::SplitTunnel(SplitTunnelMessage::RuleRemoved(index));
-    let body = ui::context_action(zone, Some(remove));
+    let over = state
+        .split_tunnel
+        .dragging
+        .map(|_| Message::SplitTunnel(Action::RuleDraggedOver(index)));
     let t = crate::i18n::s();
     let label = if rule.pinned {
         t.unpin_rule
@@ -247,36 +184,42 @@ fn row<'a>(state: &'a State, index: usize, rule: &'a RuleConfig) -> Element<'a, 
         id: rule.id.clone(),
         pinned: !rule.pinned,
     });
-    uikit::widget::row![body, grid::command(label, Some(pin))]
-        .align_y(Alignment::Center)
+    rule_cells(state, rule)
+        .selectable(rule.enabled || held, None)
+        .reorder(
+            Message::SplitTunnel(Action::RuleGrabbed(index)),
+            over,
+            Message::SplitTunnel(Action::RuleReleased(index)),
+        )
+        .context(Some(Message::SplitTunnel(Action::RuleRemoved(index))))
+        .actions([(label, Some(pin))])
         .into()
 }
 
 /// Ряд ячеек — общий для шапки и строк, чтобы столбцы не разъезжались.
 fn columns<'a>(
+    palette: &uikit::theme::Palette,
+    emphasis: Emphasis,
     name: &'a str,
     condition: impl IntoFragment<'a>,
     action: impl IntoFragment<'a>,
-    enabled: bool,
-    name_ink: Color,
-    detail_ink: Color,
-) -> Element<'a, Message> {
-    let mark = if enabled {
-        ""
-    } else {
+) -> Entry<'a, Message> {
+    let mark = if emphasis == Emphasis::Disabled {
         crate::i18n::s().rule_off
+    } else {
+        ""
     };
-    grid::start(glyphs(mark, detail_ink), grid::name(name, name_ink))
-        .push(grid::stretch(condition, detail_ink))
-        .push(grid::field(action, detail_ink, ACTION_WIDTH))
-        .into()
+    Entry::marked(palette, emphasis, mark, name)
+        .stretch(condition)
+        .field(action, ACTION_WIDTH)
 }
 
 #[cfg(test)]
 mod tests {
     use penguin_config::schema::rule::RuleAction;
     use serde_json::json;
-    use uikit::Length;
+    use uikit::widgets::terminal::grid;
+    use uikit::{Color, Length};
 
     use super::*;
 

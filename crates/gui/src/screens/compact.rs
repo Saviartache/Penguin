@@ -4,7 +4,7 @@
 //! заголовок трафика и две скорости с историей текущего подключения.
 
 mod history;
-pub mod menu;
+pub(crate) type ProfileMenu = uikit::widgets::console::ChoiceWindow<5>;
 
 use std::time::Instant;
 
@@ -15,8 +15,6 @@ use penguin_core::stats::format_bytes;
 use uikit::Element;
 use uikit::layout::{Flex, Sizable, Size, gap, px};
 use uikit::tokens::graph::band_colors;
-use uikit::tokens::type_scale;
-use uikit::widget::text;
 use uikit::widgets::console::{self, Choice, Picker, Reveal};
 use uikit::widgets::{Button, Flag};
 
@@ -111,7 +109,7 @@ fn config(state: &State) -> Vec<Line<'static>> {
 }
 
 /// Строки под профилем; открытый список встаёт на их место.
-fn details(state: &State, profile: &Profile) -> [Line<'static>; menu::ROWS] {
+fn details(state: &State, profile: &Profile) -> [Line<'static>; ProfileMenu::ROWS] {
     let strings = crate::i18n::s();
     [
         pair(
@@ -131,24 +129,19 @@ fn details(state: &State, profile: &Profile) -> [Line<'static>; menu::ROWS] {
 }
 
 /// Видимое окно списка профилей; недостающие строки пустые, чтобы ниже ничего не съехало.
-fn choices(state: &State, top: f32) -> Vec<Line<'static>> {
+fn choices(state: &State, top: f32) -> [Line<'static>; ProfileMenu::ROWS] {
     let config = &state.config;
     let active = state.selected_profile().map(|profile| &profile.id);
-    let mut lines: Vec<Line> = menu::window(top, config.profiles.len())
-        .map(|at| {
-            let profile = &config.profiles[at];
-            let chosen = active == Some(&profile.id);
-            Line::Choice(Choice {
-                name: display_name(profile).to_owned(),
-                note: latency(state, &profile.id),
-                chosen,
-                index: at,
-                flag: flag(state, profile),
-            })
-        })
-        .collect();
-    lines.resize_with(menu::ROWS, || Line::Blank);
-    lines
+    ProfileMenu::lines(top, config.profiles.len(), |at| {
+        let profile = &config.profiles[at];
+        Choice {
+            name: display_name(profile).to_owned(),
+            note: latency(state, &profile.id),
+            chosen: active == Some(&profile.id),
+            index: at,
+            flag: flag(state, profile),
+        }
+    })
 }
 
 /// Флаг страны сервера профиля, если она известна.
@@ -187,8 +180,7 @@ fn connection_action(state: &State) -> Element<'_, Message> {
         describe_service_button(connection.starting)
     };
 
-    let button = Button::new(text(label).size(type_scale::LEAD))
-        .variant(variant)
+    let button = Button::label(label, variant)
         .h(px(BUTTON_HEIGHT))
         .w(Size::FILL);
     if connection.is_busy_with_service() || matches!(connection.tunnel, TunnelState::Disconnecting)

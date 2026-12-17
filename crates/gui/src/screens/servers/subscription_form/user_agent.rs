@@ -5,32 +5,21 @@ use uikit::Element;
 
 use super::{Message, Select, Settings, changed};
 
-#[derive(Clone, Copy, PartialEq)]
-struct Choice(Option<Agent>, &'static str);
-
-impl std::fmt::Display for Choice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.1)
-    }
-}
-
-fn choices() -> [Choice; 7] {
+fn choices() -> [(Option<Agent>, &'static str); 7] {
     [
-        Choice(None, crate::i18n::s().subscription_default_agent),
-        Choice(Some(Agent::SafariIos), "safari-ios"),
-        Choice(Some(Agent::SafariMacos), "safari-macos"),
-        Choice(Some(Agent::FirefoxWin), "firefox-win"),
-        Choice(Some(Agent::FirefoxLinux), "firefox-linux"),
-        Choice(Some(Agent::ChromeWin), "chrome-win"),
-        Choice(Some(Agent::ChromeAndroid), "chrome-android"),
+        (None, crate::i18n::s().subscription_default_agent),
+        (Some(Agent::SafariIos), "safari-ios"),
+        (Some(Agent::SafariMacos), "safari-macos"),
+        (Some(Agent::FirefoxWin), "firefox-win"),
+        (Some(Agent::FirefoxLinux), "firefox-linux"),
+        (Some(Agent::ChromeWin), "chrome-win"),
+        (Some(Agent::ChromeAndroid), "chrome-android"),
     ]
 }
 
 pub(super) fn picker(s: &Settings) -> Element<'_, Message> {
-    let options = choices();
-    let selected = options.iter().find(|c| c.0 == s.user_agent).copied();
-    Select::new(options, selected, move |choice| {
-        changed(s, |next| next.user_agent = choice.0)
+    Select::keyed(choices(), Some(s.user_agent), move |choice| {
+        changed(s, |next| next.user_agent = choice)
     })
     .placeholder(crate::i18n::s().subscription_saved_agent)
     .into()

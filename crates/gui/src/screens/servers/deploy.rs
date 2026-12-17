@@ -3,11 +3,9 @@
 
 use uikit::Element;
 use uikit::layout::{Flex, gap};
-use uikit::tokens::type_scale;
-use uikit::widgets::{Modal, TextInput, controls as ui};
+use uikit::widgets::{Label, Modal, TextInput, form};
 
 use crate::app::message::{DeployMessage, Message, ServersMessage};
-use crate::app::state::State;
 use crate::forms::deploy::{Deploy, Field};
 use crate::i18n::Strings;
 
@@ -18,24 +16,22 @@ const WIDTH: f32 = 620.0;
 const BODY_HEIGHT: f32 = 300.0;
 
 /// Собирает окно развёртывания.
-pub fn view<'a>(state: &'a State, deploy: &'a Deploy) -> Element<'a, Message> {
+pub fn view(deploy: &Deploy) -> Element<'_, Message> {
     let strings = crate::i18n::s();
     let cancel = message(DeployMessage::Cancelled);
 
-    let modal = Modal::new(form(state, deploy));
+    let modal = Modal::new(form(deploy));
     let modal = if deploy.running() {
         modal.frame_action(strings.cancel, cancel)
     } else {
         modal
             .on_enter(message(DeployMessage::Started))
-            .on_close(cancel.clone())
-            .on_backdrop(cancel)
+            .on_dismiss(cancel)
     };
 
     modal
         .title(format!("{} · Pingwin", strings.deploy_server))
         .max_width(WIDTH)
-        .build()
         .into()
 }
 
@@ -43,28 +39,23 @@ fn message(message: DeployMessage) -> Message {
     Message::Servers(ServersMessage::Deploy(message))
 }
 
-fn form<'a>(state: &'a State, deploy: &'a Deploy) -> Element<'a, Message> {
+fn form(deploy: &Deploy) -> Element<'_, Message> {
     let strings = crate::i18n::s();
     let mut rows = Flex::col();
     for field in Field::ALL {
         rows = rows.push_auto(row(strings, deploy, field));
         // Без указывающего имени сертификат не выпустится.
         if field == Field::Domain {
-            rows = rows.push_auto(ui::muted(
-                &state.palette,
-                strings.deploy_domain_hint,
-                type_scale::MICRO,
-            ));
+            rows = rows.push_auto(Label::caption(strings.deploy_domain_hint));
         }
     }
 
-    let mut body = Flex::col().push_auto(ui::scroll_box(rows.gap(gap::MD).build(), BODY_HEIGHT));
-    if !deploy.running()
-        && let Err(reason) = deploy.form.request("")
-    {
-        body = body.push_auto(ui::muted(&state.palette, reason, type_scale::MICRO));
-    }
-    body.gap(gap::SM).build()
+    let problem = if deploy.running() {
+        None
+    } else {
+        deploy.form.request("").err()
+    };
+    form::validated(rows.gap(gap::MD), BODY_HEIGHT, problem)
 }
 
 fn row<'a>(strings: &'static Strings, deploy: &'a Deploy, field: Field) -> Element<'a, Message> {
@@ -74,7 +65,7 @@ fn row<'a>(strings: &'static Strings, deploy: &'a Deploy, field: Field) -> Eleme
     if !deploy.running() {
         input = input.on_input(move |value| message(DeployMessage::Changed(field, value)));
     }
-    ui::form_row(label, input.build())
+    form::proportional(label, input)
 }
 
 /// Подпись и подсказка внутри поля.
@@ -95,32 +86,31 @@ fn labels(strings: &'static Strings, field: Field) -> (&'static str, &'static st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::state::State;
     use crate::forms::deploy::{Event, Failure};
 
     #[test]
     fn renders_the_form() {
-        let _ = view(&State::default(), &Deploy::default());
+        let _ = view(&Deploy::default());
     }
 
     #[test]
     fn invalid_fields_still_show_their_validation_hint() {
-        let state = State::default();
         let deploy = Deploy::default();
-        assert_eq!(form(&state, &deploy).as_widget().children().len(), 2);
+        assert_eq!(form(&deploy).as_widget().children().len(), 2);
     }
 
     #[test]
     fn a_run_and_a_failure_keep_only_the_valid_fields_in_the_form() {
-        let state = State::default();
         let mut deploy = Deploy::default();
         deploy.form.set(Field::Host, "203.0.113.5".to_owned());
         deploy.form.set(Field::Domain, "vpn.example.com".to_owned());
         deploy.start("").expect("запрос");
         let _ = deploy.apply(Event::Step("swap2".to_owned()));
-        assert_eq!(form(&state, &deploy).as_widget().children().len(), 1);
-        let _ = view(&state, &deploy);
+        assert_eq!(form(&deploy).as_widget().children().len(), 1);
+        let _ = view(&deploy);
         let _ = deploy.finish(Err(Failure::Io(std::io::ErrorKind::NotFound)));
-        assert_eq!(form(&state, &deploy).as_widget().children().len(), 1);
+        assert_eq!(form(&deploy).as_widget().children().len(), 1);
     }
 
     #[test]

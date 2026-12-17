@@ -7,7 +7,7 @@ use uikit::Element;
 use uikit::keyboard::{Modifiers, key::Named};
 use uikit::layout::{Flex, gap};
 use uikit::tokens::type_scale;
-use uikit::widgets::{Checkbox, Modal, Select, TextInput, controls as ui};
+use uikit::widgets::{Checkbox, Label, Modal, Select, TextInput, form};
 
 use crate::app::message::{DeployMessage, Message, ServersMessage};
 use crate::app::state::State;
@@ -30,13 +30,9 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
     }
     form = form.push_auto(name(draft));
     if draft.spec().is_none() {
-        form = form.push_auto(unknown(state));
+        form = form.push_auto(Label::caption(crate::i18n::s().protocol_unknown));
     } else if draft.protocol() == crate::forms::protocol::direct::SPEC.id {
-        form = form.push_auto(ui::muted(
-            &state.palette,
-            crate::i18n::s().direct_warning,
-            type_scale::BODY,
-        ));
+        form = form.push_auto(Label::muted(crate::i18n::s().direct_warning).size(type_scale::BODY));
     }
 
     let form = form
@@ -50,18 +46,14 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
         .gap(gap::MD)
         .build();
 
-    let mut content = Flex::col().push_auto(ui::scroll_box(form, FORM_HEIGHT));
-    if let Some(reason) = problem(state, draft) {
-        content = content.push_auto(ui::muted(&state.palette, reason, type_scale::MICRO));
-    }
+    let content = form::validated(form, FORM_HEIGHT, problem(state, draft));
 
     // `Esc` и нажатие мимо панели — «Отмена».
-    let mut modal = Modal::new(content.gap(gap::SM))
+    let mut modal = Modal::new(content)
         .title(title(draft))
         .max_width(WIDTH)
         .on_enter(Message::Servers(ServersMessage::EditorSubmitted))
-        .on_close(Message::Servers(ServersMessage::EditorClosed))
-        .on_backdrop(Message::Servers(ServersMessage::EditorClosed));
+        .on_dismiss(Message::Servers(ServersMessage::EditorClosed));
 
     if crate::app::update::deploy::offers_deploy(draft) {
         modal = modal.shortcut(
@@ -79,7 +71,7 @@ pub fn view<'a>(state: &'a State, draft: &'a Draft) -> Element<'a, Message> {
         );
     }
 
-    modal.build().into()
+    modal.into()
 }
 
 /// Заголовок: что делаем и с каким протоколом (в форме он выглядел бы полем).
@@ -97,30 +89,19 @@ fn title(draft: &Draft) -> String {
 }
 
 fn link(state: &State) -> Element<'_, Message> {
-    ui::form_row(
+    form::proportional(
         crate::i18n::s().link,
         TextInput::new(crate::i18n::s().link_example, &state.servers.link)
-            .on_input(|value| Message::Servers(ServersMessage::LinkChanged(value)))
-            .build(),
+            .on_input(|value| Message::Servers(ServersMessage::LinkChanged(value))),
     )
 }
 
 /// Имя профиля — единственное поле, общее всем протоколам.
 fn name(draft: &Draft) -> Element<'_, Message> {
-    ui::form_row(
+    form::proportional(
         crate::i18n::s().server_name,
         TextInput::new("", &draft.name)
-            .on_input(|value| Message::Servers(ServersMessage::EditorNameChanged(value)))
-            .build(),
-    )
-}
-
-/// Объяснение для неизвестного протокола: настройки не потеряются.
-fn unknown(state: &State) -> Element<'_, Message> {
-    ui::muted(
-        &state.palette,
-        crate::i18n::s().protocol_unknown,
-        type_scale::MICRO,
+            .on_input(|value| Message::Servers(ServersMessage::EditorNameChanged(value))),
     )
 }
 
@@ -129,26 +110,25 @@ fn row<'a>(draft: &'a Draft, index: usize, field: &'static FieldSpec) -> Element
     let label = (field.label)(strings);
 
     if field.is_flag() {
-        return ui::form_row(
+        return form::proportional(
             label,
-            Checkbox::new(String::new(), draft.flag(field.key)).on_toggle(move |value| {
+            Checkbox::mark(draft.flag(field.key), move |value| {
                 Message::Servers(ServersMessage::EditorToggled(index, value))
             }),
         );
     }
 
     if field.is_choice() {
-        return ui::form_row(label, choice(draft, index, field));
+        return form::proportional(label, choice(draft, index, field));
     }
 
     let example = field.example.map_or("", |example| example(strings));
 
-    ui::form_row(
+    form::proportional(
         label,
         TextInput::new(example, draft.text(field.key))
             .secure(field.is_secret())
-            .on_input(move |value| Message::Servers(ServersMessage::EditorChanged(index, value)))
-            .build(),
+            .on_input(move |value| Message::Servers(ServersMessage::EditorChanged(index, value))),
     )
 }
 
@@ -156,15 +136,12 @@ fn row<'a>(draft: &'a Draft, index: usize, field: &'static FieldSpec) -> Element
 /// нашего, и пустота потеряла бы его при сохранении.
 fn choice<'a>(draft: &'a Draft, index: usize, field: &'static FieldSpec) -> Element<'a, Message> {
     let current = draft.text(field.key);
-    let mut options: Vec<String> = field.options.iter().map(|o| (*o).to_owned()).collect();
-    if !current.is_empty() && !options.iter().any(|option| option == current) {
-        options.push(current.to_owned());
-    }
-
-    Select::new(options, Some(current.to_owned()), move |value| {
-        Message::Servers(ServersMessage::EditorChanged(index, value))
+    let selected = (!current.is_empty()).then_some(current);
+    Select::new(field.options.iter().copied(), selected, move |value| {
+        Message::Servers(ServersMessage::EditorChanged(index, value.to_owned()))
     })
-    .view()
+    .include_selected()
+    .into()
 }
 
 /// Причина, по которой профиль пока не собирается; видна сразу, не по нажатию.

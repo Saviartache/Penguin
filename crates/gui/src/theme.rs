@@ -22,7 +22,7 @@ pub fn load() -> ThemeType {
         }
         return ThemeType::default();
     }
-    from_name(raw.trim())
+    ThemeType::from_setting(&raw).unwrap_or_default()
 }
 
 /// Сохраняет тему.
@@ -31,7 +31,7 @@ pub fn save(theme: ThemeType) -> bool {
         return false;
     };
 
-    match penguin_config::write_private(&path, theme_json(theme).as_bytes()) {
+    match penguin_config::write_private(&path, theme.as_json().as_bytes()) {
         Ok(()) => {
             tracing::debug!("тема окна записана");
             true
@@ -40,29 +40,6 @@ pub fn save(theme: ThemeType) -> bool {
             tracing::warn!(kind = ?err.kind(), "тема окна не записана");
             false
         }
-    }
-}
-
-/// Имена в общем файле соответствуют JSON-представлению `ThemeType` в UI-ките.
-fn theme_json(theme: ThemeType) -> &'static str {
-    match theme {
-        ThemeType::LightBlue => "\"LightBlue\"",
-        ThemeType::LightGreen => "\"LightGreen\"",
-        ThemeType::LightOrange => "\"LightOrange\"",
-        ThemeType::LightPurple => "\"LightPurple\"",
-        ThemeType::Dark => "\"Dark\"",
-    }
-}
-
-/// Тема по имени; незнакомое (файл новой версии) — умолчание.
-fn from_name(name: &str) -> ThemeType {
-    match name.trim_matches('"') {
-        "LightBlue" | "light-blue" => ThemeType::LightBlue,
-        "LightGreen" | "light-green" => ThemeType::LightGreen,
-        "LightOrange" | "light-orange" => ThemeType::LightOrange,
-        "LightPurple" | "light-purple" => ThemeType::LightPurple,
-        "Dark" | "dark" => ThemeType::Dark,
-        _ => ThemeType::default(),
     }
 }
 
@@ -80,14 +57,18 @@ fn theme_path() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    fn from_name(name: &str) -> ThemeType {
+        ThemeType::from_setting(name).unwrap_or_default()
+    }
+
     #[test]
     fn every_theme_round_trips() {
-        for theme in ThemeType::all().iter().copied() {
+        for &theme in ThemeType::ALL {
             let json = serde_json::to_string(&theme).expect("theme");
-            assert_eq!(theme_json(theme), json);
+            assert_eq!(theme.as_json(), json);
             assert_eq!(from_name(json.trim_matches('"')), theme);
             assert_eq!(
-                from_name(theme_json(theme)),
+                from_name(theme.as_json()),
                 theme,
                 "тема {theme:?} не восстановилась"
             );
