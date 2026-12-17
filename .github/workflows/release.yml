@@ -1,6 +1,6 @@
 # Поставки для всех систем и выпуск на GitHub.
 #
-#   тег `v*`        собирает четыре поставки и создаёт релиз с ними
+#   тег `v*`        собирает три поставки и создаёт релиз с ними
 #   ручной запуск   только собирает; архивы лежат в артефактах прогона
 #
 # Каждая цель собирается на своей машине, а не кросс-сборкой из
@@ -37,8 +37,7 @@ jobs:
         include:
           - { name: windows-x64, runner: windows-latest, system: windows }
           - { name: linux-x64, runner: ubuntu-latest, system: linux }
-          - { name: macos-arm64, runner: macos-latest, system: macos }
-          - { name: macos-x64, runner: macos-15-intel, system: macos }
+          - { name: macos-arm64, runner: macos-26, system: macos }
     steps:
       - uses: actions/checkout@v7
 
@@ -130,7 +129,7 @@ jobs:
           app="$bundle/Penguin.app"
           binary="$app/Contents/MacOS/penguin"
           [[ -x "$binary" && -L "$bundle/penguin" && "$bundle/penguin" -ef "$binary" ]]
-          [[ "$(lipo -archs "$binary")" == "$(uname -m)" ]]
+          [[ "$(lipo -archs "$binary")" == arm64 ]]
           codesign --verify --strict -R '=identifier "Saviartache.Penguin"' "$app"
 
       - uses: actions/upload-artifact@v7

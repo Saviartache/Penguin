@@ -41,8 +41,7 @@ jobs:
       matrix:
         include:
           - { name: linux-x64, runner: ubuntu-latest, system: linux }
-          - { name: macos-arm64, runner: macos-15, system: macos, arch: arm64 }
-          - { name: macos-x64, runner: macos-15-intel, system: macos, arch: x86_64 }
+          - { name: macos-arm64, runner: macos-15, system: macos }
           - { name: windows-x64, runner: windows-latest, system: windows }
     steps:
       - name: версия
@@ -65,10 +64,10 @@ jobs:
       - name: macos
         if: matrix.system == 'macos'
         env:
-          ARCHS: ${{ matrix.arch }}
+          ARCHS: arm64
         run: |
           sh contrib/static/build-macos.sh
-          lipo -archs i2pd | grep -w "$ARCHS"
+          [[ "$(lipo -archs i2pd)" == "$ARCHS" ]]
           # Только системные библиотеки: на чужой машине Homebrew нет.
           test -z "$(otool -L i2pd | grep -E '^[[:space:]]' | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)')"
           mv i2pd "i2pd-${{ matrix.name }}"

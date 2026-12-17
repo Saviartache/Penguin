@@ -37,11 +37,6 @@ const MACOS_ARM64: Target = Target {
     format: Format::Zip,
     member: "Penguin.app/Contents/MacOS/penguin",
 };
-const MACOS_X64: Target = Target {
-    name: "macos-x64",
-    format: Format::Zip,
-    member: "Penguin.app/Contents/MacOS/penguin",
-};
 
 impl Target {
     /// Поставка для системы, в которой работает программа; `None` — такую не собирают.
@@ -55,7 +50,6 @@ impl Target {
             ("windows", "x86_64") => Some(WINDOWS_X64),
             ("linux", "x86_64") => Some(LINUX_X64),
             ("macos", "aarch64") => Some(MACOS_ARM64),
-            ("macos", "x86_64") => Some(MACOS_X64),
             _ => None,
         }
     }
@@ -81,7 +75,6 @@ mod tests {
             ("windows", "x86_64", "penguin-0.8.0-windows-x64.zip"),
             ("linux", "x86_64", "penguin-0.8.0-linux-x64.tar.gz"),
             ("macos", "aarch64", "penguin-0.8.0-macos-arm64.zip"),
-            ("macos", "x86_64", "penguin-0.8.0-macos-x64.zip"),
         ] {
             let target = Target::of(os, arch).expect("есть поставка");
             assert_eq!(target.archive_name(&version), archive);
@@ -92,6 +85,7 @@ mod tests {
     fn systems_without_a_build_get_none() {
         assert_eq!(Target::of("linux", "aarch64"), None);
         assert_eq!(Target::of("windows", "aarch64"), None);
+        assert_eq!(Target::of("macos", "x86_64"), None);
         assert_eq!(Target::of("freebsd", "x86_64"), None);
     }
 }

@@ -124,7 +124,7 @@ mod tests {
         for (os, arch, name) in [
             ("windows", "x86_64", "penguin-0.8.0-windows-x64.zip"),
             ("linux", "x86_64", "penguin-0.8.0-linux-x64.tar.gz"),
-            ("macos", "x86_64", "penguin-0.8.0-macos-x64.zip"),
+            ("macos", "aarch64", "penguin-0.8.0-macos-arm64.zip"),
         ] {
             let found = find_update(LATEST, &version("0.7.2"), &target(os, arch))
                 .expect("разбор")

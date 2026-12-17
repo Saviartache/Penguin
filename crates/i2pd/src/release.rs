@@ -54,12 +54,6 @@ const BUILDS: &[Build] = &[
         asset: "i2pd-macos-arm64",
         sha256: "1c27765c9d221d221e21fa23b3211fc32be43e03f7d9e3a09258b2ab58d1640e",
     },
-    Build {
-        os: "macos",
-        arch: "x86_64",
-        asset: "i2pd-macos-x64",
-        sha256: "aca43b45e56ae01b6db335996ded1ee74fe2354a31edb346500108d4648791f7",
-    },
 ];
 
 impl Build {
@@ -154,7 +148,6 @@ mod tests {
             ("windows", "x86_64"),
             ("linux", "x86_64"),
             ("macos", "aarch64"),
-            ("macos", "x86_64"),
         ] {
             assert!(Build::of(os, arch).is_ok(), "{os}-{arch}");
         }
@@ -162,6 +155,10 @@ mod tests {
 
     #[test]
     fn a_system_without_a_build_is_named() {
+        assert!(matches!(
+            Build::of("macos", "x86_64"),
+            Err(I2pdError::UnsupportedTarget)
+        ));
         assert!(matches!(
             Build::of("freebsd", "x86_64"),
             Err(I2pdError::UnsupportedTarget)

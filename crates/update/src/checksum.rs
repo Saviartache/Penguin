@@ -55,7 +55,7 @@ mod tests {
     fn both_sha256sum_spellings_are_read() {
         let other = "0".repeat(64);
         let sums = format!(
-            "{other}  penguin-0.8.0-linux-x64.tar.gz\n{ABC} *penguin-0.8.0-macos-x64.zip\n\n"
+            "{other}  penguin-0.8.0-linux-x64.tar.gz\n{ABC} *penguin-0.8.0-macos-arm64.zip\n\n"
         );
 
         assert_eq!(
@@ -63,7 +63,7 @@ mod tests {
             other
         );
         assert_eq!(
-            expected_for(&sums, "penguin-0.8.0-macos-x64.zip").expect("есть"),
+            expected_for(&sums, "penguin-0.8.0-macos-arm64.zip").expect("есть"),
             ABC
         );
     }

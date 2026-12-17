@@ -8,7 +8,7 @@
 
 [![Rust 1.98](https://img.shields.io/badge/Rust-1.98-2563EB?style=flat-square&labelColor=242938&logo=rust&logoColor=white)](rust-toolchain.toml)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-2563EB?style=flat-square&labelColor=242938)](crates/platform)
-[![macOS arm64 и x64](https://img.shields.io/badge/macOS-arm64%20%7C%20x64-2563EB?style=flat-square&labelColor=242938)](crates/platform)
+[![macOS arm64](https://img.shields.io/badge/macOS-arm64-2563EB?style=flat-square&labelColor=242938)](crates/platform)
 [![Linux x64](https://img.shields.io/badge/Linux-x64-2563EB?style=flat-square&labelColor=242938)](crates/platform)
 
 [Быстрый старт](#быстрый-старт) · [Возможности](#возможности) · [Технологии](#технологии) · [Сборка](#сборка-из-исходников) · [Документация](#документация)

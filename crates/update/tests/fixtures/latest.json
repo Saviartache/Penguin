@@ -31,13 +31,6 @@
       "browser_download_url": "https://github.com/Saviartache/penguin/releases/download/v0.8.0/penguin-0.8.0-macos-arm64.zip"
     },
     {
-      "id": 4,
-      "name": "penguin-0.8.0-macos-x64.zip",
-      "size": 20000000,
-      "content_type": "application/zip",
-      "browser_download_url": "https://github.com/Saviartache/penguin/releases/download/v0.8.0/penguin-0.8.0-macos-x64.zip"
-    },
-    {
       "id": 5,
       "name": "penguin-0.8.0-windows-x64.zip",
       "size": 18000000,

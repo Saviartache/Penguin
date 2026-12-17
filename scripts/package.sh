@@ -55,7 +55,7 @@ usage() {
   ./scripts/package.sh all        все три
 
 Чужая система собирается не всегда: Windows — через cargo-xwin и llvm-rc,
-Linux — через cargo-zigbuild, macOS — только на macOS.
+Linux — через cargo-zigbuild, macOS — только на Apple Silicon.
 ТЕКСТ
 }
 
@@ -73,8 +73,7 @@ host_system() {
 
 HOST="$(host_system)"
 
-# Тройка цели. У macOS их две, и какая — решает железо: чужую macOS отсюда всё
-# равно не собрать, значит своя архитектура и есть ответ.
+# Тройка цели для каждой поставки.
 triple() {
     case "$1" in
         windows) echo x86_64-pc-windows-msvc ;;
@@ -88,12 +87,7 @@ triple() {
                 echo x86_64-unknown-linux-gnu
             fi
             ;;
-        macos)
-            case "$(uname -m)" in
-                arm64 | aarch64) echo aarch64-apple-darwin ;;
-                *) echo x86_64-apple-darwin ;;
-            esac
-            ;;
+        macos) echo aarch64-apple-darwin ;;
     esac
 }
 
@@ -111,6 +105,10 @@ builder() {
     local system="$1"
 
     if [[ "$system" == "$HOST" ]]; then
+        if [[ "$system" == macos && "$(uname -m)" != arm64 ]]; then
+            bad "Для сборки macOS нужен Mac с Apple Silicon"
+            return 1
+        fi
         echo "cargo build"
         return 0
     fi
