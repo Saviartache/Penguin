@@ -3668,7 +3668,7 @@ dependencies = [
  "penguin-ipc",
  "penguin-platform",
  "penguin-update",
- "rust-ui-desktop",
+ "rust-ui-kit",
  "serde_json",
  "tokio",
  "tracing",
@@ -4860,16 +4860,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "rust-ui-desktop"
-version = "1.0.0"
-dependencies = [
- "iced",
- "rust-ui-kit",
-]
-
-[[package]]
 name = "rust-ui-kit"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "gtk",
  "iced",

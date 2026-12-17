@@ -95,7 +95,7 @@ penguin-socks5 = { path = "protocols/socks5" }
 penguin-i2p = { path = "protocols/i2p" }
 
 # --- UI ---
-uikit = { package = "rust-ui-desktop", path = "vendor/rust-ui-kit/desktop" }
+uikit = { package = "rust-ui-kit", path = "vendor/rust-ui-kit" }
 
 # --- асинхронность ---
 tokio = { version = "1", default-features = false }
