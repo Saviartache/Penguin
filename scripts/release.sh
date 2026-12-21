@@ -42,7 +42,7 @@ sync_submodule() {
     git -C "$path" fetch --quiet "$REMOTE" "$BRANCH"
     local upstream="$REMOTE/$BRANCH"
     git -C "$path" merge-base --is-ancestor HEAD "$upstream" ||
-        fail "$path: HEAD не входит в $upstream, сначала отправьте изменения"
+        fail "$path: есть коммиты не на $upstream, отправьте их: git -C $path push $REMOTE $BRANCH"
     if git -C "$path" show-ref --verify --quiet "refs/heads/$BRANCH"; then
         git -C "$path" merge-base --is-ancestor "$BRANCH" "$upstream" ||
             fail "$path: локальный $BRANCH расходится с $upstream"
