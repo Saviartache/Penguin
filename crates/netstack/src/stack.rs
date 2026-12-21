@@ -619,6 +619,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reset_follows_ack_of_the_last_response_bytes() {
+        use smoltcp::wire::{Ipv4Packet, TcpControl, TcpPacket};
+        use tokio::io::AsyncWriteExt;
+
+        for already_queued in [false, true] {
+            let mut harness = Harness::new(StackConfig::default());
+            let source = "198.18.0.7:51000".parse().expect("адрес");
+            let destination = "93.184.216.34:443".parse().expect("адрес");
+            let mut connection = harness.establish(source, destination);
+            while harness.inner.device.take_tx().is_some() {}
+            connection.write_all(b"response").await.expect("запись");
+            if already_queued {
+                harness.pump();
+            }
+            connection.abort();
+            harness.pump();
+            harness.poll();
+
+            let packet = harness.inner.device.take_tx().expect("нет данных");
+            let ip = Ipv4Packet::new_checked(&packet[..]).expect("IPv4");
+            let tcp = TcpPacket::new_checked(ip.payload()).expect("TCP");
+            assert_eq!(tcp.payload(), b"response");
+            assert!(!tcp.fin() && !tcp.rst());
+            harness.pump();
+            harness.poll();
+            assert!(harness.inner.device.take_tx().is_none());
+
+            harness.feed(&segment(
+                source,
+                destination,
+                TcpControl::None,
+                tcp.ack_number(),
+                Some(tcp.seq_number() + tcp.payload().len()),
+            ));
+            harness.pump();
+            harness.poll();
+            let reset = harness.inner.device.take_tx().expect("нет сброса");
+            let ip = Ipv4Packet::new_checked(&reset[..]).expect("IPv4");
+            assert!(TcpPacket::new_checked(ip.payload()).expect("TCP").rst());
+        }
+    }
+
+    #[tokio::test]
+    async fn reset_does_not_wait_forever_for_a_missing_ack() {
+        use smoltcp::wire::{Ipv4Packet, TcpPacket};
+        use tokio::io::AsyncWriteExt;
+
+        let mut harness = Harness::new(StackConfig::default());
+        let mut connection = harness.establish(
+            "198.18.0.7:51000".parse().expect("адрес"),
+            "93.184.216.34:443".parse().expect("адрес"),
+        );
+        connection.write_all(b"pending").await.expect("запись");
+        connection.abort();
+        harness.pump();
+        harness.poll();
+        while harness.inner.device.take_tx().is_some() {}
+        let (_, entry) = harness.inner.connections.iter_mut().next().expect("сокет");
+        assert!(entry.reset_deadline.is_some());
+        entry.reset_deadline = Some(std::time::Instant::now());
+        harness.pump();
+        harness.poll();
+        let reset = harness.inner.device.take_tx().expect("нет сброса");
+        let ip = Ipv4Packet::new_checked(&reset[..]).expect("IPv4");
+        assert!(TcpPacket::new_checked(ip.payload()).expect("TCP").rst());
+    }
+
+    #[tokio::test]
     async fn the_tail_of_a_big_chunk_is_not_lost() {
         // `send_slice` пишет сколько поместилось; потерянный хвост рвёт TLS.
         use tokio::io::AsyncWriteExt;

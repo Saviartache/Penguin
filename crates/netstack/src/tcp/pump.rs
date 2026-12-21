@@ -2,6 +2,9 @@
 //!
 //! Со стороны TUN за сокетом приложение, со стороны тоннеля — сервер; здесь они неразличимы.
 
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
 use bytes::Bytes;
 use smoltcp::socket::tcp;
 use tokio::sync::mpsc;
@@ -10,15 +13,18 @@ use super::table::Entry;
 
 /// Перекладывает данные в обе стороны за один оборот цикла.
 pub fn pump_data(socket: &mut tcp::Socket<'_>, entry: &mut Entry) {
-    if entry
-        .ends
-        .aborted
-        .load(std::sync::atomic::Ordering::Acquire)
+    if let Some(deadline) = entry.reset_deadline
+        && Instant::now() >= deadline
     {
         socket.abort();
         return;
     }
-    from_socket(socket, entry);
+    if !entry.ends.aborted.load(Ordering::Acquire) {
+        from_socket(socket, entry);
+    } else if entry.reset_deadline.is_none() {
+        // Нулевое окно приложения не должно удерживать оборванный поток навсегда.
+        entry.reset_deadline = Some(Instant::now() + Duration::from_secs(2));
+    }
     to_socket(socket, entry);
 }
 
@@ -79,8 +85,13 @@ fn to_socket(socket: &mut tcp::Socket<'_>, entry: &mut Entry) {
                 Ok(chunk) => chunk,
                 Err(mpsc::error::TryRecvError::Empty) => break,
                 Err(mpsc::error::TryRecvError::Disconnected) => {
-                    entry.engine_closed = true;
-                    socket.close();
+                    // Движок мог прервать поток уже после опроса очереди.
+                    // RST стирает буфер smoltcp, поэтому ждём ACK последних байт.
+                    if !entry.ends.aborted.load(Ordering::Acquire) {
+                        socket.close();
+                    } else if socket.send_queue() == 0 {
+                        socket.abort();
+                    }
                     break;
                 }
             },

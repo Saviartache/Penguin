@@ -33,8 +33,8 @@ pub struct Entry {
     pub to_engine: Option<Bytes>,
     /// Остаток блока движка, не поместившийся в сокет.
     pub to_socket: Option<Bytes>,
-    /// Движок закрыл свою сторону.
-    pub engine_closed: bool,
+    /// Крайний срок доставки уже принятых данных перед сбросом.
+    pub reset_deadline: Option<std::time::Instant>,
 }
 
 impl std::fmt::Debug for Entry {
@@ -42,7 +42,7 @@ impl std::fmt::Debug for Entry {
         f.debug_struct("Entry")
             .field("key", &self.key)
             .field("pending", &self.pending.is_some())
-            .field("engine_closed", &self.engine_closed)
+            .field("reset_pending", &self.reset_deadline.is_some())
             .finish()
     }
 }
@@ -84,7 +84,7 @@ impl ConnectionTable {
                 pending: Some(connection.with_wake(Arc::clone(&self.wake))),
                 to_engine: None,
                 to_socket: None,
-                engine_closed: false,
+                reset_deadline: None,
             },
         );
     }
